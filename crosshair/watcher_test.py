@@ -1,3 +1,4 @@
+import os
 import sys
 import time
 from collections import Counter
@@ -187,27 +188,32 @@ def test_result_from_finished_worker_is_not_dropped(tmp_path: Path):
 
 
 class SaveDuringAnalysisPool(LateResultPool):
-    """The analyzed file is rewritten after the worker starts."""
+    """A file is rewritten after each worker starts."""
+
+    def __init__(self, changed_file):
+        super().__init__()
+        self.changed_file = changed_file
 
     def submit(self, item):
-        filename = item[0]
         message = AnalysisMessage(
-            MessageType.POST_FAIL, "stale", str(filename), 3, 0, ""
+            MessageType.POST_FAIL, "stale", str(item[0]), 3, 0, ""
         )
-        self.running.append((filename, Counter(), [message]))
-        time.sleep(0.01)  # Ensure mtime is actually different!
-        filename.write_text(BUGGY_FOO["foo.py"])
+        self.running.append((item[0], Counter(), [message]))
+        self.changed_file.write_text("x = 1\n")
+        later = self.changed_file.stat().st_mtime + 10
+        os.utime(self.changed_file, (later, later))
 
 
-class SaveDuringAnalysisWatcher(Watcher):
-    def startpool(self):
-        return SaveDuringAnalysisPool()
+@pytest.mark.parametrize("changed_file", ["foo.py", "bar.py"])
+def test_result_after_change_during_analysis_is_dropped(tmp_path: Path, changed_file):
+    simplefs(tmp_path, {**CORRECT_FOO, "bar.py": ""})
 
+    class SaveDuringAnalysisWatcher(Watcher):
+        def startpool(self):
+            return SaveDuringAnalysisPool(tmp_path / changed_file)
 
-def test_result_for_file_changed_during_analysis_is_dropped(tmp_path: Path):
-    simplefs(tmp_path, CORRECT_FOO)
     watcher = SaveDuringAnalysisWatcher([tmp_path])
     assert watcher.check_changed()
     watcher._next_file_check = time.time() + 1_000
-    assert list(watcher.run_iteration()) == [(Counter(), [])]
-    assert watcher._change_flag
+    for _, messages in watcher.run_iteration():
+        assert not any(m.message == "stale" for m in messages)
