@@ -132,8 +132,8 @@ def unify(
     if recv_required_keys or value_required_keys:
         if not recv_required_keys and value_required_keys:
             return False
-        recv_fields = recv_type.__annotations__
-        value_fields = value_type.__annotations__
+        recv_fields = typing.get_type_hints(recv_type)
+        value_fields = typing.get_type_hints(value_type)
 
         def filtered_dict(d: dict, fields: frozenset):
             return {k: v for (k, v) in d.items() if k in fields}

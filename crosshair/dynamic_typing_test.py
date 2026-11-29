@@ -18,7 +18,7 @@ from typing import (
 )
 
 import pytest
-from typing_extensions import TypedDict
+from typing_extensions import NotRequired, TypedDict
 
 from crosshair.dynamic_typing import (
     get_bindings_from_type_arguments,
@@ -58,6 +58,24 @@ def test_typedicts():
     assert unify(A1, A2, bindings)
     assert unify(B1, B2, bindings)
     assert not unify(A2, B2, bindings)  # (because the types for "y" are incompatible)
+
+
+def test_typedicts_with_string_and_qualified_annotations():
+    class A(TypedDict):
+        x: "bool"
+        y: NotRequired[bool]
+
+    class B(TypedDict):
+        x: int
+        y: NotRequired[int]
+
+    class C(TypedDict):
+        x: int
+        y: NotRequired[str]
+
+    bindings = collections.ChainMap()
+    assert unify(A, B, bindings)
+    assert not unify(A, C, bindings)
 
 
 def test_typevars():
