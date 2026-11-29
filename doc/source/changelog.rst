@@ -24,6 +24,10 @@ Next Version
    <https://github.com/pschanely/CrossHair/issues/571>`__)
  * Fixed class invariants being checked on ``__init__`` when ``__init__`` has
    its own preconditions.
+ * Fixed ``TypedDict`` arguments whose fields are string annotations (as under
+   ``from __future__ import annotations``) or ``NotRequired``, which made every
+   path with a non-empty instance fail to realize, so ``cover`` reported only
+   empty ones.
 
 
 Version 0.0.114
