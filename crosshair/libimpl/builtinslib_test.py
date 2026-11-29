@@ -41,6 +41,7 @@ from typing import (
 from unittest.mock import patch
 
 import pytest
+import typing_extensions
 
 from crosshair import smt, type_repo
 from crosshair.behavior_compare import compare_returns, summarize_execution
@@ -3742,6 +3743,18 @@ def test_dict_untyped_access():
 def test_TypedDict_fail() -> None:
     def f(td: Movie):
         '''post: _['year'] != 2020 or _['name'] != "hi"'''
+        return td
+
+    check_states(f, POST_FAIL)
+
+
+def test_typing_extensions_TypedDict_with_NotRequired_fail() -> None:
+    class Rating(typing_extensions.TypedDict):
+        name: str
+        stars: typing_extensions.NotRequired[int]
+
+    def f(td: Rating):
+        """post: _.get("stars") != 5"""
         return td
 
     check_states(f, POST_FAIL)

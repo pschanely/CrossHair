@@ -42,10 +42,10 @@ from typing import (
     TypeVar,
     Union,
     cast,
-    get_type_hints,
     overload,
 )
 
+import typing_extensions
 import typing_inspect  # type: ignore
 
 from crosshair import dynamic_typing, smt
@@ -552,28 +552,17 @@ def get_constructor_signature(cls: Type) -> Optional[inspect.Signature]:
     return sig.replace(parameters=newparams)
 
 
-_TYPE_HINTS = IdKeyedDict()
-
-
 def proxy_for_class(typ: Type[_T], varname: str) -> _T:
     # Unwrap parameterized generics (e.g. Container[int] → Container) so that
-    # get_type_hints and inspect-based helpers receive a plain class.
+    # type_hints_of_class and inspect-based helpers receive a plain class.
     cls = origin_of(typ)
     if not isinstance(cls, type):
         cls = typ
-    data_members = _TYPE_HINTS.get(cls, None)
-    if data_members is None:
-        try:
-            data_members = get_type_hints(cls)
-        except (AttributeError, NameError):
-            # Forward references that can't be resolved outside the defining module
-            # (e.g. torch.utils.data.DataLoader) cause NameError/AttributeError here.
-            data_members = {}
-        _TYPE_HINTS[cls] = data_members
+    data_members = dynamic_typing.type_hints_of_class(cls)
 
-    if type(cls) is typing._TypedDictMeta:  # type: ignore
+    if typing_extensions.is_typeddict(cls):
         # Handling for TypedDict
-        optional_keys = getattr(cls, "__optional_keys__", ())
+        optional_keys = cls.__optional_keys__
         keys = (
             k
             for k in data_members.keys()
