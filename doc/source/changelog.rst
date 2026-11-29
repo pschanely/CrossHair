@@ -27,7 +27,10 @@ Next Version
  * Fixed ``TypedDict`` arguments whose fields are string annotations (as under
    ``from __future__ import annotations``) or ``NotRequired``, which made every
    path with a non-empty instance fail to realize, so ``cover`` reported only
-   empty ones.
+   empty ones. ``ReadOnly`` fields, ``TypedDict`` classes with no required keys,
+   and ``typing_extensions.TypedDict`` classes are now handled as well.
+   (`see #606 <https://github.com/pschanely/CrossHair/issues/606>`__)
+ * Raised the minimum ``typing_extensions`` version to 4.11.0.
 
 
 Version 0.0.114
