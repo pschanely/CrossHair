@@ -1,3 +1,4 @@
+import os
 import sys
 import time
 from collections import Counter
@@ -7,7 +8,7 @@ import pytest
 
 from crosshair.main import command_line_parser
 from crosshair.options import option_set_from_dict
-from crosshair.statespace import MessageType
+from crosshair.statespace import AnalysisMessage, MessageType
 from crosshair.test_util import simplefs
 from crosshair.watcher import Watcher
 
@@ -184,3 +185,35 @@ def test_result_from_finished_worker_is_not_dropped(tmp_path: Path):
     assert watcher.check_changed()
     watcher._next_file_check = time.time() + 1_000
     assert list(watcher.run_iteration()) == [(Counter(), [])]
+
+
+class SaveDuringAnalysisPool(LateResultPool):
+    """A file is rewritten after each worker starts."""
+
+    def __init__(self, changed_file):
+        super().__init__()
+        self.changed_file = changed_file
+
+    def submit(self, item):
+        message = AnalysisMessage(
+            MessageType.POST_FAIL, "stale", str(item[0]), 3, 0, ""
+        )
+        self.running.append((item[0], Counter(), [message]))
+        self.changed_file.write_text("x = 1\n")
+        later = self.changed_file.stat().st_mtime + 10
+        os.utime(self.changed_file, (later, later))
+
+
+@pytest.mark.parametrize("changed_file", ["foo.py", "bar.py"])
+def test_result_after_change_during_analysis_is_dropped(tmp_path: Path, changed_file):
+    simplefs(tmp_path, {**CORRECT_FOO, "bar.py": ""})
+
+    class SaveDuringAnalysisWatcher(Watcher):
+        def startpool(self):
+            return SaveDuringAnalysisPool(tmp_path / changed_file)
+
+    watcher = SaveDuringAnalysisWatcher([tmp_path])
+    assert watcher.check_changed()
+    watcher._next_file_check = time.time() + 1_000
+    for _, messages in watcher.run_iteration():
+        assert not any(m.message == "stale" for m in messages)

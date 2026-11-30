@@ -18,7 +18,8 @@ from typing import (
 )
 
 import pytest
-from typing_extensions import TypedDict
+import typing_extensions
+from typing_extensions import NotRequired, ReadOnly, TypedDict
 
 from crosshair.dynamic_typing import (
     get_bindings_from_type_arguments,
@@ -58,6 +59,58 @@ def test_typedicts():
     assert unify(A1, A2, bindings)
     assert unify(B1, B2, bindings)
     assert not unify(A2, B2, bindings)  # (because the types for "y" are incompatible)
+
+
+@pytest.mark.parametrize(
+    "typeddict", [typing.TypedDict, typing_extensions.TypedDict], ids=["typing", "ext"]
+)
+def test_typedicts_with_string_and_qualified_annotations(typeddict):
+    class A(typeddict):
+        x: "bool"
+        y: NotRequired[bool]
+        z: ReadOnly[int]
+
+    class B(typeddict):
+        x: int
+        y: NotRequired[int]
+        z: ReadOnly[int]
+
+    class C(typeddict):
+        x: int
+        y: NotRequired[str]
+        z: ReadOnly[int]
+
+    assert unify(A, B, collections.ChainMap())
+    assert not unify(A, C, collections.ChainMap())
+
+
+def test_typedicts_without_required_keys():
+    class A(TypedDict, total=False):
+        y: bool
+
+    class B(TypedDict, total=False):
+        y: int
+
+    class C(TypedDict, total=False):
+        y: str
+
+    assert unify(A, B, collections.ChainMap())
+    assert not unify(A, C, collections.ChainMap())
+
+
+def test_typedicts_against_non_typedicts():
+    class A(TypedDict, total=False):
+        y: int
+
+    assert not unify(A, int, collections.ChainMap())
+    assert not unify(dict, A, collections.ChainMap())
+
+
+def test_typedict_with_unresolvable_annotation():
+    class A(TypedDict):
+        x: "UndefinedName"  # type: ignore # noqa: F821
+
+    assert unify(A, A, collections.ChainMap())
 
 
 def test_typevars():

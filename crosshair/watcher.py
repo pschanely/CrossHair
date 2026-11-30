@@ -49,7 +49,7 @@ multiproc_spawn = multiprocessing.get_context("spawn")
 def mtime(path: Path) -> Optional[float]:
     try:
         return path.stat().st_mtime
-    except FileNotFoundError:
+    except OSError:
         return None
 
 
@@ -262,13 +262,15 @@ class Watcher:
         while pool.is_working() or pool.has_result():
             result = pool.get_result(timeout=1.0)
             if result is not None:
+                self._next_file_check = 0.0
+            if self.handle_periodic():
+                yield (Counter(), [])  # to break the parent from waiting
+                return
+            if result is not None:
                 _, counters, messages = result
                 yield (counters, messages)
                 if pool.has_result():
                     continue
-            if self.handle_periodic():
-                yield (Counter(), [])  # to break the parent from waiting
-                return
             pool.garden_workers()
         debug("Worker pool tasks complete")
 

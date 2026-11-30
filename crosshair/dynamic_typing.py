@@ -2,13 +2,42 @@ import collections.abc
 import typing
 from inspect import Parameter, Signature
 from itertools import zip_longest
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Type
+from typing import (
+    Any,
+    Dict,
+    List,
+    Mapping,
+    MutableMapping,
+    Optional,
+    Sequence,
+    Tuple,
+    Type,
+)
 
+import typing_extensions
 import typing_inspect  # type: ignore
 
-from crosshair.util import debug  # type: ignore
+from crosshair.util import IdKeyedDict, debug  # type: ignore
 
-_EMPTYSET: frozenset = frozenset()
+_TYPE_HINTS: MutableMapping[object, Dict[str, Type]] = IdKeyedDict()
+
+
+def type_hints_of_class(cls: Type) -> Dict[str, Type]:
+    """
+    Get the resolved type hints of a class.
+
+    `Annotated`, `Required`, `NotRequired`, and `ReadOnly` wrappers are removed.
+    Returns an empty dict when the hints refer to names that cannot be resolved.
+    The result is cached; callers must not mutate it.
+    """
+    hints = _TYPE_HINTS.get(cls, None)
+    if hints is None:
+        try:
+            hints = typing_extensions.get_type_hints(cls)
+        except (AttributeError, NameError):
+            hints = {}
+        _TYPE_HINTS[cls] = hints
+    return hints
 
 
 def origin_of(typ: Type) -> Type:
@@ -127,13 +156,15 @@ def unify(
     vorigin, rorigin = origin_of(value_type), origin_of(recv_type)
 
     # TypedDicts
-    recv_required_keys: frozenset = getattr(recv_type, "__required_keys__", _EMPTYSET)
-    value_required_keys: frozenset = getattr(value_type, "__required_keys__", _EMPTYSET)
-    if recv_required_keys or value_required_keys:
-        if not recv_required_keys and value_required_keys:
+    recv_is_typeddict = typing_extensions.is_typeddict(recv_type)
+    value_is_typeddict = typing_extensions.is_typeddict(value_type)
+    if recv_is_typeddict or value_is_typeddict:
+        if not (recv_is_typeddict and value_is_typeddict):
             return False
-        recv_fields = recv_type.__annotations__
-        value_fields = value_type.__annotations__
+        recv_required_keys: frozenset = recv_type.__required_keys__
+        value_required_keys: frozenset = value_type.__required_keys__  # type: ignore
+        recv_fields = type_hints_of_class(recv_type)
+        value_fields = type_hints_of_class(value_type)
 
         def filtered_dict(d: dict, fields: frozenset):
             return {k: v for (k, v) in d.items() if k in fields}
@@ -144,9 +175,8 @@ def unify(
             bindings,
         ):
             return False
-        recv_opt_keys: frozenset = getattr(recv_type, "__optional_keys__", _EMPTYSET)
-        value_opt_keys: frozenset = getattr(value_type, "__optional_keys__", _EMPTYSET)
-        common_keys = recv_opt_keys & value_opt_keys
+        value_opt_keys: frozenset = value_type.__optional_keys__  # type: ignore
+        common_keys = recv_type.__optional_keys__ & value_opt_keys
         return unify_dicts(
             filtered_dict(value_fields, common_keys),
             filtered_dict(recv_fields, common_keys),

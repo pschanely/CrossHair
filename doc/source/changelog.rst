@@ -6,6 +6,14 @@ Changelog
 Next Version
 ---------------
 
+ * Nothing yet!
+
+
+Version 0.0.115
+---------------
+
+ * ``crosshair watch`` and the language server no longer report results for a
+   file that was modified while it was being analyzed.
  * Faster solving for integer true division (``int / int``) under the
    IEEE float representation. The overflow check is now a linear integer
    comparison instead of a float conversion.
@@ -18,6 +26,19 @@ Next Version
  * Fixed ``reversed()`` on a mutated symbolic dict (for example, the result of
    ``|``) yielding overwritten keys twice.
    (`see #518 <https://github.com/pschanely/CrossHair/issues/518>`__)
+ * Added ``check --list_targets``, which reports every potential target, whether
+   it would be analyzed, and why not, without running the solver. Add ``--json``
+   for machine-readable output. (`see #571
+   <https://github.com/pschanely/CrossHair/issues/571>`__)
+ * Fixed class invariants being checked on ``__init__`` when ``__init__`` has
+   its own preconditions.
+ * Fixed ``TypedDict`` arguments whose fields are string annotations (as under
+   ``from __future__ import annotations``) or ``NotRequired``, which made every
+   path with a non-empty instance fail to realize, so ``cover`` reported only
+   empty ones. ``ReadOnly`` fields, ``TypedDict`` classes with no required keys,
+   and ``typing_extensions.TypedDict`` classes are now handled as well.
+   (`see #606 <https://github.com/pschanely/CrossHair/issues/606>`__)
+ * Raised the minimum ``typing_extensions`` version to 4.11.0.
 
 
 Version 0.0.114

@@ -1,5 +1,6 @@
 import argparse
 import enum
+import json
 import linecache
 import os.path
 import random
@@ -29,6 +30,7 @@ from typing import (
 
 from crosshair import env_info
 from crosshair.auditwall import disable_auditwall, engage_auditwall
+from crosshair.core import Checkable, CheckTarget
 from crosshair.core_and_libs import (
     AnalysisMessage,
     MessageType,
@@ -150,6 +152,21 @@ def command_line_parser() -> argparse.ArgumentParser:
         dest="report_verbose",
         action="store_true",
         help="Output context and stack traces for counterexamples",
+    )
+    check_parser.add_argument(
+        "--list_targets",
+        dest="list_targets",
+        action="store_true",
+        help=textwrap.dedent("""\
+        Report every potential target and whether it would be analyzed, plus
+        the reason when it would not be. No solving is performed.
+        """),
+    )
+    check_parser.add_argument(
+        "--json",
+        dest="json",
+        action="store_true",
+        help="With --list_targets, emit the target list as JSON instead of text",
     )
     check_parser.add_argument(
         "target",
@@ -866,16 +883,56 @@ def server(
     cast(Callable[[], NoReturn], create_lsp_server(options).start_io)()
 
 
+def report_targets(
+    checkables: Iterable[Checkable], stdout: TextIO, as_json: bool
+) -> None:
+    """Print which targets would be analyzed, and why others would not be."""
+    skip_reasons: Dict[CheckTarget, Optional[str]] = {}
+    for checkable in checkables:
+        target, reason = checkable.target(), checkable.skip_reason()
+        if reason is None or target not in skip_reasons:
+            skip_reasons[target] = reason
+    if as_json:
+        targets = [
+            {
+                "name": target.name,
+                "filename": target.filename,
+                "line": target.line,
+                "checked": reason is None,
+                "reason": reason or "",
+            }
+            for target, reason in skip_reasons.items()
+        ]
+        json.dump({"targets": targets}, stdout, indent=2)
+        stdout.write("\n")
+        return
+    for target, reason in skip_reasons.items():
+        status = "checked" if reason is None else f"not checked ({reason})"
+        stdout.write(
+            f"{target.filename}:{target.line}: info: {target.name}: {status}\n"
+        )
+    num_checked = sum(reason is None for reason in skip_reasons.values())
+    stdout.write(
+        f"{num_checked} of {len(skip_reasons)} potential targets would be analyzed.\n"
+    )
+
+
 def check(
     args: argparse.Namespace, options: AnalysisOptionSet, stdout: TextIO, stderr: TextIO
 ) -> int:
+    if args.json and not args.list_targets:
+        print("--json is only supported with --list_targets.", file=stderr)
+        return 2
     any_problems = False
     entities = checked_load(args.target, stderr)
     if isinstance(entities, int):
         return entities
-    full_options = DEFAULT_OPTIONS.overlay(report_verbose=False).overlay(options)
     checkables = [c for e in entities for c in analyze_any(e, options)]
-    if not checkables:
+    if args.list_targets:
+        report_targets(checkables, stdout, args.json)
+        return 0
+    full_options = DEFAULT_OPTIONS.overlay(report_verbose=False).overlay(options)
+    if all(c.skip_reason() is not None for c in checkables):
         extra_help = ""
         if full_options.analysis_kind == [AnalysisKind.asserts]:
             extra_help = "\nHINT: Ensure that your functions to analyze lead with assert statements."

@@ -42,10 +42,10 @@ from typing import (
     TypeVar,
     Union,
     cast,
-    get_type_hints,
     overload,
 )
 
+import typing_extensions
 import typing_inspect  # type: ignore
 
 from crosshair import dynamic_typing, smt
@@ -552,28 +552,17 @@ def get_constructor_signature(cls: Type) -> Optional[inspect.Signature]:
     return sig.replace(parameters=newparams)
 
 
-_TYPE_HINTS = IdKeyedDict()
-
-
 def proxy_for_class(typ: Type[_T], varname: str) -> _T:
     # Unwrap parameterized generics (e.g. Container[int] → Container) so that
-    # get_type_hints and inspect-based helpers receive a plain class.
+    # type_hints_of_class and inspect-based helpers receive a plain class.
     cls = origin_of(typ)
     if not isinstance(cls, type):
         cls = typ
-    data_members = _TYPE_HINTS.get(cls, None)
-    if data_members is None:
-        try:
-            data_members = get_type_hints(cls)
-        except (AttributeError, NameError):
-            # Forward references that can't be resolved outside the defining module
-            # (e.g. torch.utils.data.DataLoader) cause NameError/AttributeError here.
-            data_members = {}
-        _TYPE_HINTS[cls] = data_members
+    data_members = dynamic_typing.type_hints_of_class(cls)
 
-    if type(cls) is typing._TypedDictMeta:  # type: ignore
+    if typing_extensions.is_typeddict(cls):
         # Handling for TypedDict
-        optional_keys = getattr(cls, "__optional_keys__", ())
+        optional_keys = cls.__optional_keys__
         keys = (
             k
             for k in data_members.keys()
@@ -903,9 +892,59 @@ class MessageCollector:
         return [m for (k, m) in sorted(self.by_pos.items())]
 
 
+@dataclass(frozen=True)
+class CheckTarget:
+    """A function or class that `check` considers for analysis."""
+
+    name: str
+    filename: str
+    line: int
+
+
+def _class_target(cls: type) -> CheckTarget:
+    filename, line, _ = sourcelines(cls)
+    return CheckTarget(f"{cls.__module__}.{cls.__qualname__}", filename, line)
+
+
+def _function_target(ctxfn: FunctionInfo) -> CheckTarget:
+    context = ctxfn.context
+    if isinstance(context, type):
+        name = f"{_class_target(context).name}.{ctxfn.name}"
+    elif isinstance(context, types.ModuleType):
+        name = f"{context.__name__}.{ctxfn.name}"
+    else:
+        fn = ctxfn.descriptor
+        name = f"{fn.__module__}.{fn.__qualname__}"  # type: ignore
+    pair = ctxfn.get_callable()
+    filename, line, _ = sourcelines(pair[0] if pair else ctxfn.descriptor)
+    return CheckTarget(name, filename, line)
+
+
 class Checkable:
+    def target(self) -> CheckTarget:
+        raise NotImplementedError
+
+    def skip_reason(self) -> Optional[str]:
+        """Why analysis is skipped, or None when it is not."""
+        return None
+
     def analyze(self) -> Iterable[AnalysisMessage]:
         raise NotImplementedError
+
+
+@dataclass
+class SkippedCheckable(Checkable):
+    skipped: CheckTarget
+    reason: str
+
+    def target(self) -> CheckTarget:
+        return self.skipped
+
+    def skip_reason(self) -> Optional[str]:
+        return self.reason
+
+    def analyze(self) -> Iterable[AnalysisMessage]:
+        return []
 
 
 @dataclass
@@ -913,6 +952,9 @@ class ConditionCheckable(Checkable):
     ctxfn: FunctionInfo
     options: AnalysisOptions
     conditions: Conditions
+
+    def target(self) -> CheckTarget:
+        return _function_target(self.ctxfn)
 
     def analyze(self) -> Iterable[AnalysisMessage]:
         options = self.options
@@ -973,6 +1015,12 @@ class ClampedCheckable(Checkable):
     def __repr__(self) -> str:
         return f"ClampedCheckable({self.checkable})"
 
+    def target(self) -> CheckTarget:
+        return self.checkable.target()
+
+    def skip_reason(self) -> Optional[str]:
+        return self.checkable.skip_reason()
+
     def analyze(self) -> Iterable[AnalysisMessage]:
         cls_file = self.cls_file
         ret = []
@@ -988,7 +1036,14 @@ class ClampedCheckable(Checkable):
 
 @dataclass
 class SyntaxErrorCheckable(Checkable):
+    ctxfn: FunctionInfo
     messages: List[AnalysisMessage]
+
+    def target(self) -> CheckTarget:
+        return _function_target(self.ctxfn)
+
+    def skip_reason(self) -> Optional[str]:
+        return "conditions have syntax errors"
 
     def analyze(self) -> Iterable[AnalysisMessage]:
         return self.messages
@@ -1033,42 +1088,28 @@ def analyze_class(
     analysis_kinds = DEFAULT_OPTIONS.overlay(options).analysis_kind
     with condition_parser(analysis_kinds) as parser:
         class_conditions = parser.get_class_conditions(cls)
-        for method_name, conditions in class_conditions.methods.items():
-            # Note the use of getattr_static to check superclass contracts on
-            # functions that the subclass doesn't define.
-            descriptor = inspect.getattr_static(cls, method_name)
-            if getattr(descriptor, "__isabstractmethod__", False):
-                # An abstract method has no implementation to check.
-                debug("Skipping abstract method", method_name)
-                continue
-            if class_is_abstract and not isinstance(
-                descriptor, (staticmethod, classmethod)
-            ):
-                # An abstract class cannot be instantiated, so we can't construct a
-                # `self` for its instance methods (or properties); those are
-                # analyzed through concrete subclasses instead. Static and class
-                # methods need no instance, so we still check them here.
-                debug(
-                    "Skipping instance method",
-                    method_name,
-                    "of abstract class",
-                    cls.__name__,
-                )
-                continue
-            if method_name == "__init__":
-                # Don't check invariants on __init__.
-                # (too often this just requires turning the invariant into a very
-                # similar precondition)
-                filtered_post = [
-                    c
-                    for c in conditions.post
-                    if c.condition_type != ConditionExprType.INVARIANT
-                ]
-                conditions = replace(conditions, post=filtered_post)
-            if conditions.has_any():
-                ctxfn = FunctionInfo(cls, method_name, descriptor)
-                for checkable in analyze_function(ctxfn, options=options):
-                    yield ClampedCheckable(checkable, cls)
+    if not class_conditions.methods:
+        yield SkippedCheckable(_class_target(cls), "no methods with conditions")
+    for method_name in class_conditions.methods:
+        # Note the use of getattr_static to check superclass contracts on
+        # functions that the subclass doesn't define.
+        descriptor = inspect.getattr_static(cls, method_name)
+        ctxfn = FunctionInfo(cls, method_name, descriptor)
+        if getattr(descriptor, "__isabstractmethod__", False):
+            yield SkippedCheckable(_function_target(ctxfn), "abstract method")
+        elif class_is_abstract and not isinstance(
+            descriptor, (staticmethod, classmethod)
+        ):
+            # An abstract class cannot be instantiated, so we can't construct a
+            # `self` for its instance methods (or properties); those are
+            # analyzed through concrete subclasses instead. Static and class
+            # methods need no instance, so we still check them here.
+            yield SkippedCheckable(
+                _function_target(ctxfn), "instance method of an abstract class"
+            )
+        else:
+            for checkable in analyze_function(ctxfn, options=options):
+                yield ClampedCheckable(checkable, cls)
 
 
 def analyze_function(
@@ -1083,8 +1124,7 @@ def analyze_function(
     fn_options = collect_options(pair[0]) if pair else AnalysisOptionSet()
     full_options = DEFAULT_OPTIONS.overlay(fn_options).overlay(options)
     if not full_options.enabled:
-        debug("Skipping", ctxfn.name, " because CrossHair is not enabled")
-        return []
+        return [SkippedCheckable(_function_target(ctxfn), "disabled by a directive")]
 
     with condition_parser(full_options.analysis_kind) as parser:
         if not isinstance(ctxfn.context, type):
@@ -1094,8 +1134,7 @@ def analyze_function(
             conditions = class_conditions.methods.get(ctxfn.name)
 
     if conditions is None:
-        debug("Skipping", ctxfn.name, " because it has no conditions")
-        return []
+        return [SkippedCheckable(_function_target(ctxfn), "no conditions")]
     syntax_messages = list(conditions.syntax_messages())
     if syntax_messages:
         debug("Syntax error(s): ", *(m.message for m in syntax_messages))
@@ -1110,13 +1149,28 @@ def analyze_function(
             )
             for syntax_message in syntax_messages
         ]
-        return [SyntaxErrorCheckable(messages)]
-    return [
+        return [SyntaxErrorCheckable(ctxfn, messages)]
+    if isinstance(ctxfn.context, type) and ctxfn.name == "__init__":
+        # Don't check invariants on __init__.
+        # (too often this just requires turning the invariant into a very
+        # similar precondition)
+        conditions = replace(
+            conditions,
+            post=[
+                c
+                for c in conditions.post
+                if c.condition_type != ConditionExprType.INVARIANT
+            ],
+        )
+    checkables: List[Checkable] = [
         ConditionCheckable(
             ctxfn, full_options, replace(conditions, post=[post_condition])
         )
         for post_condition in conditions.post
         if post_condition.evaluate is not None
+    ]
+    return checkables or [
+        SkippedCheckable(_function_target(ctxfn), "no postconditions")
     ]
 
 
