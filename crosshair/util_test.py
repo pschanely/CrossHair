@@ -1,3 +1,4 @@
+import ast
 import sys
 import traceback
 import types
@@ -140,7 +141,8 @@ class Pair:
     y: Union["Pair", type, None] = None
 
 
-def test_eval_friendly_repr():
+@pytest.fixture
+def repr_tracing():
     from crosshair.opcode_intercept import FormatValueInterceptor
     from crosshair.tracers import COMPOSITE_TRACER, NoTracing, PushedModule
 
@@ -150,37 +152,80 @@ def test_eval_friendly_repr():
         PushedModule(FormatValueInterceptor()),
         NoTracing(),
     ):
-        # Class
-        assert eval_friendly_repr(Color) == "Color"
-        # Pure-python method:
-        assert (
-            eval_friendly_repr(UnhashableCallable.__hash__)
-            == "UnhashableCallable.__hash__"
-        )
-        # Builtin function:
-        assert eval_friendly_repr(print) == "print"
-        # Object:
-        assert eval_friendly_repr(object()) == "object()"
-        # Special float values:
-        assert eval_friendly_repr(float("nan")) == 'float("nan")'
-        # MethodDescriptorType
-        assert isinstance(str.join, types.MethodDescriptorType)
-        assert eval_friendly_repr(str.join) == "str.join"
-        # enums:
-        assert eval_friendly_repr(Color.RED) == "Color.RED"
-        # basic dataclass
-        assert eval_friendly_repr(Pair(None, None)) == "Pair(x=None, y=None)"
-        # do not attempt to re-use ReferencedIdentifiers
-        assert eval_friendly_repr(Pair(Pair, Pair)) == "Pair(x=Pair, y=Pair)"
-        # Preserve identical objects
-        a = Pair()
-        assert (
-            eval_friendly_repr(Pair(a, a)) == "Pair(x=(v1:=Pair(x=None, y=None)), y=v1)"
-        )
+        yield
 
-        # We return to original repr() behaviors afterwards:
-        assert repr(float("nan")) == "nan"
-        assert repr(Color.RED) == "<Color.RED: 0>"
+
+def test_eval_friendly_repr(repr_tracing):
+    # Class
+    assert eval_friendly_repr(Color) == "Color"
+    # Pure-python method:
+    assert (
+        eval_friendly_repr(UnhashableCallable.__hash__) == "UnhashableCallable.__hash__"
+    )
+    # Builtin function:
+    assert eval_friendly_repr(print) == "print"
+    # Object:
+    assert eval_friendly_repr(object()) == "object()"
+    # Special float values:
+    assert eval_friendly_repr(float("nan")) == 'float("nan")'
+    # MethodDescriptorType
+    assert isinstance(str.join, types.MethodDescriptorType)
+    assert eval_friendly_repr(str.join) == "str.join"
+    # enums:
+    assert eval_friendly_repr(Color.RED) == "Color.RED"
+    # basic dataclass
+    assert eval_friendly_repr(Pair(None, None)) == "Pair(x=None, y=None)"
+    # do not attempt to re-use ReferencedIdentifiers
+    assert eval_friendly_repr(Pair(Pair, Pair)) == "Pair(x=Pair, y=Pair)"
+    # Preserve identical objects
+    a = Pair()
+    assert eval_friendly_repr(Pair(a, a)) == "Pair(x=(v1:=Pair(x=None, y=None)), y=v1)"
+
+    # We return to original repr() behaviors afterwards:
+    assert repr(float("nan")) == "nan"
+    assert repr(Color.RED) == "<Color.RED: 0>"
+
+
+class Wrapper:
+    def __init__(self, items, transform):
+        self.items = items
+        self.transform = transform
+
+    def __repr__(self):
+        return f"Wrapper({self.transform(repr(self.items))})"
+
+
+@pytest.mark.parametrize(
+    "transform,item_repr",
+    [
+        (str, "[1, 2]"),
+        (repr, "'[1, 2]'"),
+        (ascii, "'[1, 2]'"),
+        (str.strip, "[1, 2]"),
+        (lambda s: " ".join(s.split()), "[1, 2]"),
+    ],
+    ids=["unchanged", "repr", "ascii", "strip", "split"],
+)
+def test_eval_friendly_repr_of_transformed_nested_repr(
+    repr_tracing, transform, item_repr
+):
+    wrapper = Wrapper([1, 2], transform)
+    assert eval_friendly_repr(wrapper) == f"Wrapper({item_repr})"
+    aliased = item_repr.replace("[1, 2]", "(v1:=[1, 2])")
+    assert (
+        eval_friendly_repr(Pair(wrapper, wrapper.items))
+        == f"Pair(x=Wrapper({aliased}), y=v1)"
+    )
+
+
+def test_eval_friendly_repr_of_nested_aliases(repr_tracing):
+    inner = Pair()
+    outer = Pair(inner)
+    result = eval_friendly_repr(Pair(outer, Pair(outer, inner)))
+    assert result == (
+        "Pair(x=(v1:=Pair(x=(v2:=Pair(x=None, y=None)), y=None)), y=Pair(x=v1, y=v2))"
+    )
+    ast.parse(result)
 
 
 def test_eval_friendly_repr_beyond_digit_limit(small_int_str_digit_limit):

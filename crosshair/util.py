@@ -482,11 +482,6 @@ ATOMIC_IMMUTABLE_TYPES = (
 )
 
 
-# Ends an aliased value in the repr of EvalFriendlyReprContext until cleanup(); a
-# control character, which no repr of source code writes unescaped.
-_EFR_CLOSE = "\x1f"
-
-
 class EvalFriendlyReprContext:
     """
     Monkey-patch repr() to make some cases more ammenible to eval().
@@ -580,9 +575,7 @@ class EvalFriendlyReprContext:
             instance_overrides[obj] = lambda _: name
             if value_str == name:
                 return value_str
-            # The closing marker lets cleanup() parenthesize the assignment, which a
-            # keyword argument's value requires, and drop it when nothing aliases it.
-            return f"{name}:={value_str}{_EFR_CLOSE}{name}{_EFR_CLOSE}"
+            return f"{name}:={value_str}_ch_efc_{oid}_"
 
         self.patches = {repr: _eval_friendly_repr}
         COMPOSITE_TRACER.patching_module.add(self.patches)
@@ -592,29 +585,38 @@ class EvalFriendlyReprContext:
         COMPOSITE_TRACER.patching_module.pop(self.patches)
 
     def cleanup(self, output: str) -> str:
-        closings = re.compile(rf"{_EFR_CLOSE}(_ch_efr_\d+_){_EFR_CLOSE}")
-        counts = collections.Counter(
-            re.compile(r"\b_ch_efr_\d+_\b").findall(closings.sub("", output))
-        )
-        aliases: Dict[str, str] = {}
-        for varname, count in counts.items():
-            if count > 1:
-                aliases[varname] = f"v{len(aliases) + 1}"
-        output = closings.sub(
-            lambda match: ")" if match.group(1) in aliases else "", output
-        )
-        return re.compile(r"\b(_ch_efr_\d+_)\b(\:\=)?").sub(
-            lambda match: (
-                (
-                    f"({aliases[match.group(1)]}:="
-                    if match.group(2)
-                    else aliases[match.group(1)]
-                )
-                if match.group(1) in aliases
-                else ""
-            ),
-            output,
-        )
+        # "_ch_efr_" tokens name a value; "_ch_efc_" tokens end an assigned value.
+        tokens = list(re.finditer(r"_ch_ef([rc])_(\d+)_(:=)?", output))
+        counts = collections.Counter(t[2] for t in tokens if t[1] == "r")
+        repeated = [oid for oid, count in counts.items() if count > 1]
+        aliases = {oid: f"v{num}" for num, oid in enumerate(repeated, 1)}
+
+        unclosed: Dict[str, List[int]] = collections.defaultdict(list)
+        paired: Set[int] = set()
+        for token in tokens:
+            kind, oid, walrus = token.groups()
+            if kind == "r" and walrus:
+                unclosed[oid].append(token.start())
+            elif kind == "c" and unclosed[oid]:
+                paired.update((unclosed[oid].pop(), token.start()))
+
+        pieces = []
+        copied_to = 0
+        for token in tokens:
+            kind, oid, walrus = token.groups()
+            replacement = ""
+            if oid in aliases:
+                if kind == "r":
+                    paren = "(" if token.start() in paired else ""
+                    replacement = paren + aliases[oid]
+                elif token.start() in paired:
+                    replacement = ")"
+            # A ":=" after a closing token is not part of the token:
+            if kind == "c" or oid in aliases:
+                replacement += walrus or ""
+            pieces += [output[copied_to : token.start()], replacement]
+            copied_to = token.end()
+        return "".join(pieces) + output[copied_to:]
 
 
 def extract_module_from_file(filename: str) -> Tuple[str, str]:
