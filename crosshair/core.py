@@ -101,7 +101,6 @@ from crosshair.tracers import (
 from crosshair.type_repo import get_subclass_map
 from crosshair.util import (
     ATOMIC_IMMUTABLE_TYPES,
-    CROSSHAIR_EXTRA_ASSERTS,
     UNABLE_TO_REPR_TEXT,
     AttributeHolder,
     CrossHairInternal,
@@ -110,7 +109,6 @@ from crosshair.util import (
     EvalFriendlyReprContext,
     IdKeyedDict,
     IgnoreAttempt,
-    NoStateSpace,
     NotDeterministic,
     ReferencedIdentifier,
     UnexploredPath,
@@ -873,6 +871,26 @@ def gen_args(sig: inspect.Signature) -> inspect.BoundArguments:
     return args
 
 
+class PathArguments:
+    """The arguments of the call that a path explores."""
+
+    def __init__(self, solver: object):
+        self.args: Optional[BoundArguments] = None
+
+
+def path_args(sig: inspect.Signature) -> BoundArguments:
+    """
+    Get the arguments for the current path's call.
+
+    Returns the StateSpace's `PathArguments` when set; otherwise, generates and
+    records them.
+    """
+    record = context_statespace().extra(PathArguments)
+    if record.args is None:
+        record.args = gen_args(sig)
+    return record.args
+
+
 def message_sort_key(m: AnalysisMessage) -> tuple:
     return (m.state, UNABLE_TO_REPR_TEXT not in m.message, -len(m.message))
 
@@ -1394,14 +1412,12 @@ def analyze_calltree(
 
     def run_path(
         space: StateSpace,
-    ) -> PathOutcome[Tuple[CallAnalysis, ConcreteRefutation]]:
+    ) -> PathOutcome[CallAnalysis]:
         nonlocal failing_precondition, failing_precondition_reason
         nonlocal num_confirmed_paths
         try:
             # The real work happens here!:
-            call_analysis, refutation = attempt_call(
-                conditions, short_circuit, enforced_conditions
-            )
+            call_analysis = attempt_call(conditions, short_circuit, enforced_conditions)
         except NotDeterministic:
             # TODO: Improve nondeterminism helpfulness
             tb = extract_tb(sys.exc_info()[2])
@@ -1440,22 +1456,13 @@ def analyze_calltree(
         if status == VerificationStatus.CONFIRMED:
             num_confirmed_paths += 1
         elif status == VerificationStatus.REFUTED:
-            if refutation is None:
-                return PathOutcome(call_analysis, breakout=True)
             return PathOutcome(
-                CallAnalysis(VerificationStatus.UNKNOWN),
-                candidate=(call_analysis, refutation),
+                CallAnalysis(VerificationStatus.UNKNOWN), candidate=call_analysis
             )
         return PathOutcome(call_analysis)
 
     exploration = Exploration(options, search_root, run_path)
-    top_analysis: Optional[CallAnalysis] = None
-    for call_analysis, refutation in exploration:
-        if replay_refutation(
-            conditions, refutation, options, short_circuit, enforced_conditions
-        ):
-            top_analysis = call_analysis
-            break
+    top_analysis = next(iter(exploration), None)
     space_exhausted = exploration.exhausted
     if top_analysis is None:
         top_analysis = search_root.child.get_result()
@@ -1544,10 +1551,13 @@ class Exploration(Generic[_T]):
     handle. Stops on caller breakout, path exhaustion, the per-condition timeout,
     the iteration cap, or too many uninteresting iterations.
 
+    `run_path` gets its call's arguments from `path_args`. When an approximate
+    path produces a candidate, `run_path` runs again in a fresh StateSpace with
+    the path's realized arguments, and that run's candidate (if any) replaces it.
+
     Iterating yields each candidate outside of any StateSpace and without
     symbolic patches; exploration resumes when the consumer asks for the next
-    one. `top_analysis`, `exhausted`, and `iterations` describe the
-    exploration so far.
+    one. `exhausted` and `iterations` describe the exploration so far.
     """
 
     def __init__(
@@ -1559,9 +1569,33 @@ class Exploration(Generic[_T]):
         self.options = options
         self.search_root = search_root
         self.run_path = run_path
-        self.top_analysis: Optional[CallAnalysis] = None
         self.exhausted = False
         self.iterations = 0
+
+    def _run_path(self, space: StateSpace) -> PathOutcome[_T]:
+        try:
+            return self.run_path(space)
+        except IgnoreAttempt:
+            return PathOutcome(CallAnalysis())
+        except UnexploredPath:
+            return PathOutcome(CallAnalysis(VerificationStatus.UNKNOWN))
+
+    def _replay(self, args: BoundArguments) -> Optional[_T]:
+        debug("Replaying an approximate path with concrete arguments")
+        per_path_timeout = self.options.get_per_path_timeout()
+        space = StateSpace(
+            execution_deadline=process_time() + per_path_timeout,
+            model_check_timeout=per_path_timeout / 2,
+            search_root=RootNode(),
+        )
+        space.extra(PathArguments).args = args
+        with (
+            condition_parser(self.options.analysis_kind),
+            COMPOSITE_TRACER,
+            NoTracing(),
+            StateSpaceContext(space),
+        ):
+            return self._run_path(space).candidate
 
     def __iter__(self) -> Iterator[_T]:
         options = self.options
@@ -1588,50 +1622,45 @@ class Exploration(Generic[_T]):
                         model_check_timeout=per_path_timeout / 2,
                         search_root=search_root,
                     )
+                    replay_args: Optional[BoundArguments] = None
                     with (
                         condition_parser(options.analysis_kind),
                         COMPOSITE_TRACER,
                         NoTracing(),
                         StateSpaceContext(space),
                     ):
-                        outcome: PathOutcome[_T]
-                        try:
-                            outcome = self.run_path(space)
-                        except IgnoreAttempt:
-                            outcome = PathOutcome(CallAnalysis())
-                        except UnexploredPath:
-                            outcome = PathOutcome(
-                                CallAnalysis(VerificationStatus.UNKNOWN)
-                            )
+                        outcome = self._run_path(space)
+                        if outcome.candidate is not None and space.is_approximate:
+                            replay_args = deep_realize(space.extra(PathArguments).args)
                         debug(
                             "Verification status:",
                             outcome.analysis.verification_status,
                         )
-                        self.top_analysis, self.exhausted = space.bubble_status(
-                            outcome.analysis
-                        )
+                        _, self.exhausted = space.bubble_status(outcome.analysis)
                         debug("Path tree stats", search_root.stats())
-                        if outcome.breakout:
-                            break
-                        if outcome.candidate is not None:
-                            candidate = outcome.candidate
-                            break
-                        if self.exhausted:
-                            options.incr("exhaustion")
-                            debug("Stopping due to path exhaustion")
-                            break
-                        if max_uninteresting_iterations != sys.maxsize:
-                            iters_since_discovery = getattr(
-                                search_root.pathing_oracle, "iters_since_discovery"
+                    if replay_args is not None:
+                        outcome = replace(outcome, candidate=self._replay(replay_args))
+                    if outcome.breakout:
+                        break
+                    if outcome.candidate is not None:
+                        candidate = outcome.candidate
+                        break
+                    if self.exhausted:
+                        options.incr("exhaustion")
+                        debug("Stopping due to path exhaustion")
+                        break
+                    if max_uninteresting_iterations != sys.maxsize:
+                        iters_since_discovery = getattr(
+                            search_root.pathing_oracle, "iters_since_discovery"
+                        )
+                        assert isinstance(iters_since_discovery, int)
+                        debug("iters_since_discovery", iters_since_discovery)
+                        if iters_since_discovery > max_uninteresting_iterations:
+                            debug(
+                                "Stopping due to --max_uninteresting_iterations=",
+                                max_uninteresting_iterations,
                             )
-                            assert isinstance(iters_since_discovery, int)
-                            debug("iters_since_discovery", iters_since_discovery)
-                            if iters_since_discovery > max_uninteresting_iterations:
-                                debug(
-                                    "Stopping due to --max_uninteresting_iterations=",
-                                    max_uninteresting_iterations,
-                                )
-                                break
+                            break
             if candidate is None:
                 return
             yield candidate
@@ -1660,7 +1689,7 @@ def explore_paths(
     """
 
     def run_path(space: StateSpace) -> PathOutcome:
-        pre_args = gen_args(sig)
+        pre_args = path_args(sig)
         args = deepcopyext(pre_args, CopyMode.REGULAR, {})
         ret: object = None
         user_exc: Optional[BaseException] = None
@@ -1805,45 +1834,18 @@ def _copy_compares_equal(value: object) -> bool:
         return False
 
 
-class CallOutcomeKind(enum.Enum):
-    PRE_FAIL = "precondition is false"
-    PRE_ERR = "precondition raised"
-    IGNORED = "ignored"
-    EXPECTED_RAISE = "raised an expected exception"
-    EXEC_ERR = "function raised"
-    ARGS_UNCOPIED = "arguments could not be copied"
-    ARG_CHANGED = "argument changed"
-    OLD_UNAVAILABLE = "__old__ could not be copied"
-    POST_ERR = "postcondition raised"
-    POST_FAIL = "postcondition is false"
-    POST_OK = "postcondition is true"
-
-
-@dataclass
-class CallOutcome:
-    kind: CallOutcomeKind
-    snapshot: ArgumentSnapshot
-    precondition: Optional[ConditionExpr] = None
-    exc: Optional[BaseException] = None
-    exc_stack: Optional[StackSummary] = None
-    return_value: object = None
-    changed_argname: Optional[str] = None
-
-
-def check_call(
+def attempt_call(
     conditions: Conditions,
-    original_args: BoundArguments,
     short_circuit: ShortCircuitingContext,
     enforced_conditions: EnforcedConditions,
-) -> CallOutcome:
-    """
-    Call the function with copies of the given arguments, checking its contract.
-
-    Exceptions are captured in the outcome; values in it are not realized.
-    """
+) -> CallAnalysis:
+    """Check the function's contract on the current path's arguments."""
     assert not is_tracing()
     fn = conditions.fn
+    space = context_statespace()
+    msg_gen = MessageGenerator(conditions.src_fn)
     with enforced_conditions.enabled_enforcement():
+        original_args = path_args(conditions.sig)
         snapshot = ArgumentSnapshot(original_args.arguments)
     bound_args = BoundArguments(conditions.sig, snapshot.copies)  # type: ignore
 
@@ -1853,18 +1855,6 @@ def check_call(
     # demonstrate immutability.
     lcls = {"__old__": AttributeHolder(lcls), **lcls}
     expected_exceptions = conditions.raises
-
-    def filtered(
-        efilter: ExceptionFilter, kind: CallOutcomeKind, **kw: Any
-    ) -> CallOutcome:
-        if efilter.ignore:
-            if efilter.analysis.verification_status == VerificationStatus.CONFIRMED:
-                return CallOutcome(CallOutcomeKind.EXPECTED_RAISE, snapshot)
-            return CallOutcome(CallOutcomeKind.IGNORED, snapshot)
-        assert efilter.user_exc is not None
-        exc, exc_stack = efilter.user_exc
-        return CallOutcome(kind, snapshot, exc=exc, exc_stack=exc_stack, **kw)
-
     for precondition in conditions.pre:
         if not precondition.evaluate:
             continue
@@ -1875,12 +1865,26 @@ def check_call(
                 precondition_ok = realize(prefer_true(precondition_ok))
             if not precondition_ok:
                 debug("Failed to meet precondition", precondition.expr_source)
-                return CallOutcome(
-                    CallOutcomeKind.PRE_FAIL, snapshot, precondition=precondition
-                )
-        if efilter.ignore or efilter.user_exc is not None:
-            debug("Exception in precondition", precondition.expr_source)
-            return filtered(efilter, CallOutcomeKind.PRE_ERR, precondition=precondition)
+                return CallAnalysis(failing_precondition=precondition)
+        if efilter.ignore:
+            debug("Ignored exception in precondition.", efilter.analysis)
+            return efilter.analysis
+        elif efilter.user_exc is not None:
+            user_exc, tb = efilter.user_exc
+            with ResumedTracing():
+                user_exc = space.detach_path(user_exc)
+            formatted_tb = tb.format()
+            debug(
+                "Exception attempting to meet precondition",
+                precondition.expr_source,
+                ":",
+                user_exc,
+                formatted_tb,
+            )
+            return CallAnalysis(
+                failing_precondition=precondition,
+                failing_precondition_reason=f'it raised "{repr(user_exc)} at {formatted_tb[-1]}"',
+            )
 
     with ExceptionFilter(expected_exceptions) as efilter:
         unenforced_fn = NoEnforce(fn)
@@ -1900,9 +1904,34 @@ def check_call(
             "__old__": old_args,
             fn.__name__: fn,
         }
-    if efilter.ignore or efilter.user_exc is not None:
-        debug("Exception in function body.")
-        return filtered(efilter, CallOutcomeKind.EXEC_ERR)
+
+    if efilter.ignore:
+        debug("Ignored exception in function.", efilter.analysis)
+        return efilter.analysis
+    elif efilter.user_exc is not None:
+        e, tb = efilter.user_exc
+        tb_desc = tb.format()
+        frame_filename, frame_lineno = frame_summary_for_fn(conditions.src_fn, tb)
+        with ResumedTracing():
+            e = space.detach_path(e)
+        detail = name_of_type(type(e)) + ": " + str(e)
+        detail += " " + make_counterexample_message(
+            conditions, original_args, copy_note=snapshot.counterexample_note()
+        )
+        debug("exception while evaluating function body:", detail)
+        debug("exception traceback:", ch_stack(tb))
+        return CallAnalysis(
+            VerificationStatus.REFUTED,
+            [
+                msg_gen.make(
+                    MessageType.EXEC_ERR,
+                    detail,
+                    frame_filename,
+                    frame_lineno,
+                    "".join(tb_desc),
+                )
+            ],
+        )
 
     (post_condition,) = conditions.post
     assert post_condition.evaluate is not None
@@ -1911,9 +1940,14 @@ def check_call(
             name for name in bound_args.arguments if name not in conditions.mutable_args
         ]
         if checked_args and snapshot.failures():
-            return CallOutcome(
-                CallOutcomeKind.ARGS_UNCOPIED, snapshot, return_value=__return__
+            with ResumedTracing():
+                space.detach_path()
+            detail = (
+                "Cannot check that arguments are unchanged: "
+                f"{snapshot.describe_failures()}. "
+                "Define __deepcopy__, or list every argument in post[...]."
             )
+            return _contract_error(msg_gen, post_condition, detail)
         for argname in checked_args:
             old_val = original_args.arguments[argname]
             new_val = bound_args.arguments[argname]
@@ -1922,13 +1956,23 @@ def check_call(
                     unchanged = old_val is new_val or bool(old_val == new_val)
                 except Exception:
                     unchanged = False
-            if not unchanged:
-                return CallOutcome(
-                    CallOutcomeKind.ARG_CHANGED,
-                    snapshot,
-                    return_value=__return__,
-                    changed_argname=argname,
+            if unchanged:
+                continue
+            with ResumedTracing():
+                space.detach_path()
+            if _copy_compares_equal(old_val):
+                detail = f'Argument "{argname}" changed ' + make_counterexample_message(
+                    conditions, original_args, __return__
                 )
+            else:
+                typename = name_of_type(type(deep_realize(old_val)))
+                detail = (
+                    f'Cannot check that argument "{argname}" is unchanged: '
+                    "a copy of it does not compare equal to the original "
+                    f"(does {typename} define __eq__?). "
+                    f'Define __eq__, or list "{argname}" in post[...].'
+                )
+            return _contract_error(msg_gen, post_condition, detail)
 
     old_unavailable = False
     with ExceptionFilter(expected_exceptions) as efilter:
@@ -1943,161 +1987,24 @@ def check_call(
             except _OldUnavailable:
                 old_unavailable = True
     if old_unavailable:
-        return CallOutcome(
-            CallOutcomeKind.OLD_UNAVAILABLE, snapshot, return_value=__return__
-        )
-    if efilter.ignore or efilter.user_exc is not None:
-        debug("Exception in postcondition.")
-        return filtered(efilter, CallOutcomeKind.POST_ERR, return_value=__return__)
-    kind = CallOutcomeKind.POST_OK if isok else CallOutcomeKind.POST_FAIL
-    return CallOutcome(kind, snapshot, return_value=__return__)
-
-
-@dataclass
-class ConcreteRefutation:
-    """Realized arguments for a refuting call, and how that call failed."""
-
-    args: BoundArguments
-    kind: CallOutcomeKind
-    exc_type: Optional[Type[BaseException]]
-    is_approximate: bool
-
-    def reproduced_by(self, outcome: CallOutcome) -> bool:
-        exc_type = None if outcome.exc is None else type(outcome.exc)
-        return outcome.kind == self.kind and exc_type is self.exc_type
-
-
-def attempt_call(
-    conditions: Conditions,
-    short_circuit: ShortCircuitingContext,
-    enforced_conditions: EnforcedConditions,
-) -> Tuple[CallAnalysis, Optional[ConcreteRefutation]]:
-    """
-    Check the function's contract on symbolic arguments.
-
-    For a refutation that can be re-checked with concrete values, also returns
-    realized arguments and the expected outcome.
-    """
-    assert not is_tracing()
-    space = context_statespace()
-    msg_gen = MessageGenerator(conditions.src_fn)
-    with enforced_conditions.enabled_enforcement():
-        original_args = gen_args(conditions.sig)
-    outcome = check_call(conditions, original_args, short_circuit, enforced_conditions)
-    kind = outcome.kind
-    snapshot = outcome.snapshot
-    __return__ = outcome.return_value
-    (post_condition,) = conditions.post
-    concrete_args: Optional[BoundArguments] = None
-
-    def counterexample(return_val: object = None, copy_note: str = "") -> str:
-        nonlocal concrete_args
-        concrete_args = space.extra(LazyCreationRepr).deep_realize(original_args)
-        return make_counterexample_message(
-            conditions, concrete_args, return_val, copy_note
-        )
-
-    def refutation(
-        analysis: CallAnalysis, exc: Optional[BaseException]
-    ) -> Tuple[CallAnalysis, Optional[ConcreteRefutation]]:
-        if (
-            concrete_args is None
-            or snapshot.failures()
-            or space.extra(FunctionInterps).has_interpretations()
-        ):
-            return (analysis, None)
-        exc_type = None if exc is None else type(exc)
-        replay = ConcreteRefutation(concrete_args, kind, exc_type, space.is_approximate)
-        return (analysis, replay)
-
-    if kind == CallOutcomeKind.POST_OK:
-        debug("Postcondition confirmed.")
-        return (CallAnalysis(VerificationStatus.CONFIRMED), None)
-    elif kind == CallOutcomeKind.IGNORED:
-        return (CallAnalysis(), None)
-    elif kind == CallOutcomeKind.EXPECTED_RAISE:
-        return (CallAnalysis(VerificationStatus.CONFIRMED), None)
-    elif kind == CallOutcomeKind.PRE_FAIL:
-        return (CallAnalysis(failing_precondition=outcome.precondition), None)
-
-    exc, tb = outcome.exc, outcome.exc_stack
-    with ResumedTracing():
-        exc = space.detach_path(exc)
-
-    if kind == CallOutcomeKind.PRE_ERR:
-        assert tb is not None
-        formatted_tb = tb.format()
-        assert outcome.precondition is not None
-        debug(
-            "Exception attempting to meet precondition",
-            outcome.precondition.expr_source,
-            ":",
-            exc,
-            formatted_tb,
-        )
-        reason = f'it raised "{repr(exc)} at {formatted_tb[-1]}"'
-        return (
-            CallAnalysis(
-                failing_precondition=outcome.precondition,
-                failing_precondition_reason=reason,
-            ),
-            None,
-        )
-    elif kind == CallOutcomeKind.EXEC_ERR:
-        assert exc is not None and tb is not None
-        tb_desc = tb.format()
-        frame_filename, frame_lineno = frame_summary_for_fn(conditions.src_fn, tb)
-        detail = name_of_type(type(exc)) + ": " + str(exc)
-        detail += " " + counterexample(copy_note=snapshot.counterexample_note())
-        debug("exception while evaluating function body:", detail)
-        debug("exception traceback:", ch_stack(tb))
-        return refutation(
-            CallAnalysis(
-                VerificationStatus.REFUTED,
-                [
-                    msg_gen.make(
-                        MessageType.EXEC_ERR,
-                        detail,
-                        frame_filename,
-                        frame_lineno,
-                        "".join(tb_desc),
-                    )
-                ],
-            ),
-            exc,
-        )
-    elif kind == CallOutcomeKind.ARGS_UNCOPIED:
-        detail = (
-            "Cannot check that arguments are unchanged: "
-            f"{snapshot.describe_failures()}. "
-            "Define __deepcopy__, or list every argument in post[...]."
-        )
-        return (_contract_error(msg_gen, post_condition, detail), None)
-    elif kind == CallOutcomeKind.ARG_CHANGED:
-        argname = outcome.changed_argname
-        assert argname is not None
-        old_val = original_args.arguments[argname]
-        if _copy_compares_equal(old_val):
-            detail = f'Argument "{argname}" changed ' + counterexample(__return__)
-        else:
-            typename = name_of_type(type(deep_realize(old_val)))
-            detail = (
-                f'Cannot check that argument "{argname}" is unchanged: '
-                "a copy of it does not compare equal to the original "
-                f"(does {typename} define __eq__?). "
-                f'Define __eq__, or list "{argname}" in post[...].'
-            )
-        return refutation(_contract_error(msg_gen, post_condition, detail), exc)
-    elif kind == CallOutcomeKind.OLD_UNAVAILABLE:
+        with ResumedTracing():
+            space.detach_path()
         detail = (
             f"Cannot read __old__: {snapshot.describe_failures()}. "
             "Define __deepcopy__, or avoid __old__."
         )
-        return (_contract_error(msg_gen, post_condition, detail), None)
-    elif kind == CallOutcomeKind.POST_ERR:
-        assert exc is not None and tb is not None
-        detail = name_of_type(type(exc)) + ": " + str(exc)
-        detail += " " + counterexample(__return__, snapshot.counterexample_note())
+        return _contract_error(msg_gen, post_condition, detail)
+    if efilter.ignore:
+        debug("Ignored exception in postcondition.", efilter.analysis)
+        return efilter.analysis
+    elif efilter.user_exc is not None:
+        e, tb = efilter.user_exc
+        with ResumedTracing():
+            e = space.detach_path(e)
+        detail = name_of_type(type(e)) + ": " + str(e)
+        detail += " " + make_counterexample_message(
+            conditions, original_args, __return__, snapshot.counterexample_note()
+        )
         debug("exception while calling postcondition:", detail)
         debug("exception traceback:", ch_stack(tb))
         failures = [
@@ -2109,10 +2016,16 @@ def attempt_call(
                 "".join(tb.format()),
             )
         ]
-        return refutation(CallAnalysis(VerificationStatus.REFUTED, failures), exc)
+        return CallAnalysis(VerificationStatus.REFUTED, failures)
+    if isok:
+        debug("Postcondition confirmed.")
+        return CallAnalysis(VerificationStatus.CONFIRMED)
     else:
-        assert kind == CallOutcomeKind.POST_FAIL
-        detail = "false " + counterexample(__return__, snapshot.counterexample_note())
+        with ResumedTracing():
+            space.detach_path()
+        detail = "false " + make_counterexample_message(
+            conditions, original_args, __return__, snapshot.counterexample_note()
+        )
         debug(detail)
         failures = [
             msg_gen.make(
@@ -2123,62 +2036,7 @@ def attempt_call(
                 "",
             )
         ]
-        return refutation(CallAnalysis(VerificationStatus.REFUTED, failures), exc)
-
-
-def replay_concretely(
-    options: AnalysisOptions,
-    args: BoundArguments,
-    run: Callable[[BoundArguments], _T],
-    fallback: _T,
-) -> _T:
-    """
-    Call `run` on a copy of `args`, outside of any StateSpace, with tracing on.
-
-    Objects that cannot be copied are shared with `args`.
-
-    Returns `fallback` when the call encounters a symbolic value, or raises
-    `IgnoreAttempt` or `UnexploredPath`.
-    """
-    debug("Replaying with concrete arguments")
-    copied = deepcopyext(args, CopyMode.BEST_EFFORT, {})
-    try:
-        with condition_parser(options.analysis_kind), COMPOSITE_TRACER:
-            return run(copied)
-    except (NoStateSpace, IgnoreAttempt, UnexploredPath) as exc:
-        debug("Unable to replay concretely:", type(exc).__name__, exc)
-        return fallback
-
-
-def replay_refutation(
-    conditions: Conditions,
-    refutation: ConcreteRefutation,
-    options: AnalysisOptions,
-    short_circuit: ShortCircuitingContext,
-    enforced_conditions: EnforcedConditions,
-) -> bool:
-    """
-    Whether a call with the refutation's arguments fails in the same way.
-
-    Runs outside of any StateSpace. Also returns True when the call encounters a
-    symbolic value.
-    """
-
-    def check(args: BoundArguments) -> Optional[CallOutcome]:
-        with NoTracing():
-            return check_call(conditions, args, short_circuit, enforced_conditions)
-
-    outcome = replay_concretely(options, refutation.args, check, None)
-    if outcome is None:
-        return True
-    if refutation.reproduced_by(outcome):
-        debug("Concrete replay reproduced the refutation")
-        return True
-    detail = f"expected {refutation.kind.value}, but {outcome.kind.value}"
-    if CROSSHAIR_EXTRA_ASSERTS and not refutation.is_approximate:
-        raise CrossHairInternal(f"Concrete replay did not reproduce: {detail}")
-    debug("Concrete replay did not reproduce:", detail)
-    return False
+        return CallAnalysis(VerificationStatus.REFUTED, failures)
 
 
 def _mutability_testing_hash(o: object) -> int:

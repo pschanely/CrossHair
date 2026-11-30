@@ -22,9 +22,15 @@ Version 0.0.115
    which previously could produce counterexamples that don't actually fail.
    ``crosshair check`` and ``crosshair watch`` keep searching when a
    counterexample does not reproduce. ``crosshair search`` and
+ * Results from paths with approximately modeled values are now re-run with
+   concrete values before they're reported. Symbolic floats are modeled with
+   real number arithmetic, which previously could produce counterexamples that
+   don't actually fail. Such results are reported as the concrete run
+   produces them: ``crosshair check`` and ``crosshair watch`` keep searching
+   when a counterexample does not reproduce, ``crosshair search`` and
    ``crosshair diffbehavior`` skip results that do not reproduce, and
-   ``crosshair cover`` takes return values, exceptions, and coverage from
-   concrete runs.
+   ``crosshair cover`` takes return values, exceptions, and coverage from the
+   concrete run.
  * Fixed ``crosshair check`` sometimes confirming a condition even though some
    paths were checked only with approximate (real number) float semantics.
  * Faster solving for integer true division (``int / int``) under the
