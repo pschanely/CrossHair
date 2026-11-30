@@ -23,7 +23,13 @@ from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from inspect import BoundArguments, Signature, isabstract
 from time import process_time
-from traceback import StackSummary, extract_stack, extract_tb, format_exc
+from traceback import (
+    StackSummary,
+    extract_stack,
+    extract_tb,
+    format_exc,
+    format_exception,
+)
 from typing import (
     Any,
     Callable,
@@ -871,26 +877,6 @@ def gen_args(sig: inspect.Signature) -> inspect.BoundArguments:
     return args
 
 
-class PathArguments:
-    """The arguments of the call that a path explores."""
-
-    def __init__(self, solver: object):
-        self.args: Optional[BoundArguments] = None
-
-
-def path_args(sig: inspect.Signature) -> BoundArguments:
-    """
-    Get the arguments for the current path's call.
-
-    Returns the StateSpace's `PathArguments` when set; otherwise, generates and
-    records them.
-    """
-    record = context_statespace().extra(PathArguments)
-    if record.args is None:
-        record.args = gen_args(sig)
-    return record.args
-
-
 def message_sort_key(m: AnalysisMessage) -> tuple:
     return (m.state, UNABLE_TO_REPR_TEXT not in m.message, -len(m.message))
 
@@ -1410,34 +1396,38 @@ def analyze_calltree(
         interceptor=short_circuit.make_interceptor,
     )
 
-    def run_path(
-        space: StateSpace,
-    ) -> PathOutcome[CallAnalysis]:
+    def gen_call_args() -> BoundArguments:
+        with enforced_conditions.enabled_enforcement():
+            return gen_args(conditions.sig)
+
+    def report_nondeterminism(exc: NotDeterministic) -> PathOutcome[CallAnalysis]:
+        # TODO: Improve nondeterminism helpfulness
+        tb = extract_tb(exc.__traceback__)
+        frame_filename, frame_lineno = frame_summary_for_fn(conditions.src_fn, tb)
+        msg_gen = MessageGenerator(conditions.src_fn)
+        return PathOutcome(
+            CallAnalysis(
+                VerificationStatus.REFUTED,
+                [
+                    msg_gen.make(
+                        MessageType.EXEC_ERR,
+                        "NotDeterministic: Found a different execution paths after making the same decisions",
+                        frame_filename,
+                        frame_lineno,
+                        "".join(format_exception(type(exc), exc, exc.__traceback__)),
+                    )
+                ],
+            ),
+            breakout=True,
+        )
+
+    def run_path(space: StateSpace, args: BoundArguments) -> PathOutcome[CallAnalysis]:
         nonlocal failing_precondition, failing_precondition_reason
         nonlocal num_confirmed_paths
-        try:
-            # The real work happens here!:
-            call_analysis = attempt_call(conditions, short_circuit, enforced_conditions)
-        except NotDeterministic:
-            # TODO: Improve nondeterminism helpfulness
-            tb = extract_tb(sys.exc_info()[2])
-            frame_filename, frame_lineno = frame_summary_for_fn(conditions.src_fn, tb)
-            msg_gen = MessageGenerator(conditions.src_fn)
-            return PathOutcome(
-                CallAnalysis(
-                    VerificationStatus.REFUTED,
-                    [
-                        msg_gen.make(
-                            MessageType.EXEC_ERR,
-                            "NotDeterministic: Found a different execution paths after making the same decisions",
-                            frame_filename,
-                            frame_lineno,
-                            traceback.format_exc(),
-                        )
-                    ],
-                ),
-                breakout=True,
-            )
+        # The real work happens here!:
+        call_analysis = attempt_call(
+            conditions, args, short_circuit, enforced_conditions
+        )
         if failing_precondition is not None:
             cur_precondition = call_analysis.failing_precondition
             if cur_precondition is None:
@@ -1461,7 +1451,9 @@ def analyze_calltree(
             )
         return PathOutcome(call_analysis)
 
-    exploration = Exploration(options, search_root, run_path)
+    exploration = Exploration(
+        options, search_root, gen_call_args, run_path, report_nondeterminism
+    )
     top_analysis = next(iter(exploration), None)
     space_exhausted = exploration.exhausted
     if top_analysis is None:
@@ -1544,16 +1536,18 @@ class Exploration(Generic[_T]):
     """
     The shared per-path exploration loop, iterated for its candidates.
 
-    Repeatedly builds a StateSpace and runs `run_path`, which returns the
-    CallAnalysis to bubble into the search tree (and may request an early stop).
+    Repeatedly builds a StateSpace, generates arguments with `gen_args`, and
+    runs `run_path` on them, which returns the CallAnalysis to bubble into the
+    search tree (and may request an early stop).
     Classifies the control-flow exceptions (`IgnoreAttempt`, `UnexploredPath`)
-    uniformly; anything else (including `NotDeterministic`) is `run_path`'s to
-    handle. Stops on caller breakout, path exhaustion, the per-condition timeout,
-    the iteration cap, or too many uninteresting iterations.
+    uniformly, and gets the outcome of a nondeterministic path from
+    `on_nondeterminism`. Stops on caller breakout, path exhaustion, the
+    per-condition timeout, the iteration cap, or too many uninteresting
+    iterations.
 
-    `run_path` gets its call's arguments from `path_args`. When an approximate
-    path produces a candidate, `run_path` runs again in a fresh StateSpace with
-    the path's realized arguments, and that run's candidate (if any) replaces it.
+    When an approximate path produces a candidate, `run_path` runs again in a
+    fresh StateSpace with the path's realized arguments, and that run's
+    candidate (if any) replaces it.
 
     Iterating yields each candidate outside of any StateSpace and without
     symbolic patches; exploration resumes when the consumer asks for the next
@@ -1564,21 +1558,27 @@ class Exploration(Generic[_T]):
         self,
         options: AnalysisOptions,
         search_root: RootNode,
-        run_path: Callable[[StateSpace], PathOutcome[_T]],
+        gen_args: Callable[[], BoundArguments],
+        run_path: Callable[[StateSpace, BoundArguments], PathOutcome[_T]],
+        on_nondeterminism: Callable[[NotDeterministic], PathOutcome[_T]],
     ):
         self.options = options
         self.search_root = search_root
+        self.gen_args = gen_args
         self.run_path = run_path
+        self.on_nondeterminism = on_nondeterminism
         self.exhausted = False
         self.iterations = 0
 
-    def _run_path(self, space: StateSpace) -> PathOutcome[_T]:
+    def _attempt(self, run: Callable[[], PathOutcome[_T]]) -> PathOutcome[_T]:
         try:
-            return self.run_path(space)
+            return run()
         except IgnoreAttempt:
             return PathOutcome(CallAnalysis())
         except UnexploredPath:
             return PathOutcome(CallAnalysis(VerificationStatus.UNKNOWN))
+        except NotDeterministic as exc:
+            return self.on_nondeterminism(exc)
 
     def _replay(self, args: BoundArguments) -> Optional[_T]:
         debug("Replaying an approximate path with concrete arguments")
@@ -1588,14 +1588,13 @@ class Exploration(Generic[_T]):
             model_check_timeout=per_path_timeout / 2,
             search_root=RootNode(),
         )
-        space.extra(PathArguments).args = args
         with (
             condition_parser(self.options.analysis_kind),
             COMPOSITE_TRACER,
             NoTracing(),
             StateSpaceContext(space),
         ):
-            return self._run_path(space).candidate
+            return self._attempt(lambda: self.run_path(space, args)).candidate
 
     def __iter__(self) -> Iterator[_T]:
         options = self.options
@@ -1629,9 +1628,16 @@ class Exploration(Generic[_T]):
                         NoTracing(),
                         StateSpaceContext(space),
                     ):
-                        outcome = self._run_path(space)
+                        args: Optional[BoundArguments] = None
+
+                        def run() -> PathOutcome[_T]:
+                            nonlocal args
+                            args = self.gen_args()
+                            return self.run_path(space, args)
+
+                        outcome = self._attempt(run)
                         if outcome.candidate is not None and space.is_approximate:
-                            replay_args = deep_realize(space.extra(PathArguments).args)
+                            replay_args = deep_realize(args)
                         debug(
                             "Verification status:",
                             outcome.analysis.verification_status,
@@ -1688,35 +1694,39 @@ def explore_paths(
     propagates to the caller.
     """
 
-    def run_path(space: StateSpace) -> PathOutcome:
-        pre_args = path_args(sig)
+    def run_path(space: StateSpace, pre_args: BoundArguments) -> PathOutcome:
         args = deepcopyext(pre_args, CopyMode.REGULAR, {})
         ret: object = None
         user_exc: Optional[BaseException] = None
         user_exc_stack: Optional[StackSummary] = None
-        try:
-            with ExceptionFilter() as efilter, ResumedTracing():
-                ret = fn(args)
-            if efilter.user_exc:
-                if isinstance(efilter.user_exc[0], NotDeterministic):
-                    raise NotDeterministic
-                else:
-                    user_exc, user_exc_stack = efilter.user_exc
-            with ResumedTracing():
-                candidate = on_path_complete(
-                    space, pre_args, args, ret, user_exc, user_exc_stack
-                )
-        except NotDeterministic:
-            if on_nondeterminism is None:
-                raise
-            debug("Ignoring nondeterministic path:", format_exc())
-            on_nondeterminism()
-            return PathOutcome(CallAnalysis())
+        with ExceptionFilter() as efilter, ResumedTracing():
+            ret = fn(args)
+        if efilter.user_exc:
+            if isinstance(efilter.user_exc[0], NotDeterministic):
+                raise NotDeterministic
+            else:
+                user_exc, user_exc_stack = efilter.user_exc
+        with ResumedTracing():
+            candidate = on_path_complete(
+                space, pre_args, args, ret, user_exc, user_exc_stack
+            )
         return PathOutcome(
             CallAnalysis(VerificationStatus.CONFIRMED), candidate=candidate
         )
 
-    return Exploration(options, search_root, run_path)
+    def ignore_nondeterminism(exc: NotDeterministic) -> PathOutcome:
+        if on_nondeterminism is None:
+            raise exc
+        debug(
+            "Ignoring nondeterministic path:",
+            "".join(format_exception(type(exc), exc, exc.__traceback__)),
+        )
+        on_nondeterminism()
+        return PathOutcome(CallAnalysis())
+
+    return Exploration(
+        options, search_root, lambda: gen_args(sig), run_path, ignore_nondeterminism
+    )
 
 
 def make_counterexample_message(
@@ -1836,16 +1846,16 @@ def _copy_compares_equal(value: object) -> bool:
 
 def attempt_call(
     conditions: Conditions,
+    original_args: BoundArguments,
     short_circuit: ShortCircuitingContext,
     enforced_conditions: EnforcedConditions,
 ) -> CallAnalysis:
-    """Check the function's contract on the current path's arguments."""
+    """Check the function's contract on the given arguments."""
     assert not is_tracing()
     fn = conditions.fn
     space = context_statespace()
     msg_gen = MessageGenerator(conditions.src_fn)
     with enforced_conditions.enabled_enforcement():
-        original_args = path_args(conditions.sig)
         snapshot = ArgumentSnapshot(original_args.arguments)
     bound_args = BoundArguments(conditions.sig, snapshot.copies)  # type: ignore
 
