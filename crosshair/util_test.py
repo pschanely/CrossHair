@@ -175,7 +175,7 @@ def test_eval_friendly_repr():
         # Preserve identical objects
         a = Pair()
         assert (
-            eval_friendly_repr(Pair(a, a)) == "Pair(x=v1:=Pair(x=None, y=None), y=v1)"
+            eval_friendly_repr(Pair(a, a)) == "Pair(x=(v1:=Pair(x=None, y=None)), y=v1)"
         )
 
         # We return to original repr() behaviors afterwards:
