@@ -482,6 +482,11 @@ ATOMIC_IMMUTABLE_TYPES = (
 )
 
 
+# Ends an aliased value in the repr of EvalFriendlyReprContext until cleanup(); a
+# control character, which no repr of source code writes unescaped.
+_EFR_CLOSE = "\x1f"
+
+
 class EvalFriendlyReprContext:
     """
     Monkey-patch repr() to make some cases more ammenible to eval().
@@ -511,7 +516,7 @@ class EvalFriendlyReprContext:
     >>> with ctx:
     ...   part2 = repr(lst)
     >>> ctx.cleanup(part1 + " and also " + part2)
-    'v1:=[] and also v1'
+    '(v1:=[]) and also v1'
     """
 
     def __init__(self, instance_overrides: Optional[IdKeyedDict] = None):
@@ -573,7 +578,11 @@ class EvalFriendlyReprContext:
                 return value_str
             name = f"_ch_efr_{oid}_"
             instance_overrides[obj] = lambda _: name
-            return value_str if value_str == name else f"{name}:={value_str}"
+            if value_str == name:
+                return value_str
+            # The closing marker lets cleanup() parenthesize the assignment, which a
+            # keyword argument's value requires, and drop it when nothing aliases it.
+            return f"{name}:={value_str}{_EFR_CLOSE}{name}{_EFR_CLOSE}"
 
         self.patches = {repr: _eval_friendly_repr}
         COMPOSITE_TRACER.patching_module.add(self.patches)
@@ -583,16 +592,28 @@ class EvalFriendlyReprContext:
         COMPOSITE_TRACER.patching_module.pop(self.patches)
 
     def cleanup(self, output: str) -> str:
-        counts = collections.Counter(re.compile(r"\b_ch_efr_\d+_\b").findall(output))
-        assignment_remaps = {}
-        nextvarnum = 1
+        closings = re.compile(rf"{_EFR_CLOSE}(_ch_efr_\d+_){_EFR_CLOSE}")
+        counts = collections.Counter(
+            re.compile(r"\b_ch_efr_\d+_\b").findall(closings.sub("", output))
+        )
+        aliases: Dict[str, str] = {}
         for varname, count in counts.items():
             if count > 1:
-                assignment_remaps[varname + ":="] = f"v{nextvarnum}:="
-                assignment_remaps[varname] = f"v{nextvarnum}"
-                nextvarnum += 1
+                aliases[varname] = f"v{len(aliases) + 1}"
+        output = closings.sub(
+            lambda match: ")" if match.group(1) in aliases else "", output
+        )
         return re.compile(r"\b(_ch_efr_\d+_)\b(\:\=)?").sub(
-            lambda match: assignment_remaps.get(match.group(), ""), output
+            lambda match: (
+                (
+                    f"({aliases[match.group(1)]}:="
+                    if match.group(2)
+                    else aliases[match.group(1)]
+                )
+                if match.group(1) in aliases
+                else ""
+            ),
+            output,
         )
 
 
