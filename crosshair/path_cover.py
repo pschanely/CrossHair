@@ -2,18 +2,16 @@ import builtins
 import enum
 import re
 import traceback
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from inspect import BoundArguments
 from typing import Callable, List, Optional, Set, TextIO, Tuple, Type
 
 from crosshair.core import (
     ExceptionFilter,
     LazyCreationRepr,
-    Patched,
     deep_realize,
     explore_paths,
     realize,
-    replay_concretely,
 )
 from crosshair.fnutil import FunctionInfo
 from crosshair.options import AnalysisOptions
@@ -25,11 +23,9 @@ from crosshair.tracers import (
     PushedModule,
 )
 from crosshair.util import (
-    EvalFriendlyReprContext,
     ReferencedIdentifier,
     ch_stack,
     debug,
-    eval_friendly_repr,
     format_boundargs,
     name_of_type,
 )
@@ -125,37 +121,6 @@ def path_cover(
             on_nondeterminism=on_nondeterminism,
         )
     )
-
-    def replay(path: PathSummary) -> PathSummary:
-        def summarize(args: BoundArguments) -> PathSummary:
-            with ExceptionFilter() as efilter:
-                ret = run_path(args)
-            if efilter.ignore:
-                debug("Keeping symbolic path summary (replay was ignored)")
-                return path
-            replayed = replace(path, post_args=args, coverage=coverage.get_results(fn))
-            if efilter.user_exc is not None:
-                exc = efilter.user_exc[0]
-                exc_message = str(exc) if len(exc.args) > 0 else None
-                return replace(
-                    replayed, result="None", exc=type(exc), exc_message=exc_message
-                )
-            with Patched(), EvalFriendlyReprContext() as ctx:
-                result = ctx.cleanup(builtins.repr(ret))
-            if path.exc is None and result == path.result:
-                return replayed
-            debug("Concrete replay differs; it returns", result)
-            return replace(
-                replayed,
-                result=result,
-                exc=None,
-                exc_message=None,
-                references=path.references | ctx.repr_references,
-            )
-
-        return replay_concretely(options, path.args, summarize, path)
-
-    paths = [replay(path) for path in paths]
 
     opcodes_found: Set[int] = set()
     selected: List[PathSummary] = []
