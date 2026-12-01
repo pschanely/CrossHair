@@ -446,8 +446,19 @@ def real_to_fp(rounding_mode: ExprRef, expr: ExprRef, sort: SortRef) -> FPRef:
 # Quantifiers
 
 
+_bound_var_of: Dict[ExprRef, ExprRef] = {}
+
+
+def _bound_var(const: ExprRef) -> ExprRef:
+    bound = _bound_var_of.get(const)
+    if bound is None:
+        bound = tm.mkVar(const.getSort(), str(const))
+        _bound_var_of[const] = bound
+    return bound
+
+
 def _quantify(kind: Kind, variables: Sequence[ExprRef], body: ExprRef) -> BoolRef:
-    bound = [tm.mkVar(v.getSort(), str(v)) for v in variables]
+    bound = [_bound_var(v) for v in variables]
     return tm.mkTerm(
         kind,
         tm.mkTerm(Kind.VARIABLE_LIST, *bound),
@@ -576,6 +587,7 @@ def _new_solver(**options: str) -> cvc5.Solver:
     solver = cvc5.Solver(tm)
     solver.setOption("arrays-exp", "true")
     solver.setOption("incremental", "true")
+    solver.setOption("mbqi", "true")
     for name, value in options.items():
         solver.setOption(name.replace("_", "-"), value)
     return solver

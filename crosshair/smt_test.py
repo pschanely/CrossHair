@@ -46,6 +46,12 @@ def test_quantifiers():
     assert smt.exists([x], smt.gt(x, smt.int_val(0))).is_exists()
 
 
+def test_rebuilt_quantifier_is_same_term():
+    x = smt.const("x", smt.int_sort)
+    body = smt.gt(x, smt.int_val(0))
+    assert smt.is_same_term(smt.exists([x], body), smt.exists([x], body))
+
+
 def test_declare_datatype():
     maybe = smt.declare_datatype(
         "maybe_int", {"none": [], "some": [("val", smt.int_sort)]}
