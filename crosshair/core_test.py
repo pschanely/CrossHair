@@ -30,7 +30,12 @@ from crosshair.core_and_libs import (
     standalone_statespace,
 )
 from crosshair.fnutil import FunctionInfo, walk_qualname
-from crosshair.libimpl.builtinslib import LazyIntSymbolicStr, SymbolicInt
+from crosshair.libimpl.builtinslib import (
+    LazyIntSymbolicStr,
+    ModelingDirector,
+    RealBasedSymbolicFloat,
+    SymbolicInt,
+)
 from crosshair.options import DEFAULT_OPTIONS, AnalysisOptionSet
 from crosshair.statespace import (
     CANNOT_CONFIRM,
@@ -38,6 +43,7 @@ from crosshair.statespace import (
     EXEC_ERR,
     POST_ERR,
     POST_FAIL,
+    optional_context_statespace,
 )
 from crosshair.test_util import check_exec_err, check_messages, check_states
 from crosshair.tracers import NoTracing, ResumedTracing, is_tracing
@@ -1748,6 +1754,11 @@ def test_unreproducible_float_counterexample_is_not_reported() -> None:
         pre: 0 <= x < 10
         post: _ != 0.3
         """
+        with NoTracing():
+            space = optional_context_statespace()
+            if space is not None:
+                director = space.extra(ModelingDirector)
+                director.global_representations[float] = RealBasedSymbolicFloat
         return x * 0.1
 
     check_states(f, CANNOT_CONFIRM)
