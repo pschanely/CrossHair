@@ -5610,6 +5610,41 @@ def _str_join(self, itr) -> str:
     return _join(self, itr, self_type=str, item_type=str)
 
 
+def _str_maketrans(*args) -> dict:
+    with NoTracing():
+        if all(type(arg) in (dict, str) for arg in args):
+            return str.maketrans(*args)
+    if len(args) == 1:
+        (mapping,) = args
+        if not isinstance(mapping, dict):
+            raise TypeError(
+                "if you give only one argument to maketrans it must be a dict"
+            )
+        table = {}
+        for key, value in mapping.items():
+            if isinstance(key, str):
+                if len(key) != 1:
+                    raise ValueError(
+                        "string keys in translate table must be of length 1"
+                    )
+                table[ord(key)] = value
+            elif isinstance(key, int):
+                table[key] = value
+            else:
+                raise TypeError("keys in translate table must be strings or integers")
+        return table
+    if not (2 <= len(args) <= 3) or not all(isinstance(arg, str) for arg in args):
+        with NoTracing():
+            return str.maketrans(*map(realize, args))
+    if len(args[0]) != len(args[1]):
+        raise ValueError("the first two maketrans arguments must have equal length")
+    table = {ord(src): ord(dst) for src, dst in zip(args[0], args[1])}
+    if len(args) == 3:
+        for deleted in args[2]:
+            table[ord(deleted)] = None
+    return table
+
+
 def _str_percent_format(self, other):
     # Almost nobody uses percent formatting anymore, so it's
     # probably OK to realize here.
@@ -5875,6 +5910,7 @@ def make_registrations():
     register_patch(str.startswith, _str_startswith)
     register_patch(str.__contains__, _str_contains)
     register_patch(str.join, _str_join)
+    register_patch(str.maketrans, _str_maketrans)
     register_patch(str.__repr__, with_symbolic_self(LazyIntSymbolicStr, str.__repr__))
     register_patch(str.__mod__, _str_percent_format)
 

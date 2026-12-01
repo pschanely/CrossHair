@@ -806,6 +806,32 @@ def check_str_lstrip(string: str, chars: str) -> ResultComparison:
     return compare_results(lambda s, *a: s.lstrip(*a), string, chars)
 
 
+def check_str_maketrans_from_str_keyed_dict(table: Dict[str, str]) -> ResultComparison:
+    """
+    pre: len(table) <= 3
+    post: _
+    """
+    return compare_results(str.maketrans, table)
+
+
+def check_str_maketrans_from_int_keyed_dict(
+    table: Dict[int, Optional[str]],
+) -> ResultComparison:
+    """
+    pre: len(table) <= 3
+    post: _
+    """
+    return compare_results(str.maketrans, table)
+
+
+def check_str_maketrans_from_strs(src: str, dst: str, deleted: str) -> ResultComparison:
+    """
+    pre: len(src) <= 3 and len(deleted) <= 2
+    post: _
+    """
+    return compare_results(str.maketrans, src, dst, deleted)
+
+
 def check_str_partition(string: str, sep: str) -> ResultComparison:
     """post: _"""
     return compare_results(lambda s, *a: s.partition(*a), string, sep)
