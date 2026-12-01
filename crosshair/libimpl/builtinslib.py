@@ -4341,6 +4341,7 @@ def is_ascii_space_ord(char_ord: int):
 
 class BytesLike(Buffer, AbcString, CrossHairValue):
     _ch_select_first = staticmethod(select_first)
+    maketrans = staticmethod(with_realized_args(bytes.maketrans))
 
     def __eq__(self, other) -> bool:
         if not isinstance(other, _ALL_BYTES_TYPES):
@@ -5916,10 +5917,12 @@ def make_registrations():
 
     # Patches on bytes
     register_patch(bytes.join, _bytes_join)
+    register_patch(bytes.maketrans, with_realized_args(bytes.maketrans))
     register_patch(bytes.fromhex, SymbolicBytes.fromhex)
 
     # Patches on bytearrays
     register_patch(bytearray.join, _bytearray_join)
+    register_patch(bytearray.maketrans, with_realized_args(bytearray.maketrans))
     register_patch(bytearray.fromhex, SymbolicByteArray.fromhex)
 
     # Patches on list

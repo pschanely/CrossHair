@@ -1005,6 +1005,24 @@ def check_buffer_hex_noargs(container: Union[bytes, bytearray, memoryview]):
     return compare_results(lambda c: c.hex(), container)
 
 
+def check_bytes_maketrans(
+    container: Union[bytes, bytearray], frm: bytes, to: bytes
+) -> ResultComparison:
+    """
+    pre: len(frm) <= 3
+    post: _
+    """
+    return compare_results(lambda c, f, t: c.maketrans(f, t), container, frm, to)
+
+
+def check_bytes_maketrans_on_type(frm: bytes, to: bytes) -> ResultComparison:
+    """
+    pre: len(frm) <= 3
+    post: _
+    """
+    return compare_results(bytes.maketrans, frm, to)
+
+
 def check_buffer_hex(
     container: Union[bytes, bytearray, memoryview], sep: str, bytes_per_sep: int
 ):
