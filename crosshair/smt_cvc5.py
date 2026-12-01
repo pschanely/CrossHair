@@ -490,6 +490,11 @@ def is_same_term(a: ExprRef, b: ExprRef) -> bool:
     return a == b
 
 
+def term_id(expr: ExprRef) -> int:
+    """An identifier shared by exactly the structurally identical terms."""
+    return expr.getId()
+
+
 def is_uninterpreted_const(expr: ExprRef) -> bool:
     return expr.getKind() == Kind.CONSTANT
 

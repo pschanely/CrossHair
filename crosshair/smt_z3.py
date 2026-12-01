@@ -520,6 +520,11 @@ def is_same_term(a: ExprRef, b: ExprRef) -> bool:
     return a.eq(b)
 
 
+def term_id(expr: ExprRef) -> int:
+    """An identifier shared by exactly the structurally identical terms."""
+    return expr.get_id()
+
+
 def is_uninterpreted_const(expr: ExprRef) -> bool:
     return z3.is_const(expr) and expr.decl().kind() == z3.Z3_OP_UNINTERPRETED
 
