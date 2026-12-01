@@ -1275,6 +1275,25 @@ def test_symbolic_bounded_int_tuple_rejects_incompatible_unification_values(
     assert sym._smt_for_unification(other) is None
 
 
+def test_pin_to_constrains_str(space):
+    sym = LazyIntSymbolicStr("sym")
+    with ResumedTracing():
+        pin_to(sym, "ab")
+        differences = [len(sym) != 2, ord(sym[0]) != ord("a"), ord(sym[1]) != ord("b")]
+    for difference in differences:
+        if isinstance(difference, SymbolicBool):
+            assert not space.is_possible(difference.var)
+        else:
+            assert difference is False
+
+
+@pytest.mark.parametrize("other", ["ab", 7, 1.5, True, [1, "a"]])
+def test_symbolic_bounded_int_tuple_rejects_incompatible_pinning_values(space, other):
+    sym = SymbolicBoundedIntTuple([(0, 255)], "sym")
+    with ResumedTracing(), pytest.raises(IgnoreAttempt):
+        pin_to(sym, other)
+
+
 @pytest.mark.parametrize("other", ["ab", [1, "a"]])
 def test_symbolic_bounded_int_tuple_unequal_to_non_int_items(space, other):
     sym = SymbolicBoundedIntTuple([(0, 255)], "sym")

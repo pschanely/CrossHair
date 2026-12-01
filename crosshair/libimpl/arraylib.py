@@ -9,7 +9,7 @@ from crosshair.libimpl.builtinslib import SymbolicArrayBasedUniformTuple
 from crosshair.simplestructs import ShellMutableSequence, check_idx
 from crosshair.statespace import StateSpace
 from crosshair.tracers import NoTracing
-from crosshair.util import CrossHairValue, name_of_type
+from crosshair.util import CrossHairValue, IgnoreAttempt, name_of_type
 
 
 def _int_bounds(typecode: str) -> Tuple[int, int]:
@@ -100,11 +100,11 @@ class SymbolicArray(
     def __repr__(self):
         return repr(realize(self))
 
-    def _smt_for_unification(self, other_value: Any) -> Optional[smt.ExprRef]:
-        """See :func:`~crosshair.core.smt_for_unification`"""
-        if getattr(other_value, "typecode", None) != self.typecode:
-            return None
-        return super()._smt_for_unification(other_value)
+    def __ch_pin__(self, concrete: object) -> bool:
+        """See :func:`~crosshair.core.pin_part`"""
+        if getattr(concrete, "typecode", None) != self.typecode:
+            raise IgnoreAttempt("array typecode mismatch")
+        return super().__ch_pin__(concrete)
 
     def __add__(self, other):
         if not isinstance(other, array):

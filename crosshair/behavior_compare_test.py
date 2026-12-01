@@ -1,5 +1,5 @@
 import itertools
-from collections import Counter
+from collections import Counter, deque
 
 import pytest
 
@@ -107,7 +107,7 @@ def test_flexible_equal_treats_unrealizable_as_equal():
 # equality: ``run_symbolic_pinned`` must still drive a symbolic proxy to each,
 # pinning it by structural descent rather than spinning until the budget runs out.
 # (A dict backed by an SMT array stores nested values behind HeapRefs, so
-# ``smt_for_unification`` returns None and pinning has to fork.)
+# pinning has to fork.)
 @pytest.mark.parametrize(
     "value",
     [
@@ -128,6 +128,30 @@ def test_run_symbolic_pinned_descends_into_nested_containers(value):
     result = run_symbolic_pinned(grab, ["x"], [value])
     assert not isinstance(result, SkipReason)
     assert captured[-1] == value
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        {3: 1, 1: 2},
+        {"b": 1, "a": 2},
+        {"a", "b"},
+        frozenset({4, 5}),
+        frozenset({-3, 5, -9}),
+        deque([5, -5, -2]),
+    ],
+    ids=repr,
+)
+def test_run_symbolic_pinned_matches_repr_in_one_attempt(value):
+    captured = []
+
+    def grab(x):
+        captured.append(deep_realize(x))
+        return x
+
+    result = run_symbolic_pinned(grab, ["x"], [value], max_pin_iters=1)
+    assert not isinstance(result, SkipReason)
+    assert repr(captured[-1]) == repr(value)
 
 
 def test_run_differential_reports_pin_budget_exhaustion():

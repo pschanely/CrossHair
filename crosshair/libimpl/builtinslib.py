@@ -57,9 +57,15 @@ from crosshair.abcstring import AbcString
 from crosshair.copyext import CopyMode, deepcopyext, memoize_copy
 from crosshair.core import (
     SymbolicFactory,
+    add_pin_condition,
     deep_realize,
     iter_types,
     normalize_pytype,
+    pin_by_equality,
+    pin_mapping_items,
+    pin_part,
+    pin_sequence_items,
+    pin_set_items,
     proxy_for_type,
     python_type,
     realize,
@@ -334,10 +340,6 @@ class SymbolicValue(CrossHairValue):
     def __ch_pytype__(self):
         return self.python_type
 
-    def _smt_for_unification(self, other_value: Any):
-        """See :func:`~crosshair.core.smt_for_unification`"""
-        return None
-
 
 class AtomicSymbolicValue(SymbolicValue):
     def __init_var__(self, typ, varname):
@@ -390,14 +392,12 @@ class AtomicSymbolicValue(SymbolicValue):
             return cls._coerce_to_smt_sort(converted)
         return None
 
-    def _smt_for_unification(self, other_value: Any):
+    def _smt_for_unification(self, other_value: Any) -> Optional[smt.ExprRef]:
         """See :func:`~crosshair.core.smt_for_unification`"""
-        if isinstance(other_value, self.__class__):
-            return smt.eq(self.var, other_value.var)
         coerced = type(self)._coerce_to_smt_sort(other_value)
-        if coerced is not None:
-            return smt.eq(self.var, coerced)
-        return None
+        if coerced is None:
+            return None
+        return smt.eq(self.var, coerced)
 
     def __eq__(self, other):
         with NoTracing():
@@ -2096,28 +2096,31 @@ class SymbolicDict(SymbolicDictOrSet, collections.abc.Mapping):
             smt.const(varname + "_len" + space.uniq(), smt.int_sort),
         )
 
-    def _smt_for_unification(self, other_dict: Any) -> Optional[smt.ExprRef]:
-        """See :func:`~crosshair.core.smt_for_unification`"""
-        if isinstance(other_dict, CrossHairValue):
-            return None
-        otherlen = len(other_dict)
-        assert isinstance(otherlen, int)
-        comparison_smt_array = self.empty
-        ch_key_type, ch_val_type = self.ch_key_type, self.ch_val_type
-        if ch_key_type is None or ch_val_type is None:
-            return None
-        for other_key, other_value in other_dict.items():
-            other_key_smt = ch_key_type._coerce_to_smt_sort(other_key)
-            other_value_smt = ch_val_type._coerce_to_smt_sort(other_value)
-            comparison_smt_array = smt.store(
-                comparison_smt_array,
-                other_key_smt,
-                smt.apply(self.val_constructor, other_value_smt),
-            )
-        return smt.and_(
-            smt.eq(self._len(), smt.int_val(otherlen)),
-            smt.eq(comparison_smt_array, self._arr()),
-        )
+    def __ch_pin__(self, concrete: object) -> bool:
+        """See :func:`~crosshair.core.pin_part`"""
+        if not isinstance(concrete, collections.abc.Mapping):
+            return pin_by_equality(self, concrete)
+        with NoTracing():
+            conditions = [smt.eq(self._len(), smt.int_val(len(concrete)))]
+            ch_key_type, ch_val_type = self.ch_key_type, self.ch_val_type
+            if ch_key_type is not None:
+                arr = self._arr()
+                for key, value in concrete.items():
+                    key_smt = ch_key_type._coerce_to_smt_sort(key)
+                    if key_smt is None:
+                        raise IgnoreAttempt("key cannot be stored in symbolic dict")
+                    stored = smt.select(arr, key_smt)
+                    if ch_val_type is None:
+                        is_missing = smt.apply(self.val_missing_checker, stored)
+                        conditions.append(smt.not_(is_missing))
+                        continue
+                    value_smt = ch_val_type._coerce_to_smt_sort(value)
+                    if value_smt is None:
+                        raise IgnoreAttempt("value cannot be stored in symbolic dict")
+                    present = smt.apply(self.val_constructor, value_smt)
+                    conditions.append(smt.eq(stored, present))
+            add_pin_condition(smt.and_(*conditions))
+        return pin_mapping_items(self, concrete)
 
     def __eq__(self, other):
         self_arr, self_len = self.var
@@ -2272,24 +2275,21 @@ class SymbolicFrozenSet(SymbolicDictOrSet, FrozenSetBase):
     def __ch_realize__(self):
         return python_type(self)(map(realize, self))
 
-    def _smt_for_unification(self, other_value: Any) -> Optional[smt.ExprRef]:
-        """See :func:`~crosshair.core.smt_for_unification`"""
-        if isinstance(other_value, CrossHairValue):
-            return None
-        otherlen = len(other_value)
-        assert isinstance(otherlen, int)
-        comparison_smt_array = self.empty
-        for other_item in other_value:
-            if self.ch_key_type is None:
-                return None
-            other_item_smt = self.ch_key_type._coerce_to_smt_sort(other_item)
-            comparison_smt_array = smt.store(
-                comparison_smt_array, other_item_smt, smt.true
-            )
-        return smt.and_(
-            smt.eq(self._len(), smt.int_val(otherlen)),
-            smt.eq(comparison_smt_array, self._arr()),
-        )
+    def __ch_pin__(self, concrete: object) -> bool:
+        """See :func:`~crosshair.core.pin_part`"""
+        if not isinstance(concrete, collections.abc.Set):
+            return pin_by_equality(self, concrete)
+        with NoTracing():
+            conditions = [smt.eq(self._len(), smt.int_val(len(concrete)))]
+            if self.ch_key_type is not None:
+                arr = self._arr()
+                for item in concrete:
+                    item_smt = self.ch_key_type._coerce_to_smt_sort(item)
+                    if item_smt is None:
+                        raise IgnoreAttempt("item cannot be stored in symbolic set")
+                    conditions.append(smt.select(arr, item_smt))
+            add_pin_condition(smt.and_(*conditions))
+        return pin_set_items(self, concrete)
 
     def __repr__(self):
         if self:
@@ -2583,26 +2583,31 @@ class SymbolicArrayBasedUniformTuple(SymbolicSequence):
     def _len(self):
         return self.var[1]
 
-    def _smt_for_unification(self, other_value: Any) -> Optional[smt.ExprRef]:
-        """See :func:`~crosshair.core.smt_for_unification`"""
-        if isinstance(other_value, CrossHairValue):
-            return None
-        otherlen = len(other_value)
-        assert isinstance(otherlen, int)
-        requirements = [smt.eq(self._len(), smt.int_val(otherlen))]
-        if otherlen == 0:
-            return requirements[0]
-        arr = self._arr()
-        if self.ch_item_type is None:
-            return None
-        for idx, other_item in enumerate(other_value):
-            other_item_smt = self.ch_item_type._coerce_to_smt_sort(other_item)
-            if other_item_smt is None:
-                return None
-            requirements.append(
-                smt.eq(smt.select(arr, smt.int_val(idx)), other_item_smt)
-            )
-        return smt.and_(*requirements)
+    def __ch_pin__(self, concrete: object) -> bool:
+        """See :func:`~crosshair.core.pin_part`"""
+        if not isinstance(concrete, collections.abc.Sequence):
+            return pin_by_equality(self, concrete)
+        with NoTracing():
+            requirements = [smt.eq(self._len(), smt.int_val(len(concrete)))]
+            if self.ch_item_type is None:
+                add_pin_condition(requirements[0])
+                items_pinnable = False
+            else:
+                arr = self._arr()
+                for idx, item in enumerate(concrete):
+                    item_smt = self.ch_item_type._coerce_to_smt_sort(item)
+                    if item_smt is None:
+                        raise IgnoreAttempt(
+                            "item cannot be stored in symbolic sequence"
+                        )
+                    requirements.append(
+                        smt.eq(smt.select(arr, smt.int_val(idx)), item_smt)
+                    )
+                add_pin_condition(smt.and_(*requirements))
+                items_pinnable = True
+        if items_pinnable or not concrete:
+            return True
+        return pin_sequence_items(self, concrete)
 
     def __len__(self):
         return self._len_int
@@ -3138,6 +3143,11 @@ class SymbolicObject(ObjectProxy, CrossHairValue, Untracable):
         # (created on first realization), each in its own heap:
         object.__setattr__(self, "_unmutated", [])
         object.__setattr__(self, "_heap", None)
+
+    def __ch_pin__(self, concrete: object) -> bool:
+        """See :func:`~crosshair.core.pin_part`"""
+        pin_part(object.__getattribute__(self, "_typ"), type(concrete))
+        return pin_by_equality(self, concrete)
 
     @assert_tracing(False)
     def _realize(self):
@@ -4535,11 +4545,10 @@ class SymbolicBytes(BytesLike):
         return self
 
     def _smt_for_unification(self, other_value: Any) -> Optional[smt.ExprRef]:
-        """See :func:`~crosshair.core.smt_for_unification`.
-
-        A bytes value is an int-tuple, so unifying it with a concrete value
-        reduces to the inner tuple's element constraints (like SymbolicList)."""
-        return smt_for_unification(self.inner, other_value)
+        """See :func:`~crosshair.core.smt_for_unification`"""
+        if isinstance(other_value, bytes):
+            return smt_for_unification(self.inner, other_value)
+        return None
 
     # TODO: find all uses of str() in AbcString and check SymbolicBytes behavior for
     # those cases.

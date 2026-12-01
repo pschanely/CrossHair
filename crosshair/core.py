@@ -8,9 +8,11 @@
 # TODO: mutating symbolic Callables?
 # TODO: contracts on the contracts of function and object inputs/outputs?
 
+import collections.abc
 import enum
 import functools
 import inspect
+import itertools
 import linecache
 import os.path
 import sys
@@ -21,6 +23,7 @@ import typing
 from collections import ChainMap, defaultdict, deque
 from contextlib import ExitStack
 from dataclasses import dataclass, replace
+from fractions import Fraction
 from inspect import BoundArguments, Signature, isabstract
 from time import process_time
 from traceback import (
@@ -42,6 +45,7 @@ from typing import (
     List,
     Mapping,
     MutableMapping,
+    NamedTuple,
     Optional,
     Sequence,
     Set,
@@ -340,35 +344,30 @@ def smt_for_unification(value: Any, other_value: Any) -> Optional[smt.ExprRef]:
     """
     If `value`'s equality with `other_value` can be reduced to an SMT expression,
     return it. Otherwise, return None.
+    Supported for symbolic bools, ints, floats, strs, and bytes.
     `other_value` must be deeply concrete.
-    This method must not directly or indirectly cause a path fork.
+    This function must not directly or indirectly cause a path fork.
     """
-    debug(
-        f"Finding unification expression (type:{name_of_type(type(value))} vs type:{name_of_type(type(other_value))})"
-    )
-    if hasattr(value, "_smt_for_unification"):
-        return value._smt_for_unification(other_value)
-    elif hasattr(other_value, "_smt_for_unification"):
-        return other_value._smt_for_unification(value)
+    method = getattr(type(value), "_smt_for_unification", None)
+    if method is not None:
+        return method(value, other_value)
+    method = getattr(type(other_value), "_smt_for_unification", None)
+    if method is not None:
+        return method(other_value, value)
     return None
-
-
-_PIN_SEQUENCE_TYPES = (list, tuple)
 
 
 @assert_tracing(True)
 def pin_to(sym: object, concrete: object) -> None:
-    """Constrain symbolic `sym` to equal deeply-concrete `concrete`.
-
-    Unlike `smt_for_unification` (which is fork-free), this is allowed to fork the
-    state space: for containers it descends structurally and drives each element
-    toward its concrete counterpart, so a value that could not be unified in one
-    SMT expression is pinned in a single downward pass instead of by re-running the
-    whole search until a matching path turns up. Raises `IgnoreAttempt` on any path
-    that cannot match `concrete`.
     """
-    if _pin_unify(sym, concrete):
-        return  # exact SMT equality; nothing left to distinguish
+    Constrain `sym` to be indistinguishable from deeply-concrete `concrete`: equal,
+    of the same type, and with the same repr.
+
+    Forks as needed, descending into containers so that each part is pinned in a
+    single pass. Raises `IgnoreAttempt` on any path that cannot match `concrete`.
+    """
+    if pin_part(sym, concrete):
+        return
     # Backstop: repr-exactness catches distinctions that value-equality misses
     # (dict/set ordering, -0.0 vs 0.0, NaN identity).  Realize the whole value once
     # (via NoTracing deep_realize) rather than letting the symbolic ``__repr__``
@@ -380,41 +379,135 @@ def pin_to(sym: object, concrete: object) -> None:
         raise IgnoreAttempt("symbolic value not repr-equal to concrete value")
 
 
-def _pin_unify(sym: object, concrete: object) -> bool:
-    """Constrain `sym` to equal `concrete`, forking as needed.
+_MAX_INSERTION_ORDERS_TRIED = 720
 
-    Returns True iff the constraint reduced to a single exact SMT equality (so the
-    caller may skip the repr-exact backstop); False when a structural descent or a
-    whole-value comparison was used instead.
+
+@assert_tracing(False)
+def _insertion_order(concrete: collections.abc.Set) -> list:
+    """
+    Order the items of `concrete` so that inserting them into a new set reproduces
+    its iteration order, if such an order is found among the first few tried.
+    Otherwise, return the iteration order.
+    """
+    items = list(concrete)
+    rebuild = set if type(concrete) is set else frozenset
+    for order in itertools.islice(
+        itertools.permutations(items), _MAX_INSERTION_ORDERS_TRIED
+    ):
+        if list(rebuild(order)) == items:
+            return list(order)
+    return items
+
+
+@assert_tracing(True)
+def pin_part(sym: object, concrete: object) -> bool:
+    """
+    Constrain `sym` toward deeply-concrete `concrete`, forking as needed.
+
+    Delegates to ``__ch_pin__`` when the type of `sym` defines one. That method
+    takes the concrete value, follows the contract of this function, and returns
+    the same result. Otherwise, uses `smt_for_unification` when it applies.
+    Raises `IgnoreAttempt` on any path that cannot match `concrete`.
+    Returns True iff `sym` is now guaranteed to be indistinguishable from
+    `concrete`.
     """
     with NoTracing():
-        eq = smt_for_unification(sym, concrete)
-    if eq is not None:
-        context_statespace().add(eq)
-        return True
-    concrete_type = type(concrete)
-    if concrete_type is dict:
-        if len(sym) != len(concrete):  # type: ignore
-            raise IgnoreAttempt("dict length mismatch")
-        for key, value in concrete.items():  # type: ignore
-            got = sym.get(key, _MISSING)  # type: ignore
-            if got is _MISSING:
-                raise IgnoreAttempt("dict key mismatch")
-            _pin_unify(got, value)
+        method = getattr(type(sym), "__ch_pin__", None)
+        if method is None:
+            equality = smt_for_unification(sym, concrete)
+            if equality is not None:
+                add_pin_condition(equality)
+                return True
+    if method is not None:
+        return method(sym, concrete)
+    if isinstance(concrete, collections.abc.Mapping) and isinstance(
+        sym, collections.abc.Mapping
+    ):
+        return pin_mapping_items(sym, concrete)
+    if isinstance(concrete, collections.abc.Set) and isinstance(
+        sym, collections.abc.Set
+    ):
+        return pin_set_items(sym, concrete)
+    if (
+        isinstance(concrete, collections.abc.Sequence)
+        and not isinstance(concrete, (str, bytes, bytearray))
+        and isinstance(sym, collections.abc.Sequence)
+    ):
+        return pin_sequence_items(sym, concrete)
+    if isinstance(concrete, slice) and isinstance(sym, slice):
+        pin_part(sym.start, concrete.start)
+        pin_part(sym.stop, concrete.stop)
+        pin_part(sym.step, concrete.step)
         return False
-    if concrete_type in _PIN_SEQUENCE_TYPES:
-        if len(sym) != len(concrete):  # type: ignore
-            raise IgnoreAttempt("sequence length mismatch")
-        for index, value in enumerate(concrete):  # type: ignore
-            _pin_unify(sym[index], value)  # type: ignore
+    if isinstance(concrete, Fraction) and isinstance(sym, Fraction):
+        pin_part(sym.numerator, concrete.numerator)
+        pin_part(sym.denominator, concrete.denominator)
         return False
-    # Generic fallback: a single whole-value comparison, no structural descent.
-    if isinstance(concrete, Collection):
-        len_eq = len(concrete) == len(sym)  # type: ignore
+    return pin_by_equality(sym, concrete)
+
+
+def add_pin_condition(condition: smt.ExprRef) -> None:
+    """Assert `condition`, or raise `IgnoreAttempt` when it cannot hold."""
+    space = context_statespace()
+    if not space.is_possible(condition):
+        raise IgnoreAttempt("symbolic value cannot match concrete value")
+    space.add(condition)
+
+
+@assert_tracing(True)
+def pin_mapping_items(
+    sym: collections.abc.Mapping, concrete: collections.abc.Mapping
+) -> bool:
+    """Pin the length of `sym`, its keys in iteration order, and their values."""
+    if len(sym) != len(concrete):
+        raise IgnoreAttempt("mapping length mismatch")
+    for sym_key, (key, value) in zip(sym, concrete.items()):
+        pin_part(sym_key, key)
+        got = sym.get(key, _MISSING)
+        if got is _MISSING:
+            raise IgnoreAttempt("mapping key mismatch")
+        pin_part(got, value)
+    return False
+
+
+@assert_tracing(True)
+def pin_set_items(sym: collections.abc.Set, concrete: collections.abc.Set) -> bool:
+    """
+    Pin the length of `sym` and its items, in an order that makes `sym` realize
+    with the iteration order of `concrete`.
+    """
+    if len(sym) != len(concrete):
+        raise IgnoreAttempt("set length mismatch")
+    with NoTracing():
+        insertion_order = _insertion_order(concrete)
+    for sym_item, item in zip(sym, insertion_order):
+        pin_part(sym_item, item)
+    return False
+
+
+@assert_tracing(True)
+def pin_sequence_items(
+    sym: collections.abc.Sequence, concrete: collections.abc.Sequence
+) -> bool:
+    """Pin the length of `sym` and each of its items."""
+    if len(sym) != len(concrete):
+        raise IgnoreAttempt("sequence length mismatch")
+    for index, value in enumerate(concrete):
+        pin_part(sym[index], value)
+    return False
+
+
+@assert_tracing(True)
+def pin_by_equality(sym: object, concrete: object) -> bool:
+    """Pin `sym` with one whole-value comparison, preferring the equal branch."""
+    if isinstance(concrete, Collection) and isinstance(sym, Collection):
+        len_eq = len(concrete) == len(sym)
         if hasattr(len_eq, "var"):  # symbolic length -> add as a solver hint
             context_statespace().add(len_eq.var)
-    if concrete != sym:
-        raise IgnoreAttempt("symbolic value != concrete value")
+    equal = sym == concrete
+    with NoTracing():
+        if not prefer_true(equal):
+            raise IgnoreAttempt("symbolic value != concrete value")
     return False
 
 

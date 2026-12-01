@@ -19,7 +19,13 @@ from typing import (
 )
 
 from crosshair import smt
-from crosshair.core import deep_realize, python_type, smt_for_unification
+from crosshair.core import (
+    deep_realize,
+    pin_by_equality,
+    pin_mapping_items,
+    pin_part,
+    python_type,
+)
 from crosshair.tracers import NoTracing, ResumedTracing, tracing_iter
 from crosshair.util import (
     CrossHairInternal,
@@ -205,9 +211,11 @@ class SimpleDict(MapBase):
     def __len__(self):
         return self.contents_.__len__()
 
-    def _smt_for_unification(self, other_value: Any) -> Optional[smt.ExprRef]:
-        """See :func:`~crosshair.core.smt_for_unification`"""
-        return smt_for_unification(self.contents_, other_value.items())
+    def __ch_pin__(self, concrete: object) -> bool:
+        """See :func:`~crosshair.core.pin_part`"""
+        if isinstance(concrete, Mapping):
+            return pin_part(self.contents_, list(concrete.items()))
+        return pin_by_equality(self, concrete)
 
     def popitem(self):
         if not self.contents_:
@@ -229,11 +237,13 @@ class ShellMutableMap(MapBase, collections.abc.MutableMapping):
         self._inner = inner
         self._len = inner.__len__()
 
-    def _smt_for_unification(self, other_value: Any) -> Optional[smt.ExprRef]:
-        """See :func:`~crosshair.core.smt_for_unification`"""
+    def __ch_pin__(self, concrete: object) -> bool:
+        """See :func:`~crosshair.core.pin_part`"""
         if not self._mutations:
-            return smt_for_unification(self._inner, other_value)
-        return None
+            return pin_part(self._inner, concrete)
+        if isinstance(concrete, Mapping):
+            return pin_mapping_items(self, concrete)
+        return pin_by_equality(self, concrete)
 
     def __getitem__(self, key):
         ret = self._mutations.get(key, _NOT_FOUND)
@@ -732,9 +742,9 @@ class ShellSequence(collections.abc.Sequence, SeqBase):
         with NoTracing():
             return issubclass(python_type(other), python_type(self))
 
-    def _smt_for_unification(self, other_value: Any) -> Optional[smt.ExprRef]:
-        """See :func:`~crosshair.core.smt_for_unification`"""
-        return smt_for_unification(self.inner, other_value)
+    def __ch_pin__(self, concrete: object) -> bool:
+        """See :func:`~crosshair.core.pin_part`"""
+        return pin_part(self.inner, concrete)
 
     def __eq__(self, other):
         if not self._is_operand_type(other):
@@ -1166,9 +1176,9 @@ class ShellMutableSet(SetBase, AbcMutableSet):
     def __ch_pytype__(self):
         return set
 
-    def _smt_for_unification(self, other_value: Any) -> Optional[smt.ExprRef]:
-        """See :func:`~crosshair.core.smt_for_unification`"""
-        return smt_for_unification(self._inner, other_value)
+    def __ch_pin__(self, concrete: object) -> bool:
+        """See :func:`~crosshair.core.pin_part`"""
+        return pin_part(self._inner, concrete)
 
     # methods that just defer to _inner
     def __contains__(self, x):
