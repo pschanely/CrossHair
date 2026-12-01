@@ -2011,6 +2011,26 @@ class RealBasedSymbolicFloat(SymbolicFloat):
             return SymbolicBool(smt.is_int(self.var))
 
 
+class ArraySplit(NamedTuple):
+    """An SMT array, as one key and the array without that key."""
+
+    key: smt.ExprRef
+    remaining: smt.ExprRef
+
+
+class ArraySplits:
+    """The recorded split of each SMT array, by array term."""
+
+    def __init__(self, *a) -> None:
+        self._splits: Dict[int, ArraySplit] = {}
+
+    def get(self, array: smt.ExprRef) -> Optional[ArraySplit]:
+        return self._splits.get(smt.term_id(array))
+
+    def record(self, array: smt.ExprRef, split: ArraySplit) -> None:
+        self._splits[smt.term_id(array)] = split
+
+
 class SymbolicDictOrSet(SymbolicValue):
     """
     TODO: Ordering is a challenging issue here.
@@ -2074,7 +2094,6 @@ class SymbolicDict(SymbolicDictOrSet, collections.abc.Mapping):
         self.empty = smt.const_array(
             self.smt_key_sort, smt.apply(maybe_val.constructors["missing"])
         )
-        self._iter_cache: List[smt.ExprRef] = []
         space.add(smt.eq(smt.eq(arr_var, self.empty), smt.eq(len_var, _SMT_INT_ZERO)))
 
         def dict_can_be_iterated():
@@ -2180,8 +2199,8 @@ class SymbolicDict(SymbolicDictOrSet, collections.abc.Mapping):
     def __iter__(self):
         with NoTracing():
             arr_var, len_var = self.var
-            iter_cache = self._iter_cache
             space = context_statespace()
+            splits = space.extra(ArraySplits)
             idx = 0
             key_sort = self.smt_key_sort
             arr_sort = smt.array_sort(
@@ -2190,32 +2209,34 @@ class SymbolicDict(SymbolicDictOrSet, collections.abc.Mapping):
             val_constructor = self.val_constructor
             val_sort = self.smt_val_sort
             is_missing = self.val_missing_checker
-            while SymbolicBool(smt.gt(len_var, smt.int_val(idx))).__bool__():
-                if space.choose_possible(
-                    smt.eq(arr_var, self.empty), probability_true=0.0
-                ):
-                    raise IgnoreAttempt("SymbolicDict in inconsistent state")
-                k = smt.const("k" + str(idx) + space.uniq(), key_sort)
-                v = smt.const("v" + str(idx) + space.uniq(), val_sort)
-                remaining = smt.const("remaining" + str(idx) + space.uniq(), arr_sort)
-                space.add(
-                    smt.eq(
-                        arr_var, smt.store(remaining, k, smt.apply(val_constructor, v))
+            while True:
+                split = splits.get(arr_var)
+                if split is None:
+                    if not SymbolicBool(smt.gt(len_var, smt.int_val(idx))).__bool__():
+                        break
+                    if space.choose_possible(
+                        smt.eq(arr_var, self.empty), probability_true=0.0
+                    ):
+                        raise IgnoreAttempt("SymbolicDict in inconsistent state")
+                    k = smt.const("k" + str(idx) + space.uniq(), key_sort)
+                    v = smt.const("v" + str(idx) + space.uniq(), val_sort)
+                    remaining = smt.const(
+                        "remaining" + str(idx) + space.uniq(), arr_sort
                     )
-                )
-                space.add(smt.apply(is_missing, smt.select(remaining, k)))
-
-                if idx > len(iter_cache):
-                    raise CrossHairInternal()
-                if idx == len(iter_cache):
-                    iter_cache.append(k)
-                else:
-                    space.add(smt.eq(k, iter_cache[idx]))
+                    space.add(
+                        smt.eq(
+                            arr_var,
+                            smt.store(remaining, k, smt.apply(val_constructor, v)),
+                        )
+                    )
+                    space.add(smt.apply(is_missing, smt.select(remaining, k)))
+                    split = ArraySplit(k, remaining)
+                    splits.record(arr_var, split)
                 idx += 1
-                yieldval = smt_to_ch_value(space, self.heap, k, self.key_pytype)
+                yieldval = smt_to_ch_value(space, self.heap, split.key, self.key_pytype)
                 with ResumedTracing():
                     yield yieldval
-                arr_var = remaining
+                arr_var = split.remaining
             # In this conditional, we reconcile the parallel symbolic variables for
             # length and contents:
             if space.choose_possible(
@@ -2233,7 +2254,6 @@ class SymbolicFrozenSet(SymbolicDictOrSet, FrozenSetBase):
         if origin_of(typ) != frozenset:
             raise CrossHairInternal
         SymbolicDictOrSet.__init__(self, smtvar, typ)
-        self._iter_cache: List[smt.ExprRef] = []
         self.empty = smt.const_array(self.smt_key_sort, smt.false)
         space = context_statespace()
         space.add(
@@ -2360,38 +2380,33 @@ class SymbolicFrozenSet(SymbolicDictOrSet, FrozenSetBase):
     def __iter__(self):
         with NoTracing():
             arr_var, len_var = self.var
-            iter_cache = self._iter_cache
             space = context_statespace()
+            splits = space.extra(ArraySplits)
             idx = 0
             key_sort = self.smt_key_sort
             arr_sort = smt.array_sort(key_sort, smt.bool_sort)
             keys_on_heap = key_sort == HeapRef
             already_yielded = []
             while True:
-                if idx < len(iter_cache):
-                    k = iter_cache[idx]
-                elif SymbolicBool(smt.gt(len_var, smt.int_val(idx))).__bool__():
+                split = splits.get(arr_var)
+                if split is None:
+                    if not SymbolicBool(smt.gt(len_var, smt.int_val(idx))).__bool__():
+                        break
                     if space.choose_possible(
                         smt.eq(arr_var, self.empty), probability_true=0.0
                     ):
                         raise IgnoreAttempt("SymbolicFrozenSet in inconsistent state")
                     k = smt.const("k" + str(idx) + space.uniq(), key_sort)
-                else:
-                    break
-                remaining = smt.const("remaining" + str(idx) + space.uniq(), arr_sort)
-                space.add(smt.eq(arr_var, smt.store(remaining, k, smt.true)))
-                # TODO: this seems like it won't work the same for heaprefs which can be distinct but equal:
-                space.add(smt.not_(smt.select(remaining, k)))
-
-                if idx > len(iter_cache):
-                    raise CrossHairInternal()
-                if idx == len(iter_cache):
-                    iter_cache.append(k)
-                else:
-                    space.add(smt.eq(k, iter_cache[idx]))
-
+                    remaining = smt.const(
+                        "remaining" + str(idx) + space.uniq(), arr_sort
+                    )
+                    space.add(smt.eq(arr_var, smt.store(remaining, k, smt.true)))
+                    # TODO: this seems like it won't work the same for heaprefs which can be distinct but equal:
+                    space.add(smt.not_(smt.select(remaining, k)))
+                    split = ArraySplit(k, remaining)
+                    splits.record(arr_var, split)
                 idx += 1
-                ch_value = smt_to_ch_value(space, self.heap, k, self.key_pytype)
+                ch_value = smt_to_ch_value(space, self.heap, split.key, self.key_pytype)
                 with ResumedTracing():
                     if keys_on_heap:
                         # need to confirm that we do not yield two keys that are __eq__
@@ -2406,7 +2421,7 @@ class SymbolicFrozenSet(SymbolicDictOrSet, FrozenSetBase):
                     # this work out, because it leaves the config stack as it left it,
                     # and, whenever __del__ runs, it also won't harm the config stack.
                     yield ch_value
-                arr_var = remaining
+                arr_var = split.remaining
             # In this conditional, we reconcile the parallel symbolic variables for length
             # and contents:
             if space.choose_possible(

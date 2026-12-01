@@ -22,6 +22,16 @@ def test_constructors_reject_python_values():
         smt.and_(smt.true, True)
 
 
+def test_is_solver_error():
+    with pytest.raises(Exception) as solver_exc:
+        smt.select(smt.int_val(1), smt.int_val(1))
+    assert smt.is_solver_error(solver_exc.value)
+    for user_exc in (RuntimeError(), NotImplementedError(), RecursionError()):
+        with pytest.raises(RuntimeError) as raised:
+            raise user_exc
+        assert not smt.is_solver_error(raised.value)
+
+
 def test_not_unwraps_negation():
     x = smt.const("x", smt.bool_sort)
     assert smt.not_(smt.not_(x)).eq(x)
@@ -34,6 +44,12 @@ def test_quantifiers():
     x = smt.const("x", smt.int_sort)
     assert smt.forall([x], smt.ge(x, x)).is_forall()
     assert smt.exists([x], smt.gt(x, smt.int_val(0))).is_exists()
+
+
+def test_rebuilt_quantifier_is_same_term():
+    x = smt.const("x", smt.int_sort)
+    body = smt.gt(x, smt.int_val(0))
+    assert smt.is_same_term(smt.exists([x], body), smt.exists([x], body))
 
 
 def test_declare_datatype():

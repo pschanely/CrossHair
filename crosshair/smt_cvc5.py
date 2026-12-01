@@ -30,7 +30,6 @@ else:
 BoolRef = ExprRef
 FPRef = ExprRef
 IntNumRef = ExprRef
-SolverError = RuntimeError
 
 tm = cvc5.TermManager()
 
@@ -38,6 +37,18 @@ tm = cvc5.TermManager()
 class FuncDeclRef(NamedTuple):
     application_kind: Kind
     term: ExprRef
+
+
+def is_solver_error(exc: BaseException) -> bool:
+    """Whether ``exc`` was raised by cvc5."""
+    if type(exc) is not RuntimeError:
+        return False
+    tb = exc.__traceback__
+    if tb is None:
+        return False
+    while tb.tb_next is not None:
+        tb = tb.tb_next
+    return tb.tb_frame.f_code.co_filename == "cvc5.pxi"
 
 
 # Sorts
@@ -435,8 +446,19 @@ def real_to_fp(rounding_mode: ExprRef, expr: ExprRef, sort: SortRef) -> FPRef:
 # Quantifiers
 
 
+_bound_var_of: Dict[ExprRef, ExprRef] = {}
+
+
+def _bound_var(const: ExprRef) -> ExprRef:
+    bound = _bound_var_of.get(const)
+    if bound is None:
+        bound = tm.mkVar(const.getSort(), str(const))
+        _bound_var_of[const] = bound
+    return bound
+
+
 def _quantify(kind: Kind, variables: Sequence[ExprRef], body: ExprRef) -> BoolRef:
-    bound = [tm.mkVar(v.getSort(), str(v)) for v in variables]
+    bound = [_bound_var(v) for v in variables]
     return tm.mkTerm(
         kind,
         tm.mkTerm(Kind.VARIABLE_LIST, *bound),
@@ -477,6 +499,11 @@ def has_fp_sort(expr: ExprRef) -> bool:
 
 def is_same_term(a: ExprRef, b: ExprRef) -> bool:
     return a == b
+
+
+def term_id(expr: ExprRef) -> int:
+    """An identifier shared by exactly the structurally identical terms."""
+    return expr.getId()
 
 
 def is_uninterpreted_const(expr: ExprRef) -> bool:
@@ -560,6 +587,7 @@ def _new_solver(**options: str) -> cvc5.Solver:
     solver = cvc5.Solver(tm)
     solver.setOption("arrays-exp", "true")
     solver.setOption("incremental", "true")
+    solver.setOption("mbqi", "true")
     for name, value in options.items():
         solver.setOption(name.replace("_", "-"), value)
     return solver

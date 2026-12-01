@@ -75,7 +75,6 @@ from z3 import (
     Z3_mk_xor,
 )
 from z3 import ModelRef as Model
-from z3 import Z3Exception as SolverError
 from z3.z3 import Sort, _to_ast_array, _to_expr_ref, _to_sort_ref  # type: ignore
 
 from crosshair.smtlib import format_int_numeral, parse_int_numeral, parse_smtlib_literal
@@ -89,6 +88,11 @@ from crosshair.util import (
 
 ctx = z3.main_ctx()
 ctx_ref = ctx.ref()
+
+
+def is_solver_error(exc: BaseException) -> bool:
+    """Whether ``exc`` was raised by z3."""
+    return isinstance(exc, z3.Z3Exception)
 
 
 # Sorts
@@ -514,6 +518,11 @@ def has_fp_sort(expr: ExprRef) -> bool:
 
 def is_same_term(a: ExprRef, b: ExprRef) -> bool:
     return a.eq(b)
+
+
+def term_id(expr: ExprRef) -> int:
+    """An identifier shared by exactly the structurally identical terms."""
+    return expr.get_id()
 
 
 def is_uninterpreted_const(expr: ExprRef) -> bool:
