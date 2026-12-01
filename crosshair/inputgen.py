@@ -1844,6 +1844,7 @@ NOT_VALUE_FUNCTION: Dict[str, str] = {
     "gc.get_referrers": "GC referrers are runtime/identity-dependent",
     "sys.getrefcount": "refcount is runtime-dependent",
     "sys.getsizeof": "object size is implementation-dependent",
+    "array.array.buffer_info": "returns the buffer's memory address",
     "inspect.getmodule": "introspection; returns a runtime module object",
     "inspect.getdoc": "introspection; runtime docstring",
     "weakref.proxy": "returns a proxy with identity semantics",
