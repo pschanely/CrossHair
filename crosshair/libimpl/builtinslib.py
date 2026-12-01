@@ -3392,7 +3392,9 @@ class SymbolicBoundedIntTuple(collections.abc.Sequence):
             for int1, int2 in zip(
                 self._get_smt_component_prefix(otherlen), tracing_iter(other)
             ):
-                smtint2 = force_to_smt_sort(int2, SymbolicInt)
+                smtint2 = SymbolicInt._coerce_to_smt_sort(int2)
+                if smtint2 is None:
+                    return False
                 constraints.append(smt.eq(int1.var, smtint2))
             return SymbolicBool(smt.and_(*constraints))
 

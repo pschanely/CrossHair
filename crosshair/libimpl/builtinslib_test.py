@@ -1275,6 +1275,13 @@ def test_symbolic_bounded_int_tuple_rejects_incompatible_unification_values(
     assert sym._smt_for_unification(other) is None
 
 
+@pytest.mark.parametrize("other", ["ab", [1, "a"]])
+def test_symbolic_bounded_int_tuple_unequal_to_non_int_items(space, other):
+    sym = SymbolicBoundedIntTuple([(0, 255)], "sym")
+    with ResumedTracing():
+        assert (sym == other) is False
+
+
 def test_pin_to_constrains_scalar(space):
     sym = proxy_for_type(int, "sym")
     with ResumedTracing():
