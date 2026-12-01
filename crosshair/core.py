@@ -266,12 +266,9 @@ class ExceptionFilter:
                 debug("Proxy intolerace:", exc_value, "at", format_exc())
                 raise CrosshairUnsupported("Detected proxy intolerance")
             if isinstance(exc_value, (Exception, PreconditionFailed)):
-                if isinstance(
+                if smt.is_solver_error(exc_value) or isinstance(
                     exc_value,
-                    (
-                        smt.SolverError,  # internal issue, re-raise
-                        NotDeterministic,  # cannot continue to use the solver, re-raise
-                    ),
+                    NotDeterministic,  # cannot continue to use the solver, re-raise
                 ):
                     return False
                 # Most other issues are assumed to be user-facing exceptions:

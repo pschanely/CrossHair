@@ -30,7 +30,6 @@ else:
 BoolRef = ExprRef
 FPRef = ExprRef
 IntNumRef = ExprRef
-SolverError = RuntimeError
 
 tm = cvc5.TermManager()
 
@@ -38,6 +37,18 @@ tm = cvc5.TermManager()
 class FuncDeclRef(NamedTuple):
     application_kind: Kind
     term: ExprRef
+
+
+def is_solver_error(exc: BaseException) -> bool:
+    """Whether ``exc`` was raised by cvc5."""
+    if type(exc) is not RuntimeError:
+        return False
+    tb = exc.__traceback__
+    if tb is None:
+        return False
+    while tb.tb_next is not None:
+        tb = tb.tb_next
+    return tb.tb_frame.f_code.co_filename == "cvc5.pxi"
 
 
 # Sorts
