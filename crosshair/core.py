@@ -12,6 +12,7 @@ import enum
 import functools
 import inspect
 import linecache
+import math
 import os.path
 import sys
 import time
@@ -335,8 +336,10 @@ def python_type(o: object) -> Type:
 @assert_no_forks
 def smt_for_unification(value: Any, other_value: Any) -> Optional[smt.ExprRef]:
     """
-    If `value`'s equality with `other_value` can be reduced to an SMT expression,
-    return it. Otherwise, return None.
+    If `value == other_value` can be reduced to an SMT expression, return it.
+    Otherwise, return None.
+    The expression follows Python's `==`, so it may hold for values that differ
+    observably (`-0.0` and `0.0`, `1` and `1.0`).
     `other_value` must be deeply concrete.
     This method must not directly or indirectly cause a path fork.
     """
@@ -364,10 +367,9 @@ def pin_to(sym: object, concrete: object) -> None:
     whole search until a matching path turns up. Raises `IgnoreAttempt` on any path
     that cannot match `concrete`.
     """
-    if _pin_unify(sym, concrete):
-        return  # exact SMT equality; nothing left to distinguish
+    _pin_unify(sym, concrete)
     # Backstop: repr-exactness catches distinctions that value-equality misses
-    # (dict/set ordering, -0.0 vs 0.0, NaN identity).  Realize the whole value once
+    # (dict/set ordering, -0.0 vs 0.0, 1 vs 1.0).  Realize the whole value once
     # (via NoTracing deep_realize) rather than letting the symbolic ``__repr__``
     # rebuild it piecemeal -- the latter realizes ints digit-by-digit and can trip
     # over transient container-consistency states.
@@ -377,19 +379,21 @@ def pin_to(sym: object, concrete: object) -> None:
         raise IgnoreAttempt("symbolic value not repr-equal to concrete value")
 
 
-def _pin_unify(sym: object, concrete: object) -> bool:
-    """Constrain `sym` to equal `concrete`, forking as needed.
-
-    Returns True iff the constraint reduced to a single exact SMT equality (so the
-    caller may skip the repr-exact backstop); False when a structural descent or a
-    whole-value comparison was used instead.
-    """
+def _pin_unify(sym: object, concrete: object) -> None:
+    """Constrain `sym` to equal `concrete`, forking as needed."""
+    concrete_type = type(concrete)
+    if concrete_type is float and concrete != concrete:
+        if sym == sym:
+            raise IgnoreAttempt("symbolic value is not NaN")
+        return
     with NoTracing():
         eq = smt_for_unification(sym, concrete)
     if eq is not None:
         context_statespace().add(eq)
-        return True
-    concrete_type = type(concrete)
+        if concrete_type is float and concrete == 0.0:
+            if math.copysign(1.0, sym) != math.copysign(1.0, concrete):  # type: ignore
+                raise IgnoreAttempt("symbolic zero has the wrong sign")
+        return
     if concrete_type is dict:
         if len(sym) != len(concrete):  # type: ignore
             raise IgnoreAttempt("dict length mismatch")
@@ -398,13 +402,13 @@ def _pin_unify(sym: object, concrete: object) -> bool:
             if got is _MISSING:
                 raise IgnoreAttempt("dict key mismatch")
             _pin_unify(got, value)
-        return False
+        return
     if concrete_type in _PIN_SEQUENCE_TYPES:
         if len(sym) != len(concrete):  # type: ignore
             raise IgnoreAttempt("sequence length mismatch")
         for index, value in enumerate(concrete):  # type: ignore
             _pin_unify(sym[index], value)  # type: ignore
-        return False
+        return
     # Generic fallback: a single whole-value comparison, no structural descent.
     if isinstance(concrete, Collection):
         len_eq = len(concrete) == len(sym)  # type: ignore
@@ -412,7 +416,6 @@ def _pin_unify(sym: object, concrete: object) -> bool:
             context_statespace().add(len_eq.var)
     if concrete != sym:
         raise IgnoreAttempt("symbolic value != concrete value")
-    return False
 
 
 def class_with_realized_methods(cls: _T) -> _T:

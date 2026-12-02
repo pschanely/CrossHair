@@ -340,6 +340,8 @@ class SymbolicValue(CrossHairValue):
 
 
 class AtomicSymbolicValue(SymbolicValue):
+    _smt_eq_matches_python_eq = True
+
     def __init_var__(self, typ, varname):
         if is_tracing():
             raise CrossHairInternal("Tracing while creating symbolic")
@@ -385,7 +387,7 @@ class AtomicSymbolicValue(SymbolicValue):
                 return None
             try:
                 converted = caster()
-            except TypeError:
+            except (TypeError, ValueError, OverflowError):
                 return None
             if not isinstance(input_value, CrossHairValue) and (
                 converted != input_value
@@ -1797,6 +1799,7 @@ _INT_TO_FLOAT_OVERFLOW_BOUNDARY = 2**1024 - 2**970
 
 
 class PreciseIeeeSymbolicFloat(SymbolicFloat):
+    _smt_eq_matches_python_eq = False
     _smt_binops = {
         ops.eq: smt.fp_eq,
         ops.ne: smt.fp_neq,
@@ -1827,6 +1830,13 @@ class PreciseIeeeSymbolicFloat(SymbolicFloat):
         if isinstance(literal, float):
             return smt.fp_val(literal, cls._ch_smt_sort())
         return None
+
+    def _smt_for_unification(self, other_value: Any) -> Optional[smt.ExprRef]:
+        """See :func:`~crosshair.core.smt_for_unification`"""
+        if isinstance(other_value, float) and isnan(other_value):
+            return None
+        coerced = type(self)._coerce_to_smt_sort(other_value)
+        return None if coerced is None else smt.fp_eq(self.var, coerced)
 
     def __bool__(self):
         with NoTracing():
@@ -2035,7 +2045,6 @@ class ArraySplits:
         self._splits[smt.term_id(array)] = split
 
 
-@assert_tracing(False)
 def smt_eq_agrees_with_python_eq(
     *ch_types: Optional[Type[AtomicSymbolicValue]],
 ) -> bool:
@@ -2045,31 +2054,9 @@ def smt_eq_agrees_with_python_eq(
     A None entry stands for values without a symbolic type (opaque objects).
     """
     return all(
-        ch_type is not None and not issubclass(ch_type, PreciseIeeeSymbolicFloat)
+        ch_type is not None and ch_type._smt_eq_matches_python_eq
         for ch_type in ch_types
     )
-
-
-@assert_tracing(False)
-def equality_by_unification(
-    container: object,
-    other: object,
-    other_types: Tuple[type, ...],
-    element_ch_types: Tuple[Optional[Type[AtomicSymbolicValue]], ...],
-) -> Optional["SymbolicBool"]:
-    """
-    Express `container == other` as a single SMT expression, without forking.
-
-    Returns None unless `other` is exactly one of `other_types`, SMT equality over
-    each of `element_ch_types` agrees with Python's `==`, and the comparison
-    reduces to SMT.
-    """
-    if type(other) not in other_types or not smt_eq_agrees_with_python_eq(
-        *element_ch_types
-    ):
-        return None
-    unified = smt_for_unification(container, other)
-    return None if unified is None else SymbolicBool(unified)
 
 
 class SymbolicDictOrSet(SymbolicValue):
@@ -2158,14 +2145,16 @@ class SymbolicDict(SymbolicDictOrSet, collections.abc.Mapping):
 
     def _smt_for_unification(self, other_dict: Any) -> Optional[smt.ExprRef]:
         """See :func:`~crosshair.core.smt_for_unification`"""
-        if isinstance(other_dict, CrossHairValue):
+        ch_key_type, ch_val_type = self.ch_key_type, self.ch_val_type
+        if (
+            type(other_dict) is not dict
+            or ch_key_type is None
+            or ch_val_type is None
+            or not smt_eq_agrees_with_python_eq(ch_key_type, ch_val_type)
+        ):
             return None
         otherlen = len(other_dict)
-        assert isinstance(otherlen, int)
         comparison_smt_array = self.empty
-        ch_key_type, ch_val_type = self.ch_key_type, self.ch_val_type
-        if ch_key_type is None or ch_val_type is None:
-            return None
         for other_key, other_value in other_dict.items():
             other_key_smt = ch_key_type._coerce_to_smt_sort(other_key)
             other_value_smt = ch_val_type._coerce_to_smt_sort(other_value)
@@ -2193,9 +2182,9 @@ class SymbolicDict(SymbolicDictOrSet, collections.abc.Mapping):
                 return SymbolicBool(
                     smt.and_(smt.eq(self_len, other_len), smt.eq(self_arr, other_arr))
                 )
-            unified = equality_by_unification(self, other, (dict,), ch_types)
-        if unified is not None:
-            return unified
+            unified = smt_for_unification(self, other)
+            if unified is not None:
+                return SymbolicBool(unified)
         # Manually check equality. Drive the loop from the (likely) concrete value 'other':
         if not isinstance(other, collections.abc.Mapping):
             return False
@@ -2344,15 +2333,17 @@ class SymbolicFrozenSet(SymbolicDictOrSet, FrozenSetBase):
 
     def _smt_for_unification(self, other_value: Any) -> Optional[smt.ExprRef]:
         """See :func:`~crosshair.core.smt_for_unification`"""
-        if isinstance(other_value, CrossHairValue):
+        ch_key_type = self.ch_key_type
+        if (
+            type(other_value) not in (set, frozenset)
+            or ch_key_type is None
+            or not smt_eq_agrees_with_python_eq(ch_key_type)
+        ):
             return None
         otherlen = len(other_value)
-        assert isinstance(otherlen, int)
         comparison_smt_array = self.empty
         for other_item in other_value:
-            if self.ch_key_type is None:
-                return None
-            other_item_smt = self.ch_key_type._coerce_to_smt_sort(other_item)
+            other_item_smt = ch_key_type._coerce_to_smt_sort(other_item)
             if other_item_smt is None:
                 return None
             comparison_smt_array = smt.store(
@@ -2383,11 +2374,9 @@ class SymbolicFrozenSet(SymbolicDictOrSet, FrozenSetBase):
                 return SymbolicBool(
                     smt.and_(smt.eq(self_len, other_len), smt.eq(self_arr, other_arr))
                 )
-            unified = equality_by_unification(
-                self, other, (set, frozenset), (self.ch_key_type,)
-            )
-        if unified is not None:
-            return unified
+            unified = smt_for_unification(self, other)
+            if unified is not None:
+                return SymbolicBool(unified)
         if not isinstance(
             other, (set, frozenset, SymbolicFrozenSet, collections.abc.Set)
         ):
@@ -2667,10 +2656,11 @@ class SymbolicArrayBasedUniformTuple(SymbolicSequence):
         if otherlen == 0:
             return requirements[0]
         arr = self._arr()
-        if self.ch_item_type is None:
+        ch_item_type = self.ch_item_type
+        if ch_item_type is None or not smt_eq_agrees_with_python_eq(ch_item_type):
             return None
         for idx, other_item in enumerate(other_value):
-            other_item_smt = self.ch_item_type._coerce_to_smt_sort(other_item)
+            other_item_smt = ch_item_type._coerce_to_smt_sort(other_item)
             if other_item_smt is None:
                 return None
             requirements.append(
@@ -2705,11 +2695,10 @@ class SymbolicArrayBasedUniformTuple(SymbolicSequence):
                         smt.forall([idx], smt.or_(smt.not_(in_range), items_equal)),
                     )
                 )
-            unified = equality_by_unification(
-                self, other, (list, tuple), (self.ch_item_type,)
-            )
-            if unified is not None:
-                return unified
+            if type(other) in (list, tuple):
+                unified = smt_for_unification(self, other)
+                if unified is not None:
+                    return SymbolicBool(unified)
             if not is_iterable(other):
                 return False
         if len(self) != len(other):
@@ -4630,6 +4619,8 @@ class SymbolicBytes(BytesLike):
 
         A bytes value is an int-tuple, so unifying it with a concrete value
         reduces to the inner tuple's element constraints (like SymbolicList)."""
+        if type(other_value) not in (bytes, bytearray):
+            return None
         return smt_for_unification(self.inner, other_value)
 
     # TODO: find all uses of str() in AbcString and check SymbolicBytes behavior for
@@ -5100,11 +5091,11 @@ def make_float(varname: str, pytype: Type):
 
 
 def make_tuple(creator: SymbolicFactory, *type_args):
-    if not type_args:
+    if not type_args and getattr(creator.pytype, "__args__", None) != ():
         type_args = (object, ...)  # type: ignore
     if len(type_args) == 2 and type_args[1] == ...:
         return SymbolicTuple(creator.varname, creator.pytype)
-    elif len(type_args) == 1 and type_args[0] == ():
+    elif type_args in ((), ((),)):
         # In python, the type for the empty tuple is written like Tuple[()]
         return ()
     else:

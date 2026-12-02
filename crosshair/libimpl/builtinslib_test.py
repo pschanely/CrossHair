@@ -51,6 +51,7 @@ from crosshair.core import (
     pin_to,
     proxy_for_type,
     realize,
+    smt_for_unification,
     standalone_statespace,
 )
 from crosshair.core_and_libs import run_checkables
@@ -1456,7 +1457,7 @@ def test_container_never_equals_mismatched_concrete(space, typ, concrete):
 
 
 @pytest.mark.parametrize(
-    "typ,containing_one", [(Tuple[int, ...], (1,)), (FrozenSet[int], {1})]
+    "typ,containing_one", [(Tuple[int, ...], (1,)), (FrozenSet[int], frozenset({1}))]
 )
 def test_int_container_never_contains_non_integral_float(space, typ, containing_one):
     sym = proxy_for_type(typ, "sym")
@@ -1471,6 +1472,48 @@ def test_int_keyed_dict_lookup_with_non_integral_float(space):
         pin_to(sym, {1: 2})
         with pytest.raises(KeyError):
             sym[1.5]
+
+
+@pytest.mark.parametrize(
+    "typ,concrete",
+    [
+        (Tuple[int, ...], [1]),
+        (List[int], (1,)),
+        (Dict[int, int], [(1, 2)]),
+        (FrozenSet[int], [1]),
+        (bytes, [1]),
+    ],
+)
+def test_unification_rejects_other_container_types(space, typ, concrete):
+    sym = proxy_for_type(typ, "sym")
+    assert smt_for_unification(sym, concrete) is None
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf")])
+def test_int_unification_with_unrepresentable_float(space, value):
+    sym = proxy_for_type(int, "sym")
+    assert smt_for_unification(sym, value) is None
+
+
+def test_pin_to_distinguishes_int_from_equal_float(space):
+    sym = proxy_for_type(List[int], "sym")
+    with ResumedTracing():
+        with pytest.raises(IgnoreAttempt):
+            pin_to(sym, [1.0])
+
+
+def _ieee_float_proxy(space):
+    space.extra(ModelingDirector).global_representations[float] = (
+        PreciseIeeeSymbolicFloat
+    )
+    return proxy_for_type(float, "sym")
+
+
+def test_ieee_float_unification_follows_python_equality(space):
+    sym = _ieee_float_proxy(space)
+    is_negative_zero = smt_for_unification(sym, -0.0)
+    assert space.is_possible(smt.and_(is_negative_zero, smt.fp_is_positive(sym.var)))
+    assert smt_for_unification(sym, float("nan")) is None
 
 
 def test_ieee_float_list_equals_negative_zero():
