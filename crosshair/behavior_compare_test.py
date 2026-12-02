@@ -130,6 +130,22 @@ def test_run_symbolic_pinned_descends_into_nested_containers(value):
     assert captured[-1] == value
 
 
+@pytest.mark.parametrize(
+    "value",
+    [-0.0, float("nan"), [1.0], (True,), [1, 2]],
+)
+def test_run_symbolic_pinned_preserves_repr(value):
+    captured = []
+
+    def grab(x):
+        captured.append(repr(deep_realize(x)))
+        return x
+
+    result = run_symbolic_pinned(grab, ["x"], [value])
+    assert not isinstance(result, SkipReason)
+    assert captured[-1] == repr(value)
+
+
 def test_run_differential_reports_pin_budget_exhaustion():
     call = CallSpec(abs, "abs(a)", ("a",), {}, 0)
     result = run_differential(call, [(-1,), (0,), (1,)], max_pin_iters=0)

@@ -205,10 +205,6 @@ class SimpleDict(MapBase):
     def __len__(self):
         return self.contents_.__len__()
 
-    def _smt_for_unification(self, other_value: Any) -> Optional[smt.ExprRef]:
-        """See :func:`~crosshair.core.smt_for_unification`"""
-        return smt_for_unification(self.contents_, other_value.items())
-
     def popitem(self):
         if not self.contents_:
             raise KeyError
@@ -737,6 +733,8 @@ class ShellSequence(collections.abc.Sequence, SeqBase):
 
     def _smt_for_unification(self, other_value: Any) -> Optional[smt.ExprRef]:
         """See :func:`~crosshair.core.smt_for_unification`"""
+        if type(other_value) is not python_type(self):
+            return None
         return smt_for_unification(self.inner, other_value)
 
     def __eq__(self, other):

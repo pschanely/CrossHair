@@ -22,6 +22,8 @@ Next Version
  * Fixed symbolic containers of ``int`` treating a non-integral number as one
    of their elements: for example, ``1.5 in t`` could be true for a tuple
    ``t`` containing ``1``, and ``d[1.5]`` could return ``d[1]``.
+ * Fixed arguments annotated as ``Tuple[()]`` or ``tuple[()]`` being
+   generated as tuples of any length.
 
 
 Version 0.0.115
