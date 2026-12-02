@@ -2036,6 +2036,21 @@ class ArraySplits:
 
 
 @assert_tracing(False)
+def smt_eq_agrees_with_python_eq(
+    *ch_types: Optional[Type[AtomicSymbolicValue]],
+) -> bool:
+    """
+    Whether SMT equality over values of each of `ch_types` agrees with Python's `==`.
+
+    A None entry stands for values without a symbolic type (opaque objects).
+    """
+    return all(
+        ch_type is not None and not issubclass(ch_type, PreciseIeeeSymbolicFloat)
+        for ch_type in ch_types
+    )
+
+
+@assert_tracing(False)
 def equality_by_unification(
     container: object,
     other: object,
@@ -2049,11 +2064,10 @@ def equality_by_unification(
     each of `element_ch_types` agrees with Python's `==`, and the comparison
     reduces to SMT.
     """
-    if type(other) not in other_types:
+    if type(other) not in other_types or not smt_eq_agrees_with_python_eq(
+        *element_ch_types
+    ):
         return None
-    for ch_type in element_ch_types:
-        if ch_type is None or issubclass(ch_type, PreciseIeeeSymbolicFloat):
-            return None
     unified = smt_for_unification(container, other)
     return None if unified is None else SymbolicBool(unified)
 
@@ -2168,17 +2182,18 @@ class SymbolicDict(SymbolicDictOrSet, collections.abc.Mapping):
         )
 
     def __eq__(self, other):
-        self_arr, self_len = self.var
-        if HeapRef not in (self.smt_key_sort, self.smt_val_sort):
-            if isinstance(other, SymbolicDict):
-                other_arr, other_len = other.var
+        with NoTracing():
+            ch_types = (self.ch_key_type, self.ch_val_type)
+            if (
+                isinstance(other, SymbolicDict)
+                and ch_types == (other.ch_key_type, other.ch_val_type)
+                and smt_eq_agrees_with_python_eq(*ch_types)
+            ):
+                (self_arr, self_len), (other_arr, other_len) = self.var, other.var
                 return SymbolicBool(
                     smt.and_(smt.eq(self_len, other_len), smt.eq(self_arr, other_arr))
                 )
-        with NoTracing():
-            unified = equality_by_unification(
-                self, other, (dict,), (self.ch_key_type, self.ch_val_type)
-            )
+            unified = equality_by_unification(self, other, (dict,), ch_types)
         if unified is not None:
             return unified
         # Manually check equality. Drive the loop from the (likely) concrete value 'other':
@@ -2358,15 +2373,16 @@ class SymbolicFrozenSet(SymbolicDictOrSet, FrozenSetBase):
         return deep_realize(self).__hash__()
 
     def __eq__(self, other):
-        self_arr, self_len = self.var
-        if isinstance(other, SymbolicFrozenSet):
-            other_arr, other_len = other.var
-            if other.smt_key_sort == self.smt_key_sort:
-                # TODO: this is wrong for HeapRef sets (which could customize __eq__)
+        with NoTracing():
+            if (
+                isinstance(other, SymbolicFrozenSet)
+                and self.ch_key_type is other.ch_key_type
+                and smt_eq_agrees_with_python_eq(self.ch_key_type)
+            ):
+                (self_arr, self_len), (other_arr, other_len) = self.var, other.var
                 return SymbolicBool(
                     smt.and_(smt.eq(self_len, other_len), smt.eq(self_arr, other_arr))
                 )
-        with NoTracing():
             unified = equality_by_unification(
                 self, other, (set, frozenset), (self.ch_key_type,)
             )
@@ -2675,12 +2691,18 @@ class SymbolicArrayBasedUniformTuple(SymbolicSequence):
             self_arr, self_len = self.var
             if (
                 isinstance(other, SymbolicArrayBasedUniformTuple)
-                and self.item_smt_sort != HeapRef
-                and self.item_smt_sort == other.item_smt_sort
+                and self.ch_item_type is other.ch_item_type
+                and smt_eq_agrees_with_python_eq(self.ch_item_type)
             ):
+                idx = smt.const("eq_idx" + context_statespace().uniq(), smt.int_sort)
+                in_range = smt.and_(smt.le(_SMT_INT_ZERO, idx), smt.lt(idx, self_len))
+                items_equal = smt.eq(
+                    smt.select(self_arr, idx), smt.select(other._arr(), idx)
+                )
                 return SymbolicBool(
                     smt.and_(
-                        smt.eq(self_len, other._len()), smt.eq(self_arr, other._arr())
+                        smt.eq(self_len, other._len()),
+                        smt.forall([idx], smt.or_(smt.not_(in_range), items_equal)),
                     )
                 )
             unified = equality_by_unification(
