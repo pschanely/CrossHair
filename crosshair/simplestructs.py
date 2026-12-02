@@ -19,7 +19,7 @@ from typing import (
 )
 
 from crosshair import smt
-from crosshair.core import deep_realize, python_type, smt_for_unification
+from crosshair.core import deep_realize, python_type, smt_for_python_eq
 from crosshair.tracers import NoTracing, ResumedTracing, tracing_iter
 from crosshair.util import (
     CrossHairInternal,
@@ -225,10 +225,10 @@ class ShellMutableMap(MapBase, collections.abc.MutableMapping):
         self._inner = inner
         self._len = inner.__len__()
 
-    def _smt_for_unification(self, other_value: Any) -> Optional[smt.ExprRef]:
-        """See :func:`~crosshair.core.smt_for_unification`"""
+    def _smt_for_python_eq(self, other_value: Any) -> Optional[smt.ExprRef]:
+        """See :func:`~crosshair.core.smt_for_python_eq`"""
         if not self._mutations:
-            return smt_for_unification(self._inner, other_value)
+            return smt_for_python_eq(self._inner, other_value)
         return None
 
     def __getitem__(self, key):
@@ -731,11 +731,11 @@ class ShellSequence(collections.abc.Sequence, SeqBase):
         with NoTracing():
             return issubclass(python_type(other), python_type(self))
 
-    def _smt_for_unification(self, other_value: Any) -> Optional[smt.ExprRef]:
-        """See :func:`~crosshair.core.smt_for_unification`"""
+    def _smt_for_python_eq(self, other_value: Any) -> Optional[smt.ExprRef]:
+        """See :func:`~crosshair.core.smt_for_python_eq`"""
         if type(other_value) is not python_type(self):
             return None
-        return smt_for_unification(self.inner, other_value)
+        return smt_for_python_eq(self.inner, other_value)
 
     def __eq__(self, other):
         if not self._is_operand_type(other):
@@ -1167,9 +1167,9 @@ class ShellMutableSet(SetBase, AbcMutableSet):
     def __ch_pytype__(self):
         return set
 
-    def _smt_for_unification(self, other_value: Any) -> Optional[smt.ExprRef]:
-        """See :func:`~crosshair.core.smt_for_unification`"""
-        return smt_for_unification(self._inner, other_value)
+    def _smt_for_python_eq(self, other_value: Any) -> Optional[smt.ExprRef]:
+        """See :func:`~crosshair.core.smt_for_python_eq`"""
+        return smt_for_python_eq(self._inner, other_value)
 
     # methods that just defer to _inner
     def __contains__(self, x):
