@@ -1420,7 +1420,7 @@ def test_container_equals_concrete_without_forking(
         is_equal = (sym == concrete) if symbolic_on_left else (concrete == sym)
         assert len(space.choices_made) == nodes_before
         assert space.is_possible(is_equal)
-        assert space.is_possible(not is_equal)
+        assert space.is_possible(smt_not(is_equal))
 
 
 @pytest.mark.parametrize(
@@ -1484,6 +1484,73 @@ def test_ieee_float_list_equals_negative_zero():
             space.add(len(sym) == 1)
             space.add(sym[0] == 0.0)
             assert sym == [-0.0]
+
+
+@pytest.mark.parametrize(
+    "first_item,second_item,expected",
+    [
+        (smt.fp_is_positive, smt.fp_is_negative, True),  # 0.0 vs -0.0
+        (smt.fp_is_nan, smt.fp_is_nan, False),
+    ],
+)
+def test_ieee_float_lists_compare_items_with_ieee_equality(
+    first_item, second_item, expected
+):
+    with standalone_statespace as space:
+        with NoTracing():
+            space.extra(ModelingDirector).global_representations[float] = (
+                PreciseIeeeSymbolicFloat
+            )
+            first = proxy_for_type(List[float], "first")
+            second = proxy_for_type(List[float], "second")
+        space.add(len(first) == 1)
+        space.add(len(second) == 1)
+        first_var, second_var = first[0], second[0]
+        with NoTracing():
+            for item, item_constraint in (
+                (first_var, first_item),
+                (second_var, second_item),
+            ):
+                space.add(smt.or_(smt.fp_is_nan(item.var), smt.fp_is_zero(item.var)))
+                space.add(item_constraint(item.var))
+        assert (first == second) == expected
+
+
+@pytest.mark.parametrize(
+    "typ",
+    [List[int], Tuple[int, ...], Dict[int, int], Set[int], FrozenSet[int]],
+)
+def test_symbolic_containers_compare_without_forking(space, typ):
+    first = proxy_for_type(typ, "first")
+    second = proxy_for_type(typ, "second")
+    with ResumedTracing():
+        nodes_before = len(space.choices_made)
+        is_equal = first == second
+        assert len(space.choices_made) == nodes_before
+        assert space.is_possible(is_equal)
+        assert space.is_possible(smt_not(is_equal))
+
+
+@pytest.mark.parametrize("typ", [List[int], Tuple[int, ...]])
+def test_symbolic_sequences_with_equal_items_are_equal(space, typ):
+    first = proxy_for_type(typ, "first")
+    second = proxy_for_type(typ, "second")
+    with ResumedTracing():
+        space.add(len(first) == 1)
+        space.add(len(second) == 1)
+        space.add(first[0] == 5)
+        space.add(second[0] == 5)
+        assert not space.is_possible(smt_not(first == second))
+
+
+def test_symbolic_dicts_with_different_key_types_can_be_equal():
+    with standalone_statespace as space:
+        with NoTracing():
+            int_keyed = proxy_for_type(Dict[int, int], "int_keyed")
+            float_keyed = proxy_for_type(Dict[float, int], "float_keyed")
+        space.add(len(int_keyed) == 0)
+        space.add(len(float_keyed) == 0)
+        assert int_keyed == float_keyed
 
 
 def test_str_find_does_not_realize_string_length() -> None:

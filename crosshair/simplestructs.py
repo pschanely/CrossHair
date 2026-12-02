@@ -269,6 +269,9 @@ class ShellMutableMap(MapBase, collections.abc.MutableMapping):
 
     def __eq__(self, other):
         if not self._mutations:
+            with NoTracing():
+                if isinstance(other, ShellMutableMap) and not other._mutations:
+                    other = other._inner
             return self._inner.__eq__(other)
         if not isinstance(other, collections.abc.Mapping):
             return False
@@ -1188,9 +1191,15 @@ class ShellMutableSet(SetBase, AbcMutableSet):
         return self._inner.__lt__(x)
 
     def __eq__(self, x):
+        with NoTracing():
+            if isinstance(x, ShellMutableSet):
+                x = x._inner
         return self._inner.__eq__(x)
 
     def __ne__(self, x):
+        with NoTracing():
+            if isinstance(x, ShellMutableSet):
+                x = x._inner
         return self._inner.__ne__(x)
 
     def __gt__(self, x):
