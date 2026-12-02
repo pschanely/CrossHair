@@ -339,6 +339,9 @@ class SymbolicValue(CrossHairValue):
         return None
 
 
+_WIDENING_CONVERSIONS = {(bool, int), (bool, float), (int, float)}
+
+
 class AtomicSymbolicValue(SymbolicValue):
     _smt_eq_matches_python_eq = True
 
@@ -381,6 +384,10 @@ class AtomicSymbolicValue(SymbolicValue):
 
         # see whether we can safely cast and retry
         if isinstance(input_value, Number) and issubclass(cls, Number):
+            if isinstance(input_value, CrossHairValue) and (
+                (python_type(input_value), target_pytype) not in _WIDENING_CONVERSIONS
+            ):
+                return None
             casting_fn_name = "__" + target_pytype.__name__ + "__"
             caster = getattr(input_value, casting_fn_name, None)
             if not caster:
