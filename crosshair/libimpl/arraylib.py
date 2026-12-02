@@ -100,11 +100,11 @@ class SymbolicArray(
     def __repr__(self):
         return repr(realize(self))
 
-    def _smt_for_unification(self, other_value: Any) -> Optional[smt.ExprRef]:
-        """See :func:`~crosshair.core.smt_for_unification`"""
+    def _smt_for_python_eq(self, other_value: Any) -> Optional[smt.ExprRef]:
+        """See :func:`~crosshair.core.smt_for_python_eq`"""
         if getattr(other_value, "typecode", None) != self.typecode:
             return None
-        return super()._smt_for_unification(other_value)
+        return super()._smt_for_python_eq(other_value)
 
     def __add__(self, other):
         if not isinstance(other, array):

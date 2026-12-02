@@ -51,7 +51,7 @@ from crosshair.core import (
     pin_to,
     proxy_for_type,
     realize,
-    smt_for_unification,
+    smt_for_python_eq,
     standalone_statespace,
 )
 from crosshair.core_and_libs import run_checkables
@@ -1258,14 +1258,14 @@ def test_class_format():
         assert "a{}b".format(t) == "a<class 'int'>b"
 
 
-def test_smt_for_unification(space):
+def test_smt_for_python_eq(space):
     sym = LazyIntSymbolicStr("sym")
     with ResumedTracing():
         space.add(len(sym) == 2)
         space.add(ord(sym[0]) == ord("a"))
         space.add(ord(sym[1]) == ord("b"))
-    assert space.is_possible(SymbolicBool(sym._smt_for_unification("ab")))
-    assert not space.is_possible(SymbolicBool(smt.not_(sym._smt_for_unification("ab"))))
+    assert space.is_possible(SymbolicBool(sym._smt_for_python_eq("ab")))
+    assert not space.is_possible(SymbolicBool(smt.not_(sym._smt_for_python_eq("ab"))))
 
 
 @pytest.mark.parametrize("other", ["ab", 7, 1.5, True, [1, "a"]])
@@ -1273,7 +1273,7 @@ def test_symbolic_bounded_int_tuple_rejects_incompatible_unification_values(
     space, other
 ):
     sym = SymbolicBoundedIntTuple([(0, 255)], "sym")
-    assert sym._smt_for_unification(other) is None
+    assert sym._smt_for_python_eq(other) is None
 
 
 def test_pin_to_constrains_scalar(space):
@@ -1521,15 +1521,15 @@ def test_int_container_never_equals_non_integral_symbolic_float(typ, wrap):
         (bytes, [1]),
     ],
 )
-def test_unification_rejects_other_container_types(space, typ, concrete):
+def test_python_eq_rejects_other_container_types(space, typ, concrete):
     sym = proxy_for_type(typ, "sym")
-    assert smt_for_unification(sym, concrete) is None
+    assert smt_for_python_eq(sym, concrete) is None
 
 
 @pytest.mark.parametrize("value", [float("nan"), float("inf")])
-def test_int_unification_with_unrepresentable_float(space, value):
+def test_int_python_eq_with_unrepresentable_float(space, value):
     sym = proxy_for_type(int, "sym")
-    assert smt_for_unification(sym, value) is None
+    assert smt_for_python_eq(sym, value) is None
 
 
 def test_pin_to_distinguishes_int_from_equal_float(space):
@@ -1546,11 +1546,11 @@ def _ieee_float_proxy(space):
     return proxy_for_type(float, "sym")
 
 
-def test_ieee_float_unification_follows_python_equality(space):
+def test_ieee_float_python_eq_follows_ieee_equality(space):
     sym = _ieee_float_proxy(space)
-    is_negative_zero = smt_for_unification(sym, -0.0)
+    is_negative_zero = smt_for_python_eq(sym, -0.0)
     assert space.is_possible(smt.and_(is_negative_zero, smt.fp_is_positive(sym.var)))
-    assert smt_for_unification(sym, float("nan")) is None
+    assert smt_for_python_eq(sym, float("nan")) is None
 
 
 def test_ieee_float_list_equals_negative_zero():

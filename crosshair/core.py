@@ -334,24 +334,26 @@ def python_type(o: object) -> Type:
 
 @assert_tracing(False)
 @assert_no_forks
-def smt_for_unification(value: Any, other_value: Any) -> Optional[smt.ExprRef]:
+def smt_for_python_eq(value: Any, other_value: Any) -> Optional[smt.ExprRef]:
     """
     If `value == other_value` can be reduced to an SMT expression, return it.
     Otherwise, return None.
     The expression follows Python's `==`, so it may hold for values that differ
     observably (`-0.0` and `0.0`, `1` and `1.0`).
-    `other_value` must be deeply concrete.
+    Either value may be symbolic.
     This method must not directly or indirectly cause a path fork.
     """
     debug(
-        f"Finding unification expression (type:{name_of_type(type(value))} vs type:{name_of_type(type(other_value))})"
+        f"Finding equality expression (type:{name_of_type(type(value))} vs type:{name_of_type(type(other_value))})"
     )
-    if hasattr(value, "_smt_for_unification"):
-        return value._smt_for_unification(other_value)
-    elif hasattr(other_value, "_smt_for_unification"):
-        return other_value._smt_for_unification(value)
+    if hasattr(value, "_smt_for_python_eq"):
+        return value._smt_for_python_eq(other_value)
+    elif hasattr(other_value, "_smt_for_python_eq"):
+        return other_value._smt_for_python_eq(value)
     return None
 
+
+smt_for_unification = smt_for_python_eq  # Name used by hypothesis-crosshair.
 
 _PIN_SEQUENCE_TYPES = (list, tuple)
 
@@ -360,7 +362,7 @@ _PIN_SEQUENCE_TYPES = (list, tuple)
 def pin_to(sym: object, concrete: object) -> None:
     """Constrain symbolic `sym` to equal deeply-concrete `concrete`.
 
-    Unlike `smt_for_unification` (which is fork-free), this is allowed to fork the
+    Unlike `smt_for_python_eq` (which is fork-free), this is allowed to fork the
     state space: for containers it descends structurally and drives each element
     toward its concrete counterpart, so a value that could not be unified in one
     SMT expression is pinned in a single downward pass instead of by re-running the
@@ -387,7 +389,7 @@ def _pin_unify(sym: object, concrete: object) -> None:
             raise IgnoreAttempt("symbolic value is not NaN")
         return
     with NoTracing():
-        eq = smt_for_unification(sym, concrete)
+        eq = smt_for_python_eq(sym, concrete)
     if eq is not None:
         context_statespace().add(eq)
         if concrete_type is float and concrete == 0.0:

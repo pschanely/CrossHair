@@ -107,7 +107,7 @@ def test_flexible_equal_treats_unrealizable_as_equal():
 # equality: ``run_symbolic_pinned`` must still drive a symbolic proxy to each,
 # pinning it by structural descent rather than spinning until the budget runs out.
 # (A dict backed by an SMT array stores nested values behind HeapRefs, so
-# ``smt_for_unification`` returns None and pinning has to fork.)
+# ``smt_for_python_eq`` returns None and pinning has to fork.)
 @pytest.mark.parametrize(
     "value",
     [
