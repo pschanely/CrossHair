@@ -387,6 +387,10 @@ class AtomicSymbolicValue(SymbolicValue):
                 converted = caster()
             except TypeError:
                 return None
+            if not isinstance(input_value, CrossHairValue) and (
+                converted != input_value
+            ):
+                return None
             return cls._coerce_to_smt_sort(converted)
         return None
 
@@ -2031,6 +2035,29 @@ class ArraySplits:
         self._splits[smt.term_id(array)] = split
 
 
+@assert_tracing(False)
+def equality_by_unification(
+    container: object,
+    other: object,
+    other_types: Tuple[type, ...],
+    element_ch_types: Tuple[Optional[Type[AtomicSymbolicValue]], ...],
+) -> Optional["SymbolicBool"]:
+    """
+    Express `container == other` as a single SMT expression, without forking.
+
+    Returns None unless `other` is exactly one of `other_types`, SMT equality over
+    each of `element_ch_types` agrees with Python's `==`, and the comparison
+    reduces to SMT.
+    """
+    if type(other) not in other_types:
+        return None
+    for ch_type in element_ch_types:
+        if ch_type is None or issubclass(ch_type, PreciseIeeeSymbolicFloat):
+            return None
+    unified = smt_for_unification(container, other)
+    return None if unified is None else SymbolicBool(unified)
+
+
 class SymbolicDictOrSet(SymbolicValue):
     """
     TODO: Ordering is a challenging issue here.
@@ -2128,6 +2155,8 @@ class SymbolicDict(SymbolicDictOrSet, collections.abc.Mapping):
         for other_key, other_value in other_dict.items():
             other_key_smt = ch_key_type._coerce_to_smt_sort(other_key)
             other_value_smt = ch_val_type._coerce_to_smt_sort(other_value)
+            if other_key_smt is None or other_value_smt is None:
+                return None
             comparison_smt_array = smt.store(
                 comparison_smt_array,
                 other_key_smt,
@@ -2146,6 +2175,12 @@ class SymbolicDict(SymbolicDictOrSet, collections.abc.Mapping):
                 return SymbolicBool(
                     smt.and_(smt.eq(self_len, other_len), smt.eq(self_arr, other_arr))
                 )
+        with NoTracing():
+            unified = equality_by_unification(
+                self, other, (dict,), (self.ch_key_type, self.ch_val_type)
+            )
+        if unified is not None:
+            return unified
         # Manually check equality. Drive the loop from the (likely) concrete value 'other':
         if not isinstance(other, collections.abc.Mapping):
             return False
@@ -2303,6 +2338,8 @@ class SymbolicFrozenSet(SymbolicDictOrSet, FrozenSetBase):
             if self.ch_key_type is None:
                 return None
             other_item_smt = self.ch_key_type._coerce_to_smt_sort(other_item)
+            if other_item_smt is None:
+                return None
             comparison_smt_array = smt.store(
                 comparison_smt_array, other_item_smt, smt.true
             )
@@ -2329,6 +2366,12 @@ class SymbolicFrozenSet(SymbolicDictOrSet, FrozenSetBase):
                 return SymbolicBool(
                     smt.and_(smt.eq(self_len, other_len), smt.eq(self_arr, other_arr))
                 )
+        with NoTracing():
+            unified = equality_by_unification(
+                self, other, (set, frozenset), (self.ch_key_type,)
+            )
+        if unified is not None:
+            return unified
         if not isinstance(
             other, (set, frozenset, SymbolicFrozenSet, collections.abc.Set)
         ):
@@ -2640,6 +2683,11 @@ class SymbolicArrayBasedUniformTuple(SymbolicSequence):
                         smt.eq(self_len, other._len()), smt.eq(self_arr, other._arr())
                     )
                 )
+            unified = equality_by_unification(
+                self, other, (list, tuple), (self.ch_item_type,)
+            )
+            if unified is not None:
+                return unified
             if not is_iterable(other):
                 return False
         if len(self) != len(other):
@@ -3410,6 +3458,9 @@ class SymbolicBoundedIntTuple(collections.abc.Sequence):
                 smtint2 = force_to_smt_sort(int2, SymbolicInt)
                 constraints.append(smt.eq(int1.var, smtint2))
             return SymbolicBool(smt.and_(*constraints))
+
+    def __hash__(self):
+        return hash(tuple(self))
 
     def __repr__(self):
         return str(tuple(self))
@@ -4348,9 +4399,14 @@ class BytesLike(Buffer, AbcString, CrossHairValue):
     def __eq__(self, other) -> bool:
         if not isinstance(other, _ALL_BYTES_TYPES):
             return False
-        if len(self) != len(other):
-            return False
-        return all(map(ops.eq, self, other))
+        with NoTracing():
+            my_points = buffer_to_byte_seq(self)
+            other_points = buffer_to_byte_seq(other)
+        if other_points is None:
+            if len(self) != len(other):
+                return False
+            return all(map(ops.eq, self, other))
+        return my_points == other_points
 
     def _ch_operand_points(self, operand):
         # Hook for AbcString's shared algorithms: a bytes needle/separator must
@@ -4673,14 +4729,14 @@ def _as_byte_value(value):
 
 
 def _validated_byte_values(seq):
-    """Values destined for a bytearray's storage.  A bytes-like source already
-    constrains its elements to 0..255 (and stays lazy, keeping a symbolic length
-    symbolic), so it passes through untouched; any other iterable is validated
+    """Values destined for a bytearray's storage.  A bytes-like source yields its
+    byte sequence as-is (its elements are already constrained to 0..255, and a
+    symbolic length stays symbolic); any other iterable is validated
     element-by-element."""
     with NoTracing():
         byte_seq = buffer_to_byte_seq(seq)
         if byte_seq is not None and byte_seq is not seq:
-            return seq
+            return byte_seq
     values = list(seq)
     if any(not isinstance(x, Integral) for x in values):
         raise TypeError("an integer is required")

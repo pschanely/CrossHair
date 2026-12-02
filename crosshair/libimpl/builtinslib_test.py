@@ -1395,6 +1395,97 @@ def test_str_slice_equals_literal_forks_once(space) -> None:
         assert head != "no"
 
 
+_CONTAINERS_AND_CONCRETE_VALUES = [
+    (List[int], [1, 2, 3]),
+    (Tuple[int, ...], (1, 2, 3)),
+    (bytes, b"abc"),
+    (bytearray, bytearray(b"abc")),
+    (Dict[int, int], {1: 2, 3: 4}),
+    (Set[int], {1, 2, 3}),
+    (FrozenSet[int], frozenset({1, 2, 3})),
+]
+
+
+@pytest.mark.parametrize(
+    "typ,concrete,symbolic_on_left",
+    [(t, c, True) for t, c in _CONTAINERS_AND_CONCRETE_VALUES]
+    + [(t, c, False) for t, c in _CONTAINERS_AND_CONCRETE_VALUES if t is not bytearray],
+)
+def test_container_equals_concrete_without_forking(
+    space, typ, concrete, symbolic_on_left
+):
+    sym = proxy_for_type(typ, "sym")
+    with ResumedTracing():
+        nodes_before = len(space.choices_made)
+        is_equal = (sym == concrete) if symbolic_on_left else (concrete == sym)
+        assert len(space.choices_made) == nodes_before
+        assert space.is_possible(is_equal)
+        assert space.is_possible(not is_equal)
+
+
+@pytest.mark.parametrize(
+    "typ,concrete",
+    [
+        (List[int], [1.0, True]),
+        (Dict[int, int], {1.0: True}),
+        (Set[int], frozenset({1.0})),
+        (FrozenSet[int], {1.0}),
+    ],
+)
+def test_container_can_equal_numerically_equal_concrete(space, typ, concrete):
+    sym = proxy_for_type(typ, "sym")
+    with ResumedTracing():
+        assert space.is_possible(sym == concrete)
+
+
+@pytest.mark.parametrize(
+    "typ,concrete",
+    [
+        (List[int], [1.5]),
+        (List[int], (1,)),
+        (Tuple[int, ...], [1]),
+        (Dict[int, int], {1.5: 1}),
+        (Dict[int, int], {1: 1.5}),
+        (FrozenSet[int], {1.5}),
+    ],
+)
+def test_container_never_equals_mismatched_concrete(space, typ, concrete):
+    sym = proxy_for_type(typ, "sym")
+    with ResumedTracing():
+        assert not space.is_possible(sym == concrete)
+
+
+@pytest.mark.parametrize(
+    "typ,containing_one", [(Tuple[int, ...], (1,)), (FrozenSet[int], {1})]
+)
+def test_int_container_never_contains_non_integral_float(space, typ, containing_one):
+    sym = proxy_for_type(typ, "sym")
+    with ResumedTracing():
+        pin_to(sym, containing_one)
+        assert 1.5 not in sym
+
+
+def test_int_keyed_dict_lookup_with_non_integral_float(space):
+    sym = proxy_for_type(Dict[int, int], "sym")
+    with ResumedTracing():
+        pin_to(sym, {1: 2})
+        with pytest.raises(KeyError):
+            sym[1.5]
+
+
+def test_ieee_float_list_equals_negative_zero():
+    with standalone_statespace as space:
+        with NoTracing():
+            space.extra(ModelingDirector).global_representations[float] = (
+                PreciseIeeeSymbolicFloat
+            )
+            sym = proxy_for_type(List[float], "sym")
+        with ResumedTracing():
+            space.add(len(sym) == 1)
+            space.add(sym[0] == 0.0)
+            assert sym == [-0.0]
+
+
 def test_str_find_does_not_realize_string_length() -> None:
     def f(a: str) -> str:
         """post: len(_) != 100"""
