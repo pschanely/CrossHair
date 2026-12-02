@@ -10,6 +10,13 @@ Next Version
    aliased value was passed as a keyword argument. Assignment expressions are
    now parenthesized, as in ``f(a=(v1:=[]), b=v1)``.
    (`see #608 <https://github.com/pschanely/CrossHair/issues/608>`__)
+ * Comparing a symbolic list, tuple, dict, set, frozenset, ``bytes``, or
+   ``bytearray`` to a concrete value with ``==`` now stays symbolic, instead of
+   splitting the search on each element. (Containers of objects or of IEEE
+   floats still compare element by element.)
+ * Fixed symbolic containers of ``int`` treating a non-integral number as one
+   of their elements: for example, ``1.5 in t`` could be true for a tuple
+   ``t`` containing ``1``, and ``d[1.5]`` could return ``d[1]``.
 
 
 Version 0.0.115
