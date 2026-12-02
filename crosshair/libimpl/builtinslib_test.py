@@ -1474,6 +1474,43 @@ def test_int_keyed_dict_lookup_with_non_integral_float(space):
             sym[1.5]
 
 
+@pytest.mark.parametrize("missing", [1.5, float("nan"), float("inf")])
+@pytest.mark.parametrize(
+    "typ,containing_one",
+    [(List[int], [1]), (Tuple[int, ...], (1,)), (FrozenSet[int], frozenset({1}))],
+)
+def test_int_container_membership_with_float(space, typ, containing_one, missing):
+    sym = proxy_for_type(typ, "sym")
+    with ResumedTracing():
+        pin_to(sym, containing_one)
+        assert missing not in sym
+
+
+@pytest.mark.parametrize("missing", [1.5, float("nan"), float("inf")])
+def test_int_keyed_dict_get_with_float(space, missing):
+    sym = proxy_for_type(Dict[int, int], "sym")
+    with ResumedTracing():
+        pin_to(sym, {1: 2})
+        assert sym.get(missing) is None
+
+
+@pytest.mark.parametrize(
+    "typ,wrap",
+    [
+        (List[int], lambda f: [f]),
+        (Tuple[int, ...], lambda f: (f,)),
+        (Dict[int, int], lambda f: {1: f}),
+    ],
+)
+def test_int_container_never_equals_non_integral_symbolic_float(typ, wrap):
+    with standalone_statespace as space:
+        with NoTracing():
+            sym = proxy_for_type(typ, "sym")
+            num = proxy_for_type(float, "num")
+        space.add(num == 1.5)
+        assert not space.is_possible(sym == wrap(num))
+
+
 @pytest.mark.parametrize(
     "typ,concrete",
     [
