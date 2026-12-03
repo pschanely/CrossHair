@@ -19,7 +19,7 @@ from typing import (
 )
 
 from crosshair import smt
-from crosshair.core import deep_realize, python_type, smt_for_unification
+from crosshair.core import deep_realize, python_type, smt_for_python_eq
 from crosshair.tracers import NoTracing, ResumedTracing, tracing_iter
 from crosshair.util import (
     CrossHairInternal,
@@ -205,10 +205,6 @@ class SimpleDict(MapBase):
     def __len__(self):
         return self.contents_.__len__()
 
-    def _smt_for_unification(self, other_value: Any) -> Optional[smt.ExprRef]:
-        """See :func:`~crosshair.core.smt_for_unification`"""
-        return smt_for_unification(self.contents_, other_value.items())
-
     def popitem(self):
         if not self.contents_:
             raise KeyError
@@ -229,10 +225,10 @@ class ShellMutableMap(MapBase, collections.abc.MutableMapping):
         self._inner = inner
         self._len = inner.__len__()
 
-    def _smt_for_unification(self, other_value: Any) -> Optional[smt.ExprRef]:
-        """See :func:`~crosshair.core.smt_for_unification`"""
+    def _smt_for_python_eq(self, other_value: Any) -> Optional[smt.ExprRef]:
+        """See :func:`~crosshair.core.smt_for_python_eq`"""
         if not self._mutations:
-            return smt_for_unification(self._inner, other_value)
+            return smt_for_python_eq(self._inner, other_value)
         return None
 
     def __getitem__(self, key):
@@ -269,6 +265,9 @@ class ShellMutableMap(MapBase, collections.abc.MutableMapping):
 
     def __eq__(self, other):
         if not self._mutations:
+            with NoTracing():
+                if isinstance(other, ShellMutableMap) and not other._mutations:
+                    other = other._inner
             return self._inner.__eq__(other)
         if not isinstance(other, collections.abc.Mapping):
             return False
@@ -732,9 +731,11 @@ class ShellSequence(collections.abc.Sequence, SeqBase):
         with NoTracing():
             return issubclass(python_type(other), python_type(self))
 
-    def _smt_for_unification(self, other_value: Any) -> Optional[smt.ExprRef]:
-        """See :func:`~crosshair.core.smt_for_unification`"""
-        return smt_for_unification(self.inner, other_value)
+    def _smt_for_python_eq(self, other_value: Any) -> Optional[smt.ExprRef]:
+        """See :func:`~crosshair.core.smt_for_python_eq`"""
+        if type(other_value) is not python_type(self):
+            return None
+        return smt_for_python_eq(self.inner, other_value)
 
     def __eq__(self, other):
         if not self._is_operand_type(other):
@@ -1166,9 +1167,9 @@ class ShellMutableSet(SetBase, AbcMutableSet):
     def __ch_pytype__(self):
         return set
 
-    def _smt_for_unification(self, other_value: Any) -> Optional[smt.ExprRef]:
-        """See :func:`~crosshair.core.smt_for_unification`"""
-        return smt_for_unification(self._inner, other_value)
+    def _smt_for_python_eq(self, other_value: Any) -> Optional[smt.ExprRef]:
+        """See :func:`~crosshair.core.smt_for_python_eq`"""
+        return smt_for_python_eq(self._inner, other_value)
 
     # methods that just defer to _inner
     def __contains__(self, x):
@@ -1188,9 +1189,15 @@ class ShellMutableSet(SetBase, AbcMutableSet):
         return self._inner.__lt__(x)
 
     def __eq__(self, x):
+        with NoTracing():
+            if isinstance(x, ShellMutableSet):
+                x = x._inner
         return self._inner.__eq__(x)
 
     def __ne__(self, x):
+        with NoTracing():
+            if isinstance(x, ShellMutableSet):
+                x = x._inner
         return self._inner.__ne__(x)
 
     def __gt__(self, x):

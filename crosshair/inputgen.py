@@ -2236,6 +2236,7 @@ GLOBAL_STATE_OVERRIDES: Dict[str, str] = {
     # ([3.14+] "Not in a statespace context" from the concrete run).
     "ctypes.POINTER": "caches by argument in ctypes' global pointer-type table",
     "ctypes.SetPointerType": "mutates ctypes' global pointer-type table",
+    "encodings.search_function": "caches by argument in encodings' global codec cache",
 }
 
 
