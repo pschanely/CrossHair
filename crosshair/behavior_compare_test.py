@@ -1,5 +1,7 @@
+import ipaddress
 import itertools
 from collections import Counter
+from copy import deepcopy
 
 import pytest
 
@@ -17,6 +19,7 @@ from crosshair.behavior_compare import (
 from crosshair.core import deep_realize, proxy_for_type
 from crosshair.core_and_libs import standalone_statespace
 from crosshair.libimpl.iolib import BackedStringIO
+from crosshair.statespace import optional_context_statespace
 from crosshair.tracers import ResumedTracing
 from crosshair.util import CrossHairInternal
 
@@ -34,6 +37,10 @@ def test_flexible_equal():
     assert flexible_equal(gen(), iter([11, 22]))
     assert not flexible_equal(gen(), iter([11, 22, 33]))
     assert not flexible_equal(gen(), iter([11]))
+
+    all_addresses = ipaddress.ip_network("::/0")  # iterable, but not sized
+    assert flexible_equal(all_addresses, ipaddress.ip_network("::/0"))
+    assert not flexible_equal(all_addresses, ipaddress.ip_network("::/1"))
 
     ordered_set_1 = {10_000, 20_000} | {30_000}
     ordered_set_2 = {30_000, 20_000} | {10_000}
@@ -156,8 +163,9 @@ def test_run_differential_keeps_counts_before_divergence(monkeypatch):
     assert result.divergence.args == (1,)
 
 
-def _raise_internal(a):
-    raise CrossHairInternal("boom")
+def _raise_internal_symbolically(a):
+    if optional_context_statespace() is not None:
+        raise CrossHairInternal("boom")
 
 
 _OPAQUE = object()
@@ -167,7 +175,7 @@ _COUNTER = itertools.count()
 @pytest.mark.parametrize(
     "fn,reason",
     [
-        (_raise_internal, SkipReason.ERRORED),
+        (_raise_internal_symbolically, SkipReason.ERRORED),
         (lambda a: next(_COUNTER), SkipReason.NONDETERMINISTIC),
         (lambda a: _OPAQUE, SkipReason.OPAQUE),
     ],
@@ -178,3 +186,82 @@ def test_run_differential_counts_skip_reasons(fn, reason):
     assert result.checked == 0
     assert result.skipped == Counter({reason: 2})
     assert result.divergence is None
+
+
+def _pinned_concretely(corrupt_probes):
+    """A ``run_symbolic_pinned`` stand-in: runs concretely, then corrupts probes."""
+
+    def fake(applier, arg_names, vals, *budget):
+        result = summarize_execution(applier, deepcopy(list(vals)), detach_path=False)
+        if isinstance(result.ret, dict):
+            corrupt_probes(result)
+        return result
+
+    return fake
+
+
+def _misrepr(result):
+    result.ret["repr"] = ("returns", "bogus")
+
+
+def _raise_while_probing(result):
+    result.exc = TypeError("probing failed")
+
+
+_LIST_COPY = CallSpec(list.copy, "a.copy()", ("a",), {}, 0)
+
+
+def test_run_differential_reports_probe_divergence(monkeypatch):
+    from crosshair import behavior_compare
+
+    monkeypatch.setattr(
+        behavior_compare, "run_symbolic_pinned", _pinned_concretely(_misrepr)
+    )
+    result = run_differential(_LIST_COPY, [([1, 2],)])
+    assert result.checked == 1
+    assert result.probes_checked == 1
+    assert result.divergence is not None
+    assert result.divergence.probes == ("repr",)
+    assert "repr: symbolic ('returns', 'bogus')" in result.divergence.describe()
+
+
+def test_run_differential_reports_raise_while_probing(monkeypatch):
+    from crosshair import behavior_compare
+
+    monkeypatch.setattr(
+        behavior_compare,
+        "run_symbolic_pinned",
+        _pinned_concretely(_raise_while_probing),
+    )
+    result = run_differential(_LIST_COPY, [([1, 2],)])
+    assert result.divergence is not None
+    assert "repr" in result.divergence.probes
+    assert "probing it raised" in result.divergence.describe()
+
+
+def test_run_differential_records_tolerated_probe_divergence(monkeypatch):
+    from crosshair import behavior_compare
+
+    monkeypatch.setattr(
+        behavior_compare, "run_symbolic_pinned", _pinned_concretely(_misrepr)
+    )
+    result = run_differential(_LIST_COPY, [([1, 2],)], tolerated_probes={"repr"})
+    assert result.divergence is None
+    assert result.probes_checked == 1
+    assert result.tolerated_probe_divergences == {"repr"}
+
+
+def test_run_differential_probes_only_container_results():
+    call = CallSpec(abs, "abs(a)", ("a",), {}, 0)
+    result = run_differential(call, [(-1,)])
+    assert result.checked == 1
+    assert result.probes_checked == 0
+    assert result.divergence is None
+
+
+def test_run_differential_probes_container_results():
+    result = run_differential(_LIST_COPY, [([1, 2],)])
+    assert result.divergence is None
+    assert result.checked == 1
+    assert result.probes_checked == 1
+    assert result.tolerated_probe_divergences == set()

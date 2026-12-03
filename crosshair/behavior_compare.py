@@ -6,12 +6,15 @@ mutation), and compare two runs with symbolic-friendly equality.
 Used by CrossHair-on-CrossHair tests (``compare_results``/``compare_returns``),
 the ``diffbehavior`` command (``flexible_equal``), and the single-operation
 differential shared by ``fuzz_core_test`` and the support measurement
-(``run_differential`` over a ``CallSpec``).
+(``run_differential`` over a ``CallSpec``). The differential also checks that an
+unrealized container result behaves like the builtin type it models
+(``probe_container_behavior``).
 
 Nothing here reaches for ``crosshair.inputgen``, which needs hypothesis (a dev-only
 extra): a caller builds the ``CallSpec`` and supplies its inputs.
 """
 
+from array import array
 from collections import Counter
 from collections.abc import Set as AbcSet
 from contextlib import contextmanager
@@ -21,6 +24,7 @@ from decimal import Decimal
 from enum import Enum
 from time import process_time
 from typing import (
+    AbstractSet,
     Any,
     Callable,
     Collection,
@@ -60,7 +64,6 @@ from crosshair.util import (
     ch_stack,
     debug,
     in_debug,
-    is_iterable,
     name_of_type,
 )
 
@@ -132,13 +135,8 @@ def flexible_equal(a: object, b: object) -> bool:
         return True
     if _is_nan(a) and _is_nan(b):
         return True
-    if (
-        is_iterable(a)
-        and not isinstance(a, Collection)
-        and is_iterable(b)
-        and not isinstance(b, Collection)
-    ):  # unsized iterables compare by contents
-        a, b = list(a), list(b)  # type: ignore
+    if isinstance(a, Iterator) and isinstance(b, Iterator):
+        a, b = list(a), list(b)
     if (
         type(a) == type(b)
         and isinstance(a, Collection)
@@ -406,6 +404,111 @@ def compare_results(fn: Callable, *a: object, **kw: object) -> ResultComparison:
 
 
 # ---------------------------------------------------------------------------
+# container probes: how a container behaves under type-sensitive operations
+# (iteration, repr, equality and arithmetic against builtin containers with the
+# same contents, ...).  An unrealized symbolic result must yield the same
+# outcomes as the concrete result it models.
+# ---------------------------------------------------------------------------
+
+CONTAINER_RESULT_TYPES: Tuple[type, ...] = (
+    list,
+    tuple,
+    dict,
+    set,
+    frozenset,
+    str,
+    bytes,
+    bytearray,
+    array,
+    type({}.keys()),
+    type({}.values()),
+    type({}.items()),
+)
+
+ProbeOutcome = Tuple[str, object]
+
+
+def _outcome(thunk: Callable[[], object]) -> ProbeOutcome:
+    try:
+        return ("returns", thunk())
+    except Exception as exc:
+        return ("raises", type(exc).__name__)
+
+
+def _type_name(value: object) -> str:
+    return type(value).__name__
+
+
+def _is_unordered(value: object) -> bool:
+    return isinstance(value, (set, frozenset))
+
+
+def _iteration_outcome(
+    value: object, iterate: Callable[[Any], Iterable[object]]
+) -> ProbeOutcome:
+    def run() -> object:
+        items = list(iterate(value))
+        return sorted(map(repr, items)) if _is_unordered(value) else items
+
+    return _outcome(run)
+
+
+def containers_with_same_contents(value: Iterable[object]) -> Dict[str, Any]:
+    """Containers of several builtin types holding the items of a concrete value."""
+    items = list(value)
+    comparands: Dict[str, Any] = {"list": items, "tuple": tuple(items)}
+    try:
+        comparands["set"] = set(items)
+        comparands["frozenset"] = frozenset(items)
+    except TypeError:
+        pass
+    if isinstance(value, dict):
+        comparands["dict"] = dict(value)
+    if isinstance(value, array):
+        comparands["array"] = array(value.typecode, items)  # type: ignore
+    return comparands
+
+
+def probe_container_behavior(
+    value: Any, comparands: Mapping[str, Any]
+) -> Dict[str, ProbeOutcome]:
+    """
+    Map each probe of ``value``'s behavior to its outcome.
+
+    ``comparands`` come from ``containers_with_same_contents``.
+    """
+    sample_items = comparands["list"][:1]
+    outcomes = {
+        "iter": _iteration_outcome(value, iter),
+        "reversed": _iteration_outcome(value, reversed),
+        "contains item": _outcome(lambda: [x in value for x in sample_items]),
+        "type": _outcome(lambda: _type_name(value)),
+        "repr": _outcome(lambda: repr(value)),
+        "len": _outcome(lambda: len(value)),
+        "bool": _outcome(lambda: bool(value)),
+        "hashable": _outcome(lambda: hash(value) is not None),
+        "* 2": _outcome(lambda: _type_name(value * 2)),
+        "2 *": _outcome(lambda: _type_name(2 * value)),
+    }
+    for name, other in comparands.items():
+        outcomes.update(
+            {
+                f"isinstance(_, {name})": _outcome(
+                    lambda: isinstance(value, type(other))
+                ),
+                f"_ == {name}": _outcome(lambda: value == other),
+                f"{name} == _": _outcome(lambda: other == value),
+                f"_ != {name}": _outcome(lambda: value != other),
+                f"_ < {name}": _outcome(lambda: value < other),
+                f"_ + {name}": _outcome(lambda: _type_name(value + other)),
+                f"{name} + _": _outcome(lambda: _type_name(other + value)),
+                f"_ | {name}": _outcome(lambda: _type_name(value | other)),
+            }
+        )
+    return outcomes
+
+
+# ---------------------------------------------------------------------------
 # single-operation differential: run an op with symbolic args pinned to chosen
 # concrete values, then concretely, and compare.  A difference in return value,
 # exception type, or in-place mutation is a soundness bug.  Shared by
@@ -418,7 +521,8 @@ class SkipReason(Enum):
     """Why ``run_differential`` did not compare an input."""
 
     UNPINNED = "unpinned"  # no path pinned the symbolic args within the budget
-    UNSUPPORTED = "unsupported"  # pinned, but the op rejected the symbolic proxy
+    # The input can't be copied, or the op rejected the pinned symbolic proxy:
+    UNSUPPORTED = "unsupported"
     ERRORED = "errored"  # the engine failed (UnknownSatisfiability, internal error)
     NONDETERMINISTIC = "nondeterministic"  # two concrete runs disagreed
     OPAQUE = "opaque"  # the concrete result is not value-comparable
@@ -469,15 +573,35 @@ class CallSpec:
 
 @dataclass
 class Divergence:
+    """
+    A symbolic-vs-concrete mismatch on one input.
+
+    With empty ``probes``, the operation's results differ, and ``concrete`` and
+    ``symbolic`` summarize the operation itself.  Otherwise its (container)
+    results behave differently: ``probes`` names the mismatching probes, and
+    ``concrete`` and ``symbolic`` summarize the probe runs, whose return values map
+    probe names to outcomes.
+    """
+
     args: tuple  # the concrete inputs that diverged
     concrete: ExecutionResult
     symbolic: ExecutionResult
+    probes: Tuple[str, ...] = ()
 
     def describe(self) -> str:
-        return (
-            f"on {self.args!r}:\n"
-            f"  concrete: {self.concrete.describe(include_postexec=True)}\n"
-            f"  symbolic: {self.symbolic.describe(include_postexec=True)}"
+        if not self.probes:
+            return (
+                f"on {self.args!r}:\n"
+                f"  concrete: {self.concrete.describe(include_postexec=True)}\n"
+                f"  symbolic: {self.symbolic.describe(include_postexec=True)}"
+            )
+        header = f"on {self.args!r}, the unrealized result behaves differently"
+        if self.symbolic.exc is not None:
+            return f"{header}; probing it raised {self.symbolic.describe()}"
+        symbolic, concrete = self.symbolic.ret, self.concrete.ret
+        return f"{header}:\n" + "\n".join(
+            f"  {p}: symbolic {symbolic[p]!r}, concrete {concrete[p]!r}"  # type: ignore
+            for p in self.probes
         )
 
 
@@ -486,6 +610,8 @@ class DiffResult:
     checked: int  # number of inputs actually driven (pinned + run) symbolically
     divergence: Optional[Divergence]  # first symbolic-vs-concrete mismatch, if any
     skipped: Counter[SkipReason] = field(default_factory=Counter)
+    probes_checked: int = 0  # number of container results probed symbolically
+    tolerated_probe_divergences: Set[str] = field(default_factory=set)
 
 
 def _union_of(types: Iterable[object]) -> object:
@@ -573,56 +699,124 @@ def run_symbolic_pinned(
     return SkipReason.UNPINNED
 
 
+def _probe_divergence(
+    call: CallSpec,
+    vals: Sequence[object],
+    concrete: ExecutionResult,
+    max_pin_iters: int,
+    pin_timeout: float,
+    tolerated_probes: AbstractSet[str],
+    result: DiffResult,
+) -> Optional[Divergence]:
+    """Probe the unrealized symbolic result of ``call`` on ``vals`` against
+    the concrete one, tallying into ``result``; return any untolerated mismatch."""
+    comparands = containers_with_same_contents(concrete.ret)  # type: ignore
+
+    def probe_applier(*vs):
+        return probe_container_behavior(call.invoke(vs), comparands)
+
+    concrete_probes = summarize_execution(
+        probe_applier, deepcopy(list(vals)), detach_path=False
+    )
+    if concrete_probes.exc is not None:
+        result.skipped[SkipReason.NONDETERMINISTIC] += 1
+        return None
+    symbolic_probes = run_symbolic_pinned(
+        probe_applier, call.arg_names, vals, max_pin_iters, pin_timeout
+    )
+    if isinstance(symbolic_probes, SkipReason):
+        result.skipped[symbolic_probes] += 1
+        return None
+    result.probes_checked += 1
+    expected: Dict[str, object] = concrete_probes.ret  # type: ignore
+    if symbolic_probes.exc is not None:
+        return Divergence(
+            tuple(vals), concrete_probes, symbolic_probes, tuple(expected)
+        )
+    actual: Dict[str, object] = symbolic_probes.ret  # type: ignore
+    diverging = [p for p, outcome in expected.items() if actual.get(p) != outcome]
+    result.tolerated_probe_divergences.update(
+        p for p in diverging if p in tolerated_probes
+    )
+    untolerated = tuple(p for p in diverging if p not in tolerated_probes)
+    if not untolerated:
+        return None
+    return Divergence(tuple(vals), concrete_probes, symbolic_probes, untolerated)
+
+
 def run_differential(
     call: CallSpec,
     inputs: Sequence[Sequence[object]],
     max_pin_iters: int = _DIFF_MAX_PIN_ITERS,
     pin_timeout: float = _DIFF_PIN_TIMEOUT,
+    tolerated_probes: AbstractSet[str] = frozenset(),
+    probe_containers: bool = True,
 ) -> DiffResult:
     """Drive one operation on each of ``inputs``, comparing a symbolic run (args
-    pinned to the input) against a concrete run.  Returns a ``DiffResult`` with the
-    count of inputs actually driven, the per-reason count of skipped inputs, and
-    the first ``Divergence`` (or None if all matched).  ``max_pin_iters`` and
-    ``pin_timeout`` bound the per-input pin search; use small values when speed
-    matters more than pinning every container shape (an input that can't pin in
+    pinned to the input) against a concrete run.  When the concrete run returns a
+    container, a second symbolic run also compares how the unrealized result
+    behaves (``probe_container_behavior``).
+
+    Returns a ``DiffResult`` with the count of inputs actually driven (and
+    probed), the per-reason count of skipped runs, and the first ``Divergence``
+    (or None if all matched).  Mismatches on ``tolerated_probes`` are recorded in
+    the result rather than reported as divergences.  ``max_pin_iters`` and
+    ``pin_timeout`` bound the per-run pin search; use small values when speed
+    matters more than pinning every container shape (a run that can't pin in
     budget is skipped as ``SkipReason.UNPINNED``).
 
     Generate ``inputs`` with ``crosshair.inputgen.inputs_for(call)``, which fits
     them to ``call``'s overload shape."""
-    arg_names = call.arg_names
 
     def applier(*vs):
         return call.invoke(vs)
 
-    checked = 0
-    skipped: Counter[SkipReason] = Counter()
+    result = DiffResult(0, None)
     for vals in inputs:
         debug("differential:", call.expr, "with", vals)
-        symbolic = run_symbolic_pinned(
-            applier, arg_names, vals, max_pin_iters, pin_timeout
-        )
-        if isinstance(symbolic, SkipReason):
-            skipped[symbolic] += 1
+        try:
+            args1, args2 = deepcopy(list(vals)), deepcopy(list(vals))
+        except Exception:
+            result.skipped[SkipReason.UNSUPPORTED] += 1
             continue
-        concrete = summarize_execution(applier, deepcopy(list(vals)), detach_path=False)
+        concrete = summarize_execution(applier, args1, detach_path=False)
         # Nondeterministic op?  If a second concrete run disagrees, the output
         # isn't a function of the inputs (RNG / time / id / set-ordering), so a
         # symbolic-vs-concrete mismatch here is meaningless -- skip the input.
-        concrete2 = summarize_execution(
-            applier, deepcopy(list(vals)), detach_path=False
-        )
+        concrete2 = summarize_execution(applier, args2, detach_path=False)
         if concrete != concrete2:
-            skipped[SkipReason.NONDETERMINISTIC] += 1
+            result.skipped[SkipReason.NONDETERMINISTIC] += 1
             continue
         if concrete.exc is None and _is_opaque(concrete.ret):
             # Output is (or contains) an identity-eq value -- not value-comparable,
             # so a symbolic-vs-concrete mismatch here is spurious (C vs Python
             # reimpl).  The support map greys these too.
-            skipped[SkipReason.OPAQUE] += 1
+            result.skipped[SkipReason.OPAQUE] += 1
             continue
-        checked += 1
+        symbolic = run_symbolic_pinned(
+            applier, call.arg_names, vals, max_pin_iters, pin_timeout
+        )
+        if isinstance(symbolic, SkipReason):
+            result.skipped[symbolic] += 1
+            continue
+        result.checked += 1
         if concrete != symbolic:
-            return DiffResult(
-                checked, Divergence(tuple(vals), concrete, symbolic), skipped
+            result.divergence = Divergence(tuple(vals), concrete, symbolic)
+            return result
+        if (
+            probe_containers
+            and concrete.exc is None
+            and isinstance(concrete.ret, CONTAINER_RESULT_TYPES)
+        ):
+            result.divergence = _probe_divergence(
+                call,
+                vals,
+                concrete,
+                max_pin_iters,
+                pin_timeout,
+                tolerated_probes,
+                result,
             )
-    return DiffResult(checked, None, skipped)
+            if result.divergence is not None:
+                return result
+    return result
