@@ -1367,7 +1367,7 @@ class IsoCalendarDate(tuple):
 
     def __repr__(self):
         return (
-            f"{self.__class__.__name__}"
+            "datetime.IsoCalendarDate"
             f"(year={self[0]}, week={self[1]}, weekday={self[2]})"
         )
 

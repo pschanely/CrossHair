@@ -750,7 +750,6 @@ def run_differential(
     max_pin_iters: int = _DIFF_MAX_PIN_ITERS,
     pin_timeout: float = _DIFF_PIN_TIMEOUT,
     tolerated_probes: AbstractSet[str] = frozenset(),
-    probe_containers: bool = True,
 ) -> DiffResult:
     """Drive one operation on each of ``inputs``, comparing a symbolic run (args
     pinned to the input) against a concrete run.  When the concrete run returns a
@@ -803,11 +802,7 @@ def run_differential(
         if concrete != symbolic:
             result.divergence = Divergence(tuple(vals), concrete, symbolic)
             return result
-        if (
-            probe_containers
-            and concrete.exc is None
-            and isinstance(concrete.ret, CONTAINER_RESULT_TYPES)
-        ):
+        if concrete.exc is None and isinstance(concrete.ret, CONTAINER_RESULT_TYPES):
             result.divergence = _probe_divergence(
                 call,
                 vals,

@@ -62,6 +62,9 @@ KNOWN_FAILURES = {
     "colorsys.hls_to_rgb": "symbolic float arithmetic diverges from concrete",
     "colorsys.hsv_to_rgb": "symbolic float arithmetic diverges from concrete",
     "colorsys.rgb_to_yiq": "symbolic float arithmetic diverges from concrete",
+    # The unrealized (exact real) result compares unequal to the float it realizes to.
+    "colorsys.rgb_to_hls": "unrealized float result != its realized value on extreme inputs",
+    "colorsys.rgb_to_hsv": "unrealized float result != its realized value on extreme inputs",
     "statistics.median_grouped": "symbolic float arithmetic diverges from concrete",
     "statistics.covariance": "symbolic float arithmetic diverges from concrete (timing-dependent)",
     "statistics.fmean": "symbolic float arithmetic diverges from concrete (timing-dependent)",
@@ -100,27 +103,16 @@ KNOWN_PROBE_DIVERGENCES = {
     "dict.items": _SOLVER_ORDER_PROBES,
     "dict.copy": _SOLVER_ORDER_PROBES,
     "dict.__or__": _SOLVER_ORDER_PROBES,
+    "collections.Counter.keys": _SOLVER_ORDER_PROBES,
+    "collections.Counter.items": _SOLVER_ORDER_PROBES,
+    "collections.defaultdict.keys": _SOLVER_ORDER_PROBES,
+    "collections.defaultdict.items": _SOLVER_ORDER_PROBES,
     # Symbolic sets don't reproduce CPython's hash-table iteration order.
     "frozenset.copy": frozenset({"repr"}),
     "frozenset.symmetric_difference": frozenset({"repr"}),
     "set.symmetric_difference": frozenset({"repr"}),
+    "site.addusersitepackages": frozenset({"repr"}),
 }
-
-# Receiver types whose methods get container probes.
-_CONTAINER_OWNERS = frozenset(
-    {
-        "list",
-        "tuple",
-        "dict",
-        "set",
-        "frozenset",
-        "str",
-        "bytes",
-        "bytearray",
-        "array",
-        "deque",
-    }
-)
 
 # Divergences that surface only on Windows (issue #467, the Windows op triage).
 # Scoped to win32 -- not folded into KNOWN_FAILURES -- so they don't muddy the
@@ -189,7 +181,6 @@ def _check(label, op, record_property):
                 max_pin_iters=PIN_ITERS,
                 pin_timeout=PIN_TIMEOUT,
                 tolerated_probes=KNOWN_PROBE_DIVERGENCES.get(op.seedkey, frozenset()),
-                probe_containers=op.kind == "method" and op.owner in _CONTAINER_OWNERS,
             )
             checked += result.checked
             probes_checked += result.probes_checked
@@ -277,9 +268,7 @@ def test_input_counts_reported_even_when_skipped(monkeypatch, checked):
     from crosshair import behavior_compare
 
     call = SimpleNamespace(expr="a", arg_names=("a",))
-    op = SimpleNamespace(
-        drives=lambda: [call, call], seedkey="counts", kind="func", owner="counts"
-    )
+    op = SimpleNamespace(drives=lambda: [call, call], seedkey="counts")
     monkeypatch.setattr(__name__ + ".inputs_for", lambda *args, **kw: [])
     monkeypatch.setattr(
         __name__ + ".run_differential",

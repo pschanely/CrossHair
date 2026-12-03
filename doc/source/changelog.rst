@@ -10,6 +10,10 @@ Next Version
    aliased value was passed as a keyword argument. Assignment expressions are
    now parenthesized, as in ``f(a=(v1:=[]), b=v1)``.
    (`see #608 <https://github.com/pschanely/CrossHair/issues/608>`__)
+ * Fixed ``repr()`` raising ``TypeError`` on a ``time.struct_time`` holding
+   symbolic values, such as the result of ``date.timetuple()``.
+ * ``repr()`` of a symbolic ``date.isocalendar()`` result now matches
+   CPython: ``datetime.IsoCalendarDate(...)``.
 
 
 Version 0.0.115
