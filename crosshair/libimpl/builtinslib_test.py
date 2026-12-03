@@ -12,6 +12,7 @@ import sys
 from abc import ABC, abstractmethod
 from array import array
 from bisect import bisect_left
+from fractions import Fraction
 from numbers import Integral
 from typing import (
     Callable,
@@ -52,6 +53,7 @@ from crosshair.core import (
     proxy_for_type,
     realize,
     smt_for_python_eq,
+    smt_for_unification,
     standalone_statespace,
 )
 from crosshair.core_and_libs import run_checkables
@@ -1551,6 +1553,56 @@ def test_ieee_float_python_eq_follows_ieee_equality(space):
     is_negative_zero = smt_for_python_eq(sym, -0.0)
     assert space.is_possible(smt.and_(is_negative_zero, smt.fp_is_positive(sym.var)))
     assert smt_for_python_eq(sym, float("nan")) is None
+
+
+def test_ieee_float_unification_is_exact(space):
+    sym = _ieee_float_proxy(space)
+    is_negative_zero = smt_for_unification(sym, -0.0)
+    assert space.is_possible(is_negative_zero)
+    assert not space.is_possible(
+        smt.and_(is_negative_zero, smt.fp_is_positive(sym.var))
+    )
+    is_nan = smt_for_unification(sym, float("nan"))
+    assert space.is_possible(is_nan)
+    assert not space.is_possible(smt.and_(is_nan, smt.not_(smt.fp_is_nan(sym.var))))
+
+
+def test_container_equals_list_of_partly_symbolic_number(space):
+    sym = proxy_for_type(List[int], "sym")
+    num = proxy_for_type(Fraction, "num")
+    with ResumedTracing():
+        space.add(len(sym) == 1)
+        sym == [num]
+
+
+def _symbolic_one_two(space, typ):
+    with NoTracing():
+        seq = proxy_for_type(typ, "seq" + space.uniq())
+    space.add(len(seq) == 2)
+    space.add(seq[0] == 1)
+    space.add(seq[1] == 2)
+    return seq
+
+
+@pytest.mark.parametrize("source_type", [None, Tuple[int, ...], List[int]])
+@pytest.mark.parametrize("other_type", [None, bytes])
+def test_bytearray_equality_ignores_storage_type(source_type, other_type):
+    with standalone_statespace as space:
+        if source_type is None:
+            source = (1, 2)
+        else:
+            source = _symbolic_one_two(space, source_type)
+        if other_type is None:
+            other = b"\x01\x02"
+        else:
+            other = _symbolic_one_two(space, other_type)
+        assert bytearray(source) == other
+
+
+def test_bytearray_equals_other_byte_containers():
+    with standalone_statespace:
+        assert bytearray(range(1, 3)) == b"\x01\x02"
+        assert bytearray([1, 2]) == array("B", [1, 2])
 
 
 def test_ieee_float_list_equals_negative_zero():

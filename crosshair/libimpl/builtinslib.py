@@ -384,9 +384,13 @@ class AtomicSymbolicValue(SymbolicValue):
 
         # see whether we can safely cast and retry
         if isinstance(input_value, Number) and issubclass(cls, Number):
-            if isinstance(input_value, CrossHairValue) and (
-                (python_type(input_value), target_pytype) not in _WIDENING_CONVERSIONS
-            ):
+            if isinstance(input_value, CrossHairValue):
+                if (
+                    python_type(input_value),
+                    target_pytype,
+                ) not in _WIDENING_CONVERSIONS:
+                    return None
+            elif not isinstance(input_value, (int, float)):
                 return None
             casting_fn_name = "__" + target_pytype.__name__ + "__"
             caster = getattr(input_value, casting_fn_name, None)
@@ -1840,6 +1844,12 @@ class PreciseIeeeSymbolicFloat(SymbolicFloat):
             return None
         coerced = type(self)._coerce_to_smt_sort(other_value)
         return None if coerced is None else smt.fp_eq(self.var, coerced)
+
+    def _smt_for_unification(self, other_value: Any) -> Optional[smt.ExprRef]:
+        """See :func:`~crosshair.core.smt_for_unification`"""
+        if not isinstance(other_value, float):
+            return self._smt_for_python_eq(other_value)
+        return smt.eq(self.var, smt.fp_val(other_value, self._ch_smt_sort()))
 
     def __bool__(self):
         with NoTracing():
@@ -4355,6 +4365,19 @@ def buffer_to_byte_seq(obj: object) -> Optional[Sequence[int]]:
     return None
 
 
+@assert_tracing(False)
+def _comparable_byte_seq(byte_seq: Sequence[int]) -> Sequence[int]:
+    """
+    `byte_seq` as a sequence whose `==` compares contents with any other result
+    of this function, whatever their container types.
+    """
+    if isinstance(byte_seq, ShellSequence):
+        byte_seq = byte_seq.inner
+    if isinstance(byte_seq, (list, CrossHairValue, SymbolicBoundedIntTuple)):
+        return byte_seq
+    return list(byte_seq)
+
+
 _ALL_BYTES_TYPES = (bytes, bytearray, memoryview, array)
 _ORD_OF_ZERO = ord("0")
 _ORD_OF_ZERO_PLUS_TEN = ord("0") + 10
@@ -4408,6 +4431,9 @@ class BytesLike(Buffer, AbcString, CrossHairValue):
         with NoTracing():
             my_points = buffer_to_byte_seq(self)
             other_points = buffer_to_byte_seq(other)
+            if other_points is not None:
+                my_points = _comparable_byte_seq(my_points)
+                other_points = _comparable_byte_seq(other_points)
         if other_points is None:
             if len(self) != len(other):
                 return False
