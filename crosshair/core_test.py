@@ -33,7 +33,6 @@ from crosshair.fnutil import FunctionInfo, walk_qualname
 from crosshair.libimpl.builtinslib import (
     LazyIntSymbolicStr,
     ModelingDirector,
-    PreciseIeeeSymbolicFloat,
     RealBasedSymbolicFloat,
     SymbolicInt,
 )
@@ -1802,7 +1801,7 @@ def test_unreproducible_callee_precondition_failure_is_not_reported() -> None:
             if space := optional_context_statespace():
                 space.extra(ModelingDirector).global_representations[
                     float
-                ] = PreciseIeeeSymbolicFloat
+                ] = RealBasedSymbolicFloat
         return float_callee(x * 0.1)
 
     check_states(f, CANNOT_CONFIRM)
