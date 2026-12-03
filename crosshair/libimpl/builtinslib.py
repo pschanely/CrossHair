@@ -65,7 +65,7 @@ from crosshair.core import (
     realize,
     register_patch,
     register_type,
-    smt_for_unification,
+    smt_for_python_eq,
     with_checked_self,
     with_realized_args,
     with_symbolic_self,
@@ -334,12 +334,17 @@ class SymbolicValue(CrossHairValue):
     def __ch_pytype__(self):
         return self.python_type
 
-    def _smt_for_unification(self, other_value: Any):
-        """See :func:`~crosshair.core.smt_for_unification`"""
+    def _smt_for_python_eq(self, other_value: Any):
+        """See :func:`~crosshair.core.smt_for_python_eq`"""
         return None
 
 
+_WIDENING_CONVERSIONS = {(bool, int), (bool, float), (int, float)}
+
+
 class AtomicSymbolicValue(SymbolicValue):
+    _smt_eq_matches_python_eq = True
+
     def __init_var__(self, typ, varname):
         if is_tracing():
             raise CrossHairInternal("Tracing while creating symbolic")
@@ -379,25 +384,33 @@ class AtomicSymbolicValue(SymbolicValue):
 
         # see whether we can safely cast and retry
         if isinstance(input_value, Number) and issubclass(cls, Number):
+            if isinstance(input_value, CrossHairValue):
+                if (
+                    python_type(input_value),
+                    target_pytype,
+                ) not in _WIDENING_CONVERSIONS:
+                    return None
+            elif not isinstance(input_value, (int, float)):
+                return None
             casting_fn_name = "__" + target_pytype.__name__ + "__"
             caster = getattr(input_value, casting_fn_name, None)
             if not caster:
                 return None
             try:
                 converted = caster()
-            except TypeError:
+            except (TypeError, ValueError, OverflowError):
+                return None
+            if not isinstance(input_value, CrossHairValue) and (
+                converted != input_value
+            ):
                 return None
             return cls._coerce_to_smt_sort(converted)
         return None
 
-    def _smt_for_unification(self, other_value: Any):
-        """See :func:`~crosshair.core.smt_for_unification`"""
-        if isinstance(other_value, self.__class__):
-            return smt.eq(self.var, other_value.var)
+    def _smt_for_python_eq(self, other_value: Any):
+        """See :func:`~crosshair.core.smt_for_python_eq`"""
         coerced = type(self)._coerce_to_smt_sort(other_value)
-        if coerced is not None:
-            return smt.eq(self.var, coerced)
-        return None
+        return None if coerced is None else smt.eq(self.var, coerced)
 
     def __eq__(self, other):
         with NoTracing():
@@ -1793,6 +1806,7 @@ _INT_TO_FLOAT_OVERFLOW_BOUNDARY = 2**1024 - 2**970
 
 
 class PreciseIeeeSymbolicFloat(SymbolicFloat):
+    _smt_eq_matches_python_eq = False
     _smt_binops = {
         ops.eq: smt.fp_eq,
         ops.ne: smt.fp_neq,
@@ -1823,6 +1837,19 @@ class PreciseIeeeSymbolicFloat(SymbolicFloat):
         if isinstance(literal, float):
             return smt.fp_val(literal, cls._ch_smt_sort())
         return None
+
+    def _smt_for_python_eq(self, other_value: Any) -> Optional[smt.ExprRef]:
+        """See :func:`~crosshair.core.smt_for_python_eq`"""
+        if isinstance(other_value, float) and isnan(other_value):
+            return None
+        coerced = type(self)._coerce_to_smt_sort(other_value)
+        return None if coerced is None else smt.fp_eq(self.var, coerced)
+
+    def _smt_for_unification(self, other_value: Any) -> Optional[smt.ExprRef]:
+        """See :func:`~crosshair.core.smt_for_unification`"""
+        if not isinstance(other_value, float):
+            return self._smt_for_python_eq(other_value)
+        return smt.eq(self.var, smt.fp_val(other_value, self._ch_smt_sort()))
 
     def __bool__(self):
         with NoTracing():
@@ -2031,6 +2058,18 @@ class ArraySplits:
         self._splits[smt.term_id(array)] = split
 
 
+def smt_eq_agrees_with_python_eq(*ch_types: Type[AtomicSymbolicValue]) -> bool:
+    """Whether SMT equality over values of each of `ch_types` agrees with Python's `==`."""
+    return all(ch_type._smt_eq_matches_python_eq for ch_type in ch_types)
+
+
+@assert_tracing(False)
+def symbolic_python_eq(value: object, other: object) -> Optional["SymbolicBool"]:
+    """`value == other` as a SymbolicBool, or None when it has no SMT form."""
+    expr = smt_for_python_eq(value, other)
+    return None if expr is None else SymbolicBool(expr)
+
+
 class SymbolicDictOrSet(SymbolicValue):
     """
     TODO: Ordering is a challenging issue here.
@@ -2115,19 +2154,32 @@ class SymbolicDict(SymbolicDictOrSet, collections.abc.Mapping):
             smt.const(varname + "_len" + space.uniq(), smt.int_sort),
         )
 
-    def _smt_for_unification(self, other_dict: Any) -> Optional[smt.ExprRef]:
-        """See :func:`~crosshair.core.smt_for_unification`"""
-        if isinstance(other_dict, CrossHairValue):
+    def _smt_for_python_eq(self, other_dict: Any) -> Optional[smt.ExprRef]:
+        """See :func:`~crosshair.core.smt_for_python_eq`"""
+        ch_key_type, ch_val_type = self.ch_key_type, self.ch_val_type
+        if (
+            ch_key_type is None
+            or ch_val_type is None
+            or not smt_eq_agrees_with_python_eq(ch_key_type, ch_val_type)
+        ):
+            return None
+        if isinstance(other_dict, SymbolicDict):
+            if (other_dict.ch_key_type, other_dict.ch_val_type) != (
+                ch_key_type,
+                ch_val_type,
+            ):
+                return None
+            (self_arr, self_len), (other_arr, other_len) = self.var, other_dict.var
+            return smt.and_(smt.eq(self_len, other_len), smt.eq(self_arr, other_arr))
+        if type(other_dict) is not dict:
             return None
         otherlen = len(other_dict)
-        assert isinstance(otherlen, int)
         comparison_smt_array = self.empty
-        ch_key_type, ch_val_type = self.ch_key_type, self.ch_val_type
-        if ch_key_type is None or ch_val_type is None:
-            return None
         for other_key, other_value in other_dict.items():
             other_key_smt = ch_key_type._coerce_to_smt_sort(other_key)
             other_value_smt = ch_val_type._coerce_to_smt_sort(other_value)
+            if other_key_smt is None or other_value_smt is None:
+                return None
             comparison_smt_array = smt.store(
                 comparison_smt_array,
                 other_key_smt,
@@ -2139,13 +2191,10 @@ class SymbolicDict(SymbolicDictOrSet, collections.abc.Mapping):
         )
 
     def __eq__(self, other):
-        self_arr, self_len = self.var
-        if HeapRef not in (self.smt_key_sort, self.smt_val_sort):
-            if isinstance(other, SymbolicDict):
-                other_arr, other_len = other.var
-                return SymbolicBool(
-                    smt.and_(smt.eq(self_len, other_len), smt.eq(self_arr, other_arr))
-                )
+        with NoTracing():
+            symbolic_eq = symbolic_python_eq(self, other)
+        if symbolic_eq is not None:
+            return symbolic_eq
         # Manually check equality. Drive the loop from the (likely) concrete value 'other':
         if not isinstance(other, collections.abc.Mapping):
             return False
@@ -2292,17 +2341,24 @@ class SymbolicFrozenSet(SymbolicDictOrSet, FrozenSetBase):
     def __ch_realize__(self):
         return python_type(self)(map(realize, self))
 
-    def _smt_for_unification(self, other_value: Any) -> Optional[smt.ExprRef]:
-        """See :func:`~crosshair.core.smt_for_unification`"""
-        if isinstance(other_value, CrossHairValue):
+    def _smt_for_python_eq(self, other_value: Any) -> Optional[smt.ExprRef]:
+        """See :func:`~crosshair.core.smt_for_python_eq`"""
+        ch_key_type = self.ch_key_type
+        if ch_key_type is None or not smt_eq_agrees_with_python_eq(ch_key_type):
+            return None
+        if isinstance(other_value, SymbolicFrozenSet):
+            if other_value.ch_key_type is not ch_key_type:
+                return None
+            (self_arr, self_len), (other_arr, other_len) = self.var, other_value.var
+            return smt.and_(smt.eq(self_len, other_len), smt.eq(self_arr, other_arr))
+        if type(other_value) not in (set, frozenset):
             return None
         otherlen = len(other_value)
-        assert isinstance(otherlen, int)
         comparison_smt_array = self.empty
         for other_item in other_value:
-            if self.ch_key_type is None:
+            other_item_smt = ch_key_type._coerce_to_smt_sort(other_item)
+            if other_item_smt is None:
                 return None
-            other_item_smt = self.ch_key_type._coerce_to_smt_sort(other_item)
             comparison_smt_array = smt.store(
                 comparison_smt_array, other_item_smt, smt.true
             )
@@ -2321,14 +2377,10 @@ class SymbolicFrozenSet(SymbolicDictOrSet, FrozenSetBase):
         return deep_realize(self).__hash__()
 
     def __eq__(self, other):
-        self_arr, self_len = self.var
-        if isinstance(other, SymbolicFrozenSet):
-            other_arr, other_len = other.var
-            if other.smt_key_sort == self.smt_key_sort:
-                # TODO: this is wrong for HeapRef sets (which could customize __eq__)
-                return SymbolicBool(
-                    smt.and_(smt.eq(self_len, other_len), smt.eq(self_arr, other_arr))
-                )
+        with NoTracing():
+            symbolic_eq = symbolic_python_eq(self, other)
+        if symbolic_eq is not None:
+            return symbolic_eq
         if not isinstance(
             other, (set, frozenset, SymbolicFrozenSet, collections.abc.Set)
         ):
@@ -2598,20 +2650,39 @@ class SymbolicArrayBasedUniformTuple(SymbolicSequence):
     def _len(self):
         return self.var[1]
 
-    def _smt_for_unification(self, other_value: Any) -> Optional[smt.ExprRef]:
-        """See :func:`~crosshair.core.smt_for_unification`"""
-        if isinstance(other_value, CrossHairValue):
+    def _smt_for_python_eq(self, other_value: Any) -> Optional[smt.ExprRef]:
+        """
+        See :func:`~crosshair.core.smt_for_python_eq`.
+
+        Compares contents only: the operand may be any sequence type.
+        """
+        ch_item_type = self.ch_item_type
+        if ch_item_type is None or not smt_eq_agrees_with_python_eq(ch_item_type):
+            return None
+        if isinstance(other_value, SymbolicArrayBasedUniformTuple):
+            if other_value.ch_item_type is not ch_item_type:
+                return None
+            self_len = self._len()
+            idx = smt.const("eq_idx" + context_statespace().uniq(), smt.int_sort)
+            in_range = smt.and_(smt.le(_SMT_INT_ZERO, idx), smt.lt(idx, self_len))
+            items_equal = smt.eq(
+                smt.select(self._arr(), idx), smt.select(other_value._arr(), idx)
+            )
+            return smt.and_(
+                smt.eq(self_len, other_value._len()),
+                smt.forall([idx], smt.or_(smt.not_(in_range), items_equal)),
+            )
+        if isinstance(other_value, CrossHairValue) or not isinstance(
+            other_value, collections.abc.Sequence
+        ):
             return None
         otherlen = len(other_value)
-        assert isinstance(otherlen, int)
         requirements = [smt.eq(self._len(), smt.int_val(otherlen))]
         if otherlen == 0:
             return requirements[0]
         arr = self._arr()
-        if self.ch_item_type is None:
-            return None
         for idx, other_item in enumerate(other_value):
-            other_item_smt = self.ch_item_type._coerce_to_smt_sort(other_item)
+            other_item_smt = ch_item_type._coerce_to_smt_sort(other_item)
             if other_item_smt is None:
                 return None
             requirements.append(
@@ -2629,17 +2700,10 @@ class SymbolicArrayBasedUniformTuple(SymbolicSequence):
         with NoTracing():
             if self is other:
                 return True
-            self_arr, self_len = self.var
-            if (
-                isinstance(other, SymbolicArrayBasedUniformTuple)
-                and self.item_smt_sort != HeapRef
-                and self.item_smt_sort == other.item_smt_sort
-            ):
-                return SymbolicBool(
-                    smt.and_(
-                        smt.eq(self_len, other._len()), smt.eq(self_arr, other._arr())
-                    )
-                )
+            if isinstance(other, (list, tuple, SymbolicArrayBasedUniformTuple)):
+                symbolic_eq = symbolic_python_eq(self, other)
+                if symbolic_eq is not None:
+                    return symbolic_eq
             if not is_iterable(other):
                 return False
         if len(self) != len(other):
@@ -3321,8 +3385,8 @@ class SymbolicBoundedIntTuple(collections.abc.Sequence):
         self._create_up_to(concrete_size)
         return tuple(realize(v) for v in self._created_vars[:concrete_size])
 
-    def _smt_for_unification(self, other_value: Any) -> Optional[smt.ExprRef]:
-        """See :func:`~crosshair.core.smt_for_unification`"""
+    def _smt_for_python_eq(self, other_value: Any) -> Optional[smt.ExprRef]:
+        """See :func:`~crosshair.core.smt_for_python_eq`"""
         if isinstance(other_value, CrossHairValue):
             return None
         try:
@@ -3410,6 +3474,9 @@ class SymbolicBoundedIntTuple(collections.abc.Sequence):
                 smtint2 = force_to_smt_sort(int2, SymbolicInt)
                 constraints.append(smt.eq(int1.var, smtint2))
             return SymbolicBool(smt.and_(*constraints))
+
+    def __hash__(self):
+        return hash(tuple(self))
 
     def __repr__(self):
         return str(tuple(self))
@@ -4167,10 +4234,10 @@ class LazyIntSymbolicStr(AnySymbolicStr, CrossHairValue):
             return LazyIntSymbolicStr(list(map(ord, val)))
         return None
 
-    def _smt_for_unification(self, other_value: Any) -> Optional[smt.ExprRef]:
-        """See :func:`~crosshair.core.smt_for_unification`"""
+    def _smt_for_python_eq(self, other_value: Any) -> Optional[smt.ExprRef]:
+        """See :func:`~crosshair.core.smt_for_python_eq`"""
         if isinstance(other_value, str):
-            return smt_for_unification(self._codepoints, list(map(ord, other_value)))
+            return smt_for_python_eq(self._codepoints, list(map(ord, other_value)))
         return None
 
     def __hash__(self):
@@ -4298,6 +4365,19 @@ def buffer_to_byte_seq(obj: object) -> Optional[Sequence[int]]:
     return None
 
 
+@assert_tracing(False)
+def _comparable_byte_seq(byte_seq: Sequence[int]) -> Sequence[int]:
+    """
+    `byte_seq` as a sequence whose `==` compares contents with any other result
+    of this function, whatever their container types.
+    """
+    if isinstance(byte_seq, ShellSequence):
+        byte_seq = byte_seq.inner
+    if isinstance(byte_seq, (list, CrossHairValue, SymbolicBoundedIntTuple)):
+        return byte_seq
+    return list(byte_seq)
+
+
 _ALL_BYTES_TYPES = (bytes, bytearray, memoryview, array)
 _ORD_OF_ZERO = ord("0")
 _ORD_OF_ZERO_PLUS_TEN = ord("0") + 10
@@ -4348,9 +4428,17 @@ class BytesLike(Buffer, AbcString, CrossHairValue):
     def __eq__(self, other) -> bool:
         if not isinstance(other, _ALL_BYTES_TYPES):
             return False
-        if len(self) != len(other):
-            return False
-        return all(map(ops.eq, self, other))
+        with NoTracing():
+            my_points = buffer_to_byte_seq(self)
+            other_points = buffer_to_byte_seq(other)
+            if other_points is not None:
+                my_points = _comparable_byte_seq(my_points)
+                other_points = _comparable_byte_seq(other_points)
+        if other_points is None:
+            if len(self) != len(other):
+                return False
+            return all(map(ops.eq, self, other))
+        return my_points == other_points
 
     def _ch_operand_points(self, operand):
         # Hook for AbcString's shared algorithms: a bytes needle/separator must
@@ -4547,12 +4635,14 @@ class SymbolicBytes(BytesLike):
     def __deepcopy__(self, memo):
         return self
 
-    def _smt_for_unification(self, other_value: Any) -> Optional[smt.ExprRef]:
-        """See :func:`~crosshair.core.smt_for_unification`.
+    def _smt_for_python_eq(self, other_value: Any) -> Optional[smt.ExprRef]:
+        """See :func:`~crosshair.core.smt_for_python_eq`.
 
-        A bytes value is an int-tuple, so unifying it with a concrete value
+        A bytes value is an int-tuple, so comparing it with a concrete value
         reduces to the inner tuple's element constraints (like SymbolicList)."""
-        return smt_for_unification(self.inner, other_value)
+        if type(other_value) not in (bytes, bytearray):
+            return None
+        return smt_for_python_eq(self.inner, other_value)
 
     # TODO: find all uses of str() in AbcString and check SymbolicBytes behavior for
     # those cases.
@@ -4621,6 +4711,8 @@ class SymbolicBytes(BytesLike):
     def decode(self, encoding="utf-8", errors="strict"):
         return codecs.decode(self, encoding, errors=errors)
 
+    maketrans = bytes.maketrans  # type: ignore[assignment]
+
     @classmethod
     def fromhex(cls, hexstr):
         accumulated = []
@@ -4673,14 +4765,14 @@ def _as_byte_value(value):
 
 
 def _validated_byte_values(seq):
-    """Values destined for a bytearray's storage.  A bytes-like source already
-    constrains its elements to 0..255 (and stays lazy, keeping a symbolic length
-    symbolic), so it passes through untouched; any other iterable is validated
+    """Values destined for a bytearray's storage.  A bytes-like source yields its
+    byte sequence as-is (its elements are already constrained to 0..255, and a
+    symbolic length stays symbolic); any other iterable is validated
     element-by-element."""
     with NoTracing():
         byte_seq = buffer_to_byte_seq(seq)
         if byte_seq is not None and byte_seq is not seq:
-            return seq
+            return byte_seq
     values = list(seq)
     if any(not isinstance(x, Integral) for x in values):
         raise TypeError("an integer is required")
@@ -4795,6 +4887,8 @@ class SymbolicByteArray(BytesLike, ShellMutableSequence):  # type: ignore
         del self[:n]
         with NoTracing():
             return SymbolicBytes(taken)
+
+    maketrans = bytearray.maketrans  # type: ignore[assignment]
 
     @classmethod
     def fromhex(cls, hexstr):
@@ -5022,11 +5116,11 @@ def make_float(varname: str, pytype: Type):
 
 
 def make_tuple(creator: SymbolicFactory, *type_args):
-    if not type_args:
+    if not type_args and getattr(creator.pytype, "__args__", None) != ():
         type_args = (object, ...)  # type: ignore
     if len(type_args) == 2 and type_args[1] == ...:
         return SymbolicTuple(creator.varname, creator.pytype)
-    elif len(type_args) == 1 and type_args[0] == ():
+    elif type_args in ((), ((),)):
         # In python, the type for the empty tuple is written like Tuple[()]
         return ()
     else:
@@ -5845,7 +5939,6 @@ def make_registrations():
         "ljust",
         "lower",
         "lstrip",
-        # TODO: patch makestrans?
         "partition",
         "replace",
         "rfind",
@@ -5879,16 +5972,21 @@ def make_registrations():
     register_patch(str.startswith, _str_startswith)
     register_patch(str.__contains__, _str_contains)
     register_patch(str.join, _str_join)
+    register_patch(str.maketrans, with_realized_args(str.maketrans, deep=True))
     register_patch(str.__repr__, with_symbolic_self(LazyIntSymbolicStr, str.__repr__))
     register_patch(str.__mod__, _str_percent_format)
 
     # Patches on bytes
     register_patch(bytes.join, _bytes_join)
     register_patch(bytes.fromhex, SymbolicBytes.fromhex)
+    register_patch(bytes.maketrans, with_realized_args(bytes.maketrans, deep=True))
 
     # Patches on bytearrays
     register_patch(bytearray.join, _bytearray_join)
     register_patch(bytearray.fromhex, SymbolicByteArray.fromhex)
+    register_patch(
+        bytearray.maketrans, with_realized_args(bytearray.maketrans, deep=True)
+    )
 
     # Patches on list
     register_patch(list.__len__, with_checked_self(list, "__len__"))

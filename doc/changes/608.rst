@@ -1,0 +1,4 @@
+ * Fixed counterexamples and generated tests with invalid syntax when an
+   aliased value was passed as a keyword argument. Assignment expressions are
+   now parenthesized, as in ``f(a=(v1:=[]), b=v1)``.
+   (`see #608 <https://github.com/pschanely/CrossHair/issues/608>`__)

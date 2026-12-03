@@ -18,6 +18,7 @@ from importlib.metadata import PackageNotFoundError, metadata
 from typing import Dict, List
 
 import crosshair
+from crosshair.tools.changelog import CHANGES_DIR, splice_unreleased_changes
 
 # We don't auto-doc anything right now, so I'm commenting out sys.path-manipulation.
 # (as doing such things is potentially scary for tools etc)
@@ -207,3 +208,12 @@ epub_title = project
 epub_exclude_files = ["search.html"]
 
 # -- Extension configuration -------------------------------------------------
+
+
+def _splice_unreleased_changes(app, docname: str, source: List[str]) -> None:
+    if docname == "changelog":
+        source[0] = splice_unreleased_changes(source[0], CHANGES_DIR)
+
+
+def setup(app) -> None:
+    app.connect("source-read", _splice_unreleased_changes)

@@ -333,21 +333,36 @@ def python_type(o: object) -> Type:
 
 @assert_tracing(False)
 @assert_no_forks
-def smt_for_unification(value: Any, other_value: Any) -> Optional[smt.ExprRef]:
+def smt_for_python_eq(value: Any, other_value: Any) -> Optional[smt.ExprRef]:
     """
-    If `value`'s equality with `other_value` can be reduced to an SMT expression,
-    return it. Otherwise, return None.
-    `other_value` must be deeply concrete.
+    If `value == other_value` can be reduced to an SMT expression, return it.
+    Otherwise, return None.
+    The expression follows Python's `==`, so it may hold for values that differ
+    observably (`-0.0` and `0.0`, `1` and `1.0`).
+    Either value may be symbolic.
     This method must not directly or indirectly cause a path fork.
     """
     debug(
-        f"Finding unification expression (type:{name_of_type(type(value))} vs type:{name_of_type(type(other_value))})"
+        f"Finding equality expression (type:{name_of_type(type(value))} vs type:{name_of_type(type(other_value))})"
     )
-    if hasattr(value, "_smt_for_unification"):
-        return value._smt_for_unification(other_value)
-    elif hasattr(other_value, "_smt_for_unification"):
-        return other_value._smt_for_unification(value)
+    if hasattr(value, "_smt_for_python_eq"):
+        return value._smt_for_python_eq(other_value)
+    elif hasattr(other_value, "_smt_for_python_eq"):
+        return other_value._smt_for_python_eq(value)
     return None
+
+
+@assert_tracing(False)
+@assert_no_forks
+def smt_for_unification(sym: Any, concrete: Any) -> Optional[smt.ExprRef]:
+    """
+    Like `smt_for_python_eq(sym, concrete)`, except that, for a symbolic float
+    that can represent them, the expression tells `-0.0` from `0.0` and matches
+    NaN to NaN.
+    """
+    if hasattr(sym, "_smt_for_unification"):
+        return sym._smt_for_unification(concrete)
+    return smt_for_python_eq(sym, concrete)
 
 
 _PIN_SEQUENCE_TYPES = (list, tuple)
@@ -364,10 +379,9 @@ def pin_to(sym: object, concrete: object) -> None:
     whole search until a matching path turns up. Raises `IgnoreAttempt` on any path
     that cannot match `concrete`.
     """
-    if _pin_unify(sym, concrete):
-        return  # exact SMT equality; nothing left to distinguish
+    _pin_unify(sym, concrete)
     # Backstop: repr-exactness catches distinctions that value-equality misses
-    # (dict/set ordering, -0.0 vs 0.0, NaN identity).  Realize the whole value once
+    # (set ordering, -0.0 vs 0.0, 1 vs 1.0).  Realize the whole value once
     # (via NoTracing deep_realize) rather than letting the symbolic ``__repr__``
     # rebuild it piecemeal -- the latter realizes ints digit-by-digit and can trip
     # over transient container-consistency states.
@@ -377,20 +391,14 @@ def pin_to(sym: object, concrete: object) -> None:
         raise IgnoreAttempt("symbolic value not repr-equal to concrete value")
 
 
-def _pin_unify(sym: object, concrete: object) -> bool:
-    """Constrain `sym` to equal `concrete`, forking as needed.
-
-    Returns True iff the constraint reduced to a single exact SMT equality (so the
-    caller may skip the repr-exact backstop); False when a structural descent or a
-    whole-value comparison was used instead.
-    """
+def _pin_unify(sym: object, concrete: object) -> None:
+    """Constrain `sym` to equal `concrete`, forking as needed."""
+    concrete_type = type(concrete)
     with NoTracing():
         eq = smt_for_unification(sym, concrete)
     if eq is not None:
         context_statespace().add(eq)
-        return True
-    concrete_type = type(concrete)
-    if concrete_type is dict:
+    elif concrete_type is dict:
         if len(sym) != len(concrete):  # type: ignore
             raise IgnoreAttempt("dict length mismatch")
         for key, value in concrete.items():  # type: ignore
@@ -398,21 +406,30 @@ def _pin_unify(sym: object, concrete: object) -> bool:
             if got is _MISSING:
                 raise IgnoreAttempt("dict key mismatch")
             _pin_unify(got, value)
-        return False
-    if concrete_type in _PIN_SEQUENCE_TYPES:
+    elif concrete_type in _PIN_SEQUENCE_TYPES:
         if len(sym) != len(concrete):  # type: ignore
             raise IgnoreAttempt("sequence length mismatch")
         for index, value in enumerate(concrete):  # type: ignore
             _pin_unify(sym[index], value)  # type: ignore
-        return False
-    # Generic fallback: a single whole-value comparison, no structural descent.
-    if isinstance(concrete, Collection):
-        len_eq = len(concrete) == len(sym)  # type: ignore
-        if hasattr(len_eq, "var"):  # symbolic length -> add as a solver hint
-            context_statespace().add(len_eq.var)
-    if concrete != sym:
-        raise IgnoreAttempt("symbolic value != concrete value")
-    return False
+    else:
+        # Generic fallback: a single whole-value comparison, no structural descent.
+        if isinstance(concrete, Collection):
+            len_eq = len(concrete) == len(sym)  # type: ignore
+            if hasattr(len_eq, "var"):  # symbolic length -> add as a solver hint
+                context_statespace().add(len_eq.var)
+        if concrete != sym:
+            raise IgnoreAttempt("symbolic value != concrete value")
+    if concrete_type is dict:
+        _pin_iteration_order(sym, concrete)  # type: ignore
+
+
+def _pin_iteration_order(sym: Iterable, concrete: Iterable) -> None:
+    """Constrain `sym` to iterate in the order of `concrete`, forking as needed."""
+    for sym_item, item in zip(sym, concrete):
+        matches = sym_item == item
+        with NoTracing():
+            if not prefer_true(matches):
+                raise IgnoreAttempt("iteration order mismatch")
 
 
 def class_with_realized_methods(cls: _T) -> _T:

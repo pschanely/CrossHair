@@ -6,14 +6,7 @@ Changelog
 Next Version
 ---------------
 
- * Fixed counterexamples and generated tests with invalid syntax when an
-   aliased value was passed as a keyword argument. Assignment expressions are
-   now parenthesized, as in ``f(a=(v1:=[]), b=v1)``.
-   (`see #608 <https://github.com/pschanely/CrossHair/issues/608>`__)
- * Fixed ``repr()`` raising ``TypeError`` on a ``time.struct_time`` holding
-   symbolic values, such as the result of ``date.timetuple()``.
- * ``repr()`` of a symbolic ``date.isocalendar()`` result now matches
-   CPython: ``datetime.IsoCalendarDate(...)``.
+.. unreleased-changes
 
 
 Version 0.0.115
@@ -21,11 +14,6 @@ Version 0.0.115
 
  * ``crosshair watch`` and the language server no longer report results for a
    file that was modified while it was being analyzed.
- * Results are now checked by running them with concrete values before
-   they're reported. Symbolic floats are modeled with real number arithmetic,
-   which previously could produce counterexamples that don't actually fail.
-   ``crosshair check`` and ``crosshair watch`` keep searching when a
-   counterexample does not reproduce. ``crosshair search`` and
  * Results from paths with approximately modeled values are now re-run with
    concrete values before they're reported. Symbolic floats are modeled with
    real number arithmetic, which previously could produce counterexamples that

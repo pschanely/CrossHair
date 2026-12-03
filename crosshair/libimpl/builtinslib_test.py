@@ -12,6 +12,7 @@ import sys
 from abc import ABC, abstractmethod
 from array import array
 from bisect import bisect_left
+from fractions import Fraction
 from numbers import Integral
 from typing import (
     Callable,
@@ -51,6 +52,8 @@ from crosshair.core import (
     pin_to,
     proxy_for_type,
     realize,
+    smt_for_python_eq,
+    smt_for_unification,
     standalone_statespace,
 )
 from crosshair.core_and_libs import run_checkables
@@ -1257,14 +1260,14 @@ def test_class_format():
         assert "a{}b".format(t) == "a<class 'int'>b"
 
 
-def test_smt_for_unification(space):
+def test_smt_for_python_eq(space):
     sym = LazyIntSymbolicStr("sym")
     with ResumedTracing():
         space.add(len(sym) == 2)
         space.add(ord(sym[0]) == ord("a"))
         space.add(ord(sym[1]) == ord("b"))
-    assert space.is_possible(SymbolicBool(sym._smt_for_unification("ab")))
-    assert not space.is_possible(SymbolicBool(smt.not_(sym._smt_for_unification("ab"))))
+    assert space.is_possible(SymbolicBool(sym._smt_for_python_eq("ab")))
+    assert not space.is_possible(SymbolicBool(smt.not_(sym._smt_for_python_eq("ab"))))
 
 
 @pytest.mark.parametrize("other", ["ab", 7, 1.5, True, [1, "a"]])
@@ -1272,7 +1275,7 @@ def test_symbolic_bounded_int_tuple_rejects_incompatible_unification_values(
     space, other
 ):
     sym = SymbolicBoundedIntTuple([(0, 255)], "sym")
-    assert sym._smt_for_unification(other) is None
+    assert sym._smt_for_python_eq(other) is None
 
 
 def test_pin_to_constrains_scalar(space):
@@ -1393,6 +1396,293 @@ def test_str_slice_equals_literal_forks_once(space) -> None:
         assert space.is_possible(is_false)
         assert space.is_possible(not is_false)
         assert head != "no"
+
+
+_CONTAINERS_AND_CONCRETE_VALUES = [
+    (List[int], [1, 2, 3]),
+    (Tuple[int, ...], (1, 2, 3)),
+    (bytes, b"abc"),
+    (bytearray, bytearray(b"abc")),
+    (Dict[int, int], {1: 2, 3: 4}),
+    (Set[int], {1, 2, 3}),
+    (FrozenSet[int], frozenset({1, 2, 3})),
+]
+
+
+@pytest.mark.parametrize(
+    "typ,concrete,symbolic_on_left",
+    [(t, c, True) for t, c in _CONTAINERS_AND_CONCRETE_VALUES]
+    + [(t, c, False) for t, c in _CONTAINERS_AND_CONCRETE_VALUES if t is not bytearray],
+)
+def test_container_equals_concrete_without_forking(
+    space, typ, concrete, symbolic_on_left
+):
+    sym = proxy_for_type(typ, "sym")
+    with ResumedTracing():
+        nodes_before = len(space.choices_made)
+        is_equal = (sym == concrete) if symbolic_on_left else (concrete == sym)
+        assert len(space.choices_made) == nodes_before
+        assert space.is_possible(is_equal)
+        assert space.is_possible(smt_not(is_equal))
+
+
+@pytest.mark.parametrize(
+    "typ,concrete",
+    [
+        (List[int], [1.0, True]),
+        (Dict[int, int], {1.0: True}),
+        (Set[int], frozenset({1.0})),
+        (FrozenSet[int], {1.0}),
+    ],
+)
+def test_container_can_equal_numerically_equal_concrete(space, typ, concrete):
+    sym = proxy_for_type(typ, "sym")
+    with ResumedTracing():
+        assert space.is_possible(sym == concrete)
+
+
+@pytest.mark.parametrize(
+    "typ,concrete",
+    [
+        (List[int], [1.5]),
+        (List[int], (1,)),
+        (Tuple[int, ...], [1]),
+        (Dict[int, int], {1.5: 1}),
+        (Dict[int, int], {1: 1.5}),
+        (FrozenSet[int], {1.5}),
+    ],
+)
+def test_container_never_equals_mismatched_concrete(space, typ, concrete):
+    sym = proxy_for_type(typ, "sym")
+    with ResumedTracing():
+        assert not space.is_possible(sym == concrete)
+
+
+@pytest.mark.parametrize(
+    "typ,containing_one", [(Tuple[int, ...], (1,)), (FrozenSet[int], frozenset({1}))]
+)
+def test_int_container_never_contains_non_integral_float(space, typ, containing_one):
+    sym = proxy_for_type(typ, "sym")
+    with ResumedTracing():
+        pin_to(sym, containing_one)
+        assert 1.5 not in sym
+
+
+def test_int_keyed_dict_lookup_with_non_integral_float(space):
+    sym = proxy_for_type(Dict[int, int], "sym")
+    with ResumedTracing():
+        pin_to(sym, {1: 2})
+        with pytest.raises(KeyError):
+            sym[1.5]
+
+
+@pytest.mark.parametrize("missing", [1.5, float("nan"), float("inf")])
+@pytest.mark.parametrize(
+    "typ,containing_one",
+    [(List[int], [1]), (Tuple[int, ...], (1,)), (FrozenSet[int], frozenset({1}))],
+)
+def test_int_container_membership_with_float(space, typ, containing_one, missing):
+    sym = proxy_for_type(typ, "sym")
+    with ResumedTracing():
+        pin_to(sym, containing_one)
+        assert missing not in sym
+
+
+@pytest.mark.parametrize("missing", [1.5, float("nan"), float("inf")])
+def test_int_keyed_dict_get_with_float(space, missing):
+    sym = proxy_for_type(Dict[int, int], "sym")
+    with ResumedTracing():
+        pin_to(sym, {1: 2})
+        assert sym.get(missing) is None
+
+
+@pytest.mark.parametrize(
+    "typ,wrap",
+    [
+        (List[int], lambda f: [f]),
+        (Tuple[int, ...], lambda f: (f,)),
+        (Dict[int, int], lambda f: {1: f}),
+    ],
+)
+def test_int_container_never_equals_non_integral_symbolic_float(typ, wrap):
+    with standalone_statespace as space:
+        with NoTracing():
+            sym = proxy_for_type(typ, "sym")
+            num = proxy_for_type(float, "num")
+        space.add(num == 1.5)
+        assert not space.is_possible(sym == wrap(num))
+
+
+@pytest.mark.parametrize(
+    "typ,concrete",
+    [
+        (Tuple[int, ...], [1]),
+        (List[int], (1,)),
+        (Dict[int, int], [(1, 2)]),
+        (FrozenSet[int], [1]),
+        (bytes, [1]),
+    ],
+)
+def test_python_eq_rejects_other_container_types(space, typ, concrete):
+    sym = proxy_for_type(typ, "sym")
+    assert smt_for_python_eq(sym, concrete) is None
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf")])
+def test_int_python_eq_with_unrepresentable_float(space, value):
+    sym = proxy_for_type(int, "sym")
+    assert smt_for_python_eq(sym, value) is None
+
+
+def test_pin_to_distinguishes_int_from_equal_float(space):
+    sym = proxy_for_type(List[int], "sym")
+    with ResumedTracing():
+        with pytest.raises(IgnoreAttempt):
+            pin_to(sym, [1.0])
+
+
+def _ieee_float_proxy(space):
+    space.extra(ModelingDirector).global_representations[float] = (
+        PreciseIeeeSymbolicFloat
+    )
+    return proxy_for_type(float, "sym")
+
+
+def test_ieee_float_python_eq_follows_ieee_equality(space):
+    sym = _ieee_float_proxy(space)
+    is_negative_zero = smt_for_python_eq(sym, -0.0)
+    assert space.is_possible(smt.and_(is_negative_zero, smt.fp_is_positive(sym.var)))
+    assert smt_for_python_eq(sym, float("nan")) is None
+
+
+def test_ieee_float_unification_is_exact(space):
+    sym = _ieee_float_proxy(space)
+    is_negative_zero = smt_for_unification(sym, -0.0)
+    assert space.is_possible(is_negative_zero)
+    assert not space.is_possible(
+        smt.and_(is_negative_zero, smt.fp_is_positive(sym.var))
+    )
+    is_nan = smt_for_unification(sym, float("nan"))
+    assert space.is_possible(is_nan)
+    assert not space.is_possible(smt.and_(is_nan, smt.not_(smt.fp_is_nan(sym.var))))
+
+
+def test_container_equals_list_of_partly_symbolic_number(space):
+    sym = proxy_for_type(List[int], "sym")
+    num = proxy_for_type(Fraction, "num")
+    with ResumedTracing():
+        space.add(len(sym) == 1)
+        sym == [num]
+
+
+def _symbolic_one_two(space, typ):
+    with NoTracing():
+        seq = proxy_for_type(typ, "seq" + space.uniq())
+    space.add(len(seq) == 2)
+    space.add(seq[0] == 1)
+    space.add(seq[1] == 2)
+    return seq
+
+
+@pytest.mark.parametrize("source_type", [None, Tuple[int, ...], List[int]])
+@pytest.mark.parametrize("other_type", [None, bytes])
+def test_bytearray_equality_ignores_storage_type(source_type, other_type):
+    with standalone_statespace as space:
+        if source_type is None:
+            source = (1, 2)
+        else:
+            source = _symbolic_one_two(space, source_type)
+        if other_type is None:
+            other = b"\x01\x02"
+        else:
+            other = _symbolic_one_two(space, other_type)
+        assert bytearray(source) == other
+
+
+def test_bytearray_equals_other_byte_containers():
+    with standalone_statespace:
+        assert bytearray(range(1, 3)) == b"\x01\x02"
+        assert bytearray([1, 2]) == array("B", [1, 2])
+
+
+def test_ieee_float_list_equals_negative_zero():
+    with standalone_statespace as space:
+        with NoTracing():
+            space.extra(ModelingDirector).global_representations[float] = (
+                PreciseIeeeSymbolicFloat
+            )
+            sym = proxy_for_type(List[float], "sym")
+        with ResumedTracing():
+            space.add(len(sym) == 1)
+            space.add(sym[0] == 0.0)
+            assert sym == [-0.0]
+
+
+@pytest.mark.parametrize(
+    "first_item,second_item,expected",
+    [
+        (smt.fp_is_positive, smt.fp_is_negative, True),  # 0.0 vs -0.0
+        (smt.fp_is_nan, smt.fp_is_nan, False),
+    ],
+)
+def test_ieee_float_lists_compare_items_with_ieee_equality(
+    first_item, second_item, expected
+):
+    with standalone_statespace as space:
+        with NoTracing():
+            space.extra(ModelingDirector).global_representations[float] = (
+                PreciseIeeeSymbolicFloat
+            )
+            first = proxy_for_type(List[float], "first")
+            second = proxy_for_type(List[float], "second")
+        space.add(len(first) == 1)
+        space.add(len(second) == 1)
+        first_var, second_var = first[0], second[0]
+        with NoTracing():
+            for item, item_constraint in (
+                (first_var, first_item),
+                (second_var, second_item),
+            ):
+                space.add(smt.or_(smt.fp_is_nan(item.var), smt.fp_is_zero(item.var)))
+                space.add(item_constraint(item.var))
+        assert (first == second) == expected
+
+
+@pytest.mark.parametrize(
+    "typ",
+    [List[int], Tuple[int, ...], Dict[int, int], Set[int], FrozenSet[int]],
+)
+def test_symbolic_containers_compare_without_forking(space, typ):
+    first = proxy_for_type(typ, "first")
+    second = proxy_for_type(typ, "second")
+    with ResumedTracing():
+        nodes_before = len(space.choices_made)
+        is_equal = first == second
+        assert len(space.choices_made) == nodes_before
+        assert space.is_possible(is_equal)
+        assert space.is_possible(smt_not(is_equal))
+
+
+@pytest.mark.parametrize("typ", [List[int], Tuple[int, ...]])
+def test_symbolic_sequences_with_equal_items_are_equal(space, typ):
+    first = proxy_for_type(typ, "first")
+    second = proxy_for_type(typ, "second")
+    with ResumedTracing():
+        space.add(len(first) == 1)
+        space.add(len(second) == 1)
+        space.add(first[0] == 5)
+        space.add(second[0] == 5)
+        assert not space.is_possible(smt_not(first == second))
+
+
+def test_symbolic_dicts_with_different_key_types_can_be_equal():
+    with standalone_statespace as space:
+        with NoTracing():
+            int_keyed = proxy_for_type(Dict[int, int], "int_keyed")
+            float_keyed = proxy_for_type(Dict[float, int], "float_keyed")
+        space.add(len(int_keyed) == 0)
+        space.add(len(float_keyed) == 0)
+        assert int_keyed == float_keyed
 
 
 def test_str_find_does_not_realize_string_length() -> None:
@@ -2313,6 +2603,37 @@ def test_str_translate_on_concrete_map(space):
     with ResumedTracing():
         space.add(len(thestring) > 0)
         thestring.translate(tmap)
+
+
+@pytest.mark.parametrize("on_symbolic_str", [False, True])
+def test_str_maketrans_accepts_symbolic_dict(space, on_symbolic_str):
+    table = proxy_for_type(Dict[int, str], "table")
+    receiver = proxy_for_type(str, "receiver") if on_symbolic_str else ""
+    with ResumedTracing():
+        result = receiver.maketrans(table)
+    assert type(result) is dict
+    assert result == deep_realize(table)
+
+
+def test_str_maketrans_accepts_symbolic_strs(space):
+    src = proxy_for_type(str, "src")
+    dst = proxy_for_type(str, "dst")
+    drop = proxy_for_type(str, "drop")
+    with ResumedTracing():
+        space.add(len(src) == len(dst))
+        result = str.maketrans(src, dst, drop)
+    assert result == str.maketrans(realize(src), realize(dst), realize(drop))
+
+
+@pytest.mark.parametrize("typ", [bytes, bytearray])
+def test_bytes_maketrans_on_symbolic(space, typ):
+    receiver = proxy_for_type(typ, "receiver")
+    src = proxy_for_type(bytes, "src")
+    dst = proxy_for_type(bytes, "dst")
+    with ResumedTracing():
+        space.add(len(src) == len(dst))
+        result = receiver.maketrans(src, dst)
+    assert result == bytes.maketrans(realize(src), realize(dst))
 
 
 def test_object_deep_realize():
