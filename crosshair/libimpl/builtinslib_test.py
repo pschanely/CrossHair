@@ -3081,6 +3081,20 @@ def test_list_multiply_ok(space: StateSpace) -> None:
     assert realize(ok) is True
 
 
+@pytest.mark.xfail(
+    raises=RecursionError, strict=True, reason="seq * n nests n concatenations"
+)
+@pytest.mark.parametrize("typ", [List[int], Tuple[int, ...]])
+def test_sequence_repeated_many_times(space, typ):
+    seq = proxy_for_type(typ, "seq")
+    with ResumedTracing():
+        space.add(len(seq) == 2)
+        repeated = seq * 5001
+        assert len(repeated) == 10002
+        assert space.is_possible(repeated[-1] == 7)
+        assert not space.is_possible(repeated[-1] != seq[1])
+
+
 def test_list_average() -> None:
     def average(numbers: List[float]) -> float:
         """

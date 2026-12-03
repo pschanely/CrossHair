@@ -52,6 +52,28 @@ def _strptime_with_realized_format(
     return _strptime._strptime(data_string, realize(format))
 
 
+_STRUCT_TIME_FIELDS = (
+    "tm_year",
+    "tm_mon",
+    "tm_mday",
+    "tm_hour",
+    "tm_min",
+    "tm_sec",
+    "tm_wday",
+    "tm_yday",
+    "tm_isdst",
+)
+
+
+def _struct_time_repr(self: real_time.struct_time) -> str:
+    if not isinstance(self, real_time.struct_time):
+        raise TypeError
+    fields = ", ".join(
+        name + "=" + repr(value) for name, value in zip(_STRUCT_TIME_FIELDS, self)
+    )
+    return "time.struct_time(" + fields + ")"
+
+
 def make_registrations():
     register_contract(
         real_time.time,
@@ -89,3 +111,4 @@ def make_registrations():
     )
     register_patch(real_time.sleep, _sleep)
     register_patch(_strptime._strptime, _strptime_with_realized_format)
+    register_patch(real_time.struct_time.__repr__, _struct_time_repr)

@@ -4,7 +4,10 @@ Differential correctness test for CrossHair's symbolic operations.
 For every builtin operation we draw concrete, valid inputs (typeshed-driven, from
 ``crosshair.inputgen``), pin a fresh symbolic value to each, run the SINGLE
 operation symbolically, and assert the outcome -- return value, exception type,
-and any in-place mutation -- matches running the same operation concretely.  A
+and any in-place mutation -- matches running the same operation concretely.  When
+the concrete result is a container, a second pinned run also probes the
+*unrealized* symbolic result (iteration, repr, equality and arithmetic against
+builtin containers, ...) and asserts it behaves like the concrete one.  A
 divergence is a soundness bug in CrossHair's model of that operation.
 
 This is the thorough form of the support matrix's "black" check (see
@@ -16,7 +19,8 @@ witnesses.
 Deliberately NOT a wide fuzz: inputs are bounded and each is checked on a single
 pinned execution path, so the suite is fast enough for CI.  Known soundness gaps
 live in ``KNOWN_FAILURES`` and are xfail'd NON-strict (their reproduction varies
-by Python version and solver timing -- see the note there).
+by Python version and solver timing -- see the note there); known probe
+divergences live in ``KNOWN_PROBE_DIVERGENCES``.
 """
 
 import sys
@@ -58,6 +62,9 @@ KNOWN_FAILURES = {
     "colorsys.hls_to_rgb": "symbolic float arithmetic diverges from concrete",
     "colorsys.hsv_to_rgb": "symbolic float arithmetic diverges from concrete",
     "colorsys.rgb_to_yiq": "symbolic float arithmetic diverges from concrete",
+    # The unrealized (exact real) result compares unequal to the float it realizes to.
+    "colorsys.rgb_to_hls": "unrealized float result != its realized value on extreme inputs",
+    "colorsys.rgb_to_hsv": "unrealized float result != its realized value on extreme inputs",
     "statistics.median_grouped": "symbolic float arithmetic diverges from concrete",
     "statistics.covariance": "symbolic float arithmetic diverges from concrete (timing-dependent)",
     "statistics.fmean": "symbolic float arithmetic diverges from concrete (timing-dependent)",
@@ -83,6 +90,22 @@ KNOWN_FAILURES = {
     "urllib.parse.unquote_plus": "CrossHairInternal: numeric op on symbolic while not tracing",
     "urllib.parse.urlencode": "[3.10] CrossHairInternal: numeric op on symbolic while not tracing",
     "difflib.ndiff": "SymbolicBool leaks through __bool__ (TypeError in difflib.compare)",
+    # seq * n nests n concatenations; large n exceeds the recursion limit.
+    "list.__mul__": "symbolic list * large int raises RecursionError (Python 3.10-3.12)",
+    "traceback.StackSummary.__mul__": "symbolic list * large int raises RecursionError (Python 3.10-3.12)",
+}
+
+# Container probes (see behavior_compare.probe_container_behavior) on which an
+# op's unrealized result is known to diverge.  A divergence on any other probe
+# fails the test; a divergence only on these xfails it.
+KNOWN_PROBE_DIVERGENCES = {
+    # The merged dict iterates in a solver-chosen order, not insertion order.
+    "dict.__or__": frozenset({"iter", "reversed", "repr"}),
+    # Symbolic sets don't reproduce CPython's hash-table iteration order.
+    "frozenset.copy": frozenset({"repr"}),
+    "frozenset.symmetric_difference": frozenset({"repr"}),
+    "set.symmetric_difference": frozenset({"repr"}),
+    "site.addusersitepackages": frozenset({"repr"}),
 }
 
 # Divergences that surface only on Windows (issue #467, the Windows op triage).
@@ -137,25 +160,36 @@ def _check(label, op, record_property):
     shape it offers.  An op whose overloads differ in argument count needs one drive
     per shape (`pow(base, exp)` is a different code path from
     `pow(base, exp, mod)`), and the interesting behavior often lives outside the
-    primary sig.  Records the checked and per-reason skipped input counts with
+    primary sig.  Records the checked, probed, and per-reason skipped counts with
     ``record_property``, whether the op passes, skips, or diverges."""
     checked = 0
+    probes_checked = 0
     skipped: Counter = Counter()
+    tolerated: set = set()
     try:
         for call in op.drives():
             inputs = inputs_for(call, k=INPUTS_PER_OP, seedkey=op.seedkey)
             result = run_differential(
-                call, inputs, max_pin_iters=PIN_ITERS, pin_timeout=PIN_TIMEOUT
+                call,
+                inputs,
+                max_pin_iters=PIN_ITERS,
+                pin_timeout=PIN_TIMEOUT,
+                tolerated_probes=KNOWN_PROBE_DIVERGENCES.get(op.seedkey, frozenset()),
             )
             checked += result.checked
+            probes_checked += result.probes_checked
             skipped += result.skipped
+            tolerated |= result.tolerated_probe_divergences
             assert result.divergence is None, (
                 f"{label} diverges on `{call.expr}` {result.divergence.describe()}"
             )
+        if tolerated:
+            pytest.xfail(f"known probe divergence on: {sorted(tolerated)}")
         if checked == 0:
             pytest.skip(f"no drivable inputs for {label}")
     finally:
         record_property("differential_checked", checked)
+        record_property("differential_probes_checked", probes_checked)
         for reason in SkipReason:
             record_property(f"differential_{reason.value}", skipped[reason])
 
@@ -236,6 +270,7 @@ def test_input_counts_reported_even_when_skipped(monkeypatch, checked):
             checked,
             None,
             Counter({SkipReason.UNSUPPORTED: 3, SkipReason.UNPINNED: 4}),
+            probes_checked=checked,
         ),
     )
     properties = {}
@@ -246,6 +281,7 @@ def test_input_counts_reported_even_when_skipped(monkeypatch, checked):
             _check("counts", op, properties.__setitem__)
     assert properties == {
         "differential_checked": checked * 2,
+        "differential_probes_checked": checked * 2,
         "differential_unpinned": 8,
         "differential_unsupported": 6,
         "differential_errored": 0,

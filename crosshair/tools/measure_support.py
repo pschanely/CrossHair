@@ -63,7 +63,12 @@ from hypothesis import seed as hyp_seed
 from hypothesis import strategies as st
 
 import crosshair.core_and_libs  # noqa: F401  -- loads opcode patches / registrations
-from crosshair.behavior_compare import CallSpec, _is_opaque, run_differential
+from crosshair.behavior_compare import (
+    CallSpec,
+    Divergence,
+    _is_opaque,
+    run_differential,
+)
 from crosshair.core import suspected_proxy_intolerance_exception
 from crosshair.core_and_libs import analyze_function, run_checkables
 from crosshair.inputgen import (  # shared surface + valid-input generation
@@ -616,7 +621,7 @@ DIFF_K = 3  # valid inputs to try in the forward-soundness check
 DIFF_MAX_PIN_ITERS = 12
 
 
-def _diff_demo(call: CallSpec, div: Any) -> Optional[str]:
+def _diff_demo(call: CallSpec, div: Divergence) -> Optional[str]:
     """A runnable crosshair-web source that reproduces a forward divergence: pin
     the inputs to the divergent values and assert the CORRECT (concrete) result,
     so CrossHair visibly returns the wrong answer (or raises) on it.  Returns None
@@ -670,12 +675,16 @@ def _diff_black(
         )
     except BaseException:
         return None  # never let the soundness probe break measurement
-    if result.divergence is None:
+    divergence = result.divergence
+    if divergence is None:
         return None
+    if divergence.probes:
+        probes = ", ".join(divergence.probes)
+        return ("black", f"unsound: result behaves unlike Python's ({probes})", None)
     return (
         "black",
         "unsound: forward result differs from Python",
-        _diff_demo(call, result.divergence),
+        _diff_demo(call, divergence),
     )
 
 
