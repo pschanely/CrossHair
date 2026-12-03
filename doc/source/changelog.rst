@@ -6,26 +6,7 @@ Changelog
 Next Version
 ---------------
 
- * Fixed counterexamples and generated tests with invalid syntax when an
-   aliased value was passed as a keyword argument. Assignment expressions are
-   now parenthesized, as in ``f(a=(v1:=[]), b=v1)``.
-   (`see #608 <https://github.com/pschanely/CrossHair/issues/608>`__)
- * Comparing a symbolic list, tuple, dict, set, frozenset, ``bytes``, or
-   ``bytearray`` with ``==`` to a concrete value, or to another symbolic
-   container of the same type, now stays symbolic, instead of splitting the
-   search on each element. (Containers of objects or of IEEE floats still
-   compare element by element.)
- * Fixed two symbolic lists (or tuples) with equal contents sometimes
-   comparing unequal.
- * Fixed symbolic lists of IEEE floats comparing ``0.0`` and ``-0.0`` as
-   unequal, and two NaNs as equal.
- * Fixed symbolic containers of ``int`` treating a non-integral number as one
-   of their elements: for example, ``1.5 in t`` could be true for a tuple
-   ``t`` containing ``1``, and ``d[1.5]`` could return ``d[1]``.
- * Fixed membership tests and lookups on symbolic containers of ``int``
-   raising an error for ``nan`` and ``inf``, as in ``float("inf") in t``.
- * Fixed arguments annotated as ``Tuple[()]`` or ``tuple[()]`` being
-   generated as tuples of any length.
+.. unreleased-changes
 
 
 Version 0.0.115
@@ -33,11 +14,6 @@ Version 0.0.115
 
  * ``crosshair watch`` and the language server no longer report results for a
    file that was modified while it was being analyzed.
- * Results are now checked by running them with concrete values before
-   they're reported. Symbolic floats are modeled with real number arithmetic,
-   which previously could produce counterexamples that don't actually fail.
-   ``crosshair check`` and ``crosshair watch`` keep searching when a
-   counterexample does not reproduce. ``crosshair search`` and
  * Results from paths with approximately modeled values are now re-run with
    concrete values before they're reported. Symbolic floats are modeled with
    real number arithmetic, which previously could produce counterexamples that
