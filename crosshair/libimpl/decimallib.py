@@ -5219,32 +5219,51 @@ def _make_decimal(factory: SymbolicFactory):
             raise IgnoreAttempt from err
 
 
+def _contains_symbolic(value: object) -> bool:
+    if isinstance(value, CrossHairValue):
+        return True
+    if isinstance(value, (tuple, list)):
+        return any(_contains_symbolic(item) for item in value)
+    return False
+
+
+def _any_symbolic_args(args: tuple, kwargs: dict) -> bool:
+    with NoTracing():
+        return _contains_symbolic(args) or _contains_symbolic(tuple(kwargs.values()))
+
+
+def _make_decimal_with_args(*args, **kwargs):
+    if _any_symbolic_args(args, kwargs):
+        return Decimal(*args, **kwargs)
+    return real_decimal.Decimal(*args, **kwargs)
+
+
 def make_function_with_mapped_args(fn):
     py_context_method = getattr(Context, fn.__name__)
 
     def wrapper(self_context, *a, **kw):
+        debug("intercepting", fn.__name__)
+        if not (
+            isinstance(self_context, real_decimal.Context) and _any_symbolic_args(a, kw)
+        ):
+            return fn(self_context, *a, **kw)
         with NoTracing():
-            debug("intercepting", fn.__name__)
-            if any(isinstance(x, CrossHairValue) for x in (*a, *kw.values())):
-                tmp_context = Context(
-                    prec=self_context.prec,
-                    rounding=self_context.rounding,
-                    Emin=self_context.Emin,
-                    Emax=self_context.Emax,
-                    capitals=self_context.capitals,
-                    clamp=self_context.clamp,
-                    flags=dict(self_context.flags),
-                    traps=dict(self_context.traps),
-                )
-                try:
-                    with ResumedTracing():
-                        return py_context_method(tmp_context, *a, **kw)
-                finally:
-                    self_context.flags = tmp_context.flags
-                    self_context.traps = tmp_context.traps
-            else:
+            tmp_context = Context(
+                prec=self_context.prec,
+                rounding=self_context.rounding,
+                Emin=self_context.Emin,
+                Emax=self_context.Emax,
+                capitals=self_context.capitals,
+                clamp=self_context.clamp,
+                flags=dict(self_context.flags),
+                traps=dict(self_context.traps),
+            )
+            try:
                 with ResumedTracing():
-                    return fn(self_context, *a, **kw)
+                    return py_context_method(tmp_context, *a, **kw)
+            finally:
+                self_context.flags = tmp_context.flags
+                self_context.traps = tmp_context.traps
 
     functools.update_wrapper(wrapper, fn)
     return wrapper
@@ -5268,7 +5287,7 @@ def make_registrations():
         return
 
     # "DecimalTuple",  # do I want this?
-    register_patch(real_decimal.Decimal, lambda *a, **kw: Decimal(*a, **kw))
+    register_patch(real_decimal.Decimal, _make_decimal_with_args)
     register_type(real_decimal.Decimal, _make_decimal)
     for method_name, method in sorted(real_decimal.Context.__dict__.items()):
         if not inspect.ismethoddescriptor(method):

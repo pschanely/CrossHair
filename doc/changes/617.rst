@@ -1,0 +1,3 @@
+ * ``decimal.Decimal(...)`` and ``decimal.Context`` methods now return real
+   ``decimal.Decimal`` instances when no argument is symbolic, so these values
+   remain ordinary ``Decimal`` objects after analysis.
