@@ -12,7 +12,6 @@ import enum
 import functools
 import inspect
 import linecache
-import math
 import os.path
 import sys
 import time
@@ -353,7 +352,18 @@ def smt_for_python_eq(value: Any, other_value: Any) -> Optional[smt.ExprRef]:
     return None
 
 
-smt_for_unification = smt_for_python_eq  # Name used by hypothesis-crosshair.
+@assert_tracing(False)
+@assert_no_forks
+def smt_for_unification(sym: Any, concrete: Any) -> Optional[smt.ExprRef]:
+    """
+    Like `smt_for_python_eq(sym, concrete)`, except that, for a symbolic float
+    that can represent them, the expression tells `-0.0` from `0.0` and matches
+    NaN to NaN.
+    """
+    if hasattr(sym, "_smt_for_unification"):
+        return sym._smt_for_unification(concrete)
+    return smt_for_python_eq(sym, concrete)
+
 
 _PIN_SEQUENCE_TYPES = (list, tuple)
 
@@ -362,7 +372,7 @@ _PIN_SEQUENCE_TYPES = (list, tuple)
 def pin_to(sym: object, concrete: object) -> None:
     """Constrain symbolic `sym` to equal deeply-concrete `concrete`.
 
-    Unlike `smt_for_python_eq` (which is fork-free), this is allowed to fork the
+    Unlike `smt_for_unification` (which is fork-free), this is allowed to fork the
     state space: for containers it descends structurally and drives each element
     toward its concrete counterpart, so a value that could not be unified in one
     SMT expression is pinned in a single downward pass instead of by re-running the
@@ -371,7 +381,7 @@ def pin_to(sym: object, concrete: object) -> None:
     """
     _pin_unify(sym, concrete)
     # Backstop: repr-exactness catches distinctions that value-equality misses
-    # (dict/set ordering, -0.0 vs 0.0, 1 vs 1.0).  Realize the whole value once
+    # (set ordering, -0.0 vs 0.0, 1 vs 1.0).  Realize the whole value once
     # (via NoTracing deep_realize) rather than letting the symbolic ``__repr__``
     # rebuild it piecemeal -- the latter realizes ints digit-by-digit and can trip
     # over transient container-consistency states.
@@ -384,19 +394,11 @@ def pin_to(sym: object, concrete: object) -> None:
 def _pin_unify(sym: object, concrete: object) -> None:
     """Constrain `sym` to equal `concrete`, forking as needed."""
     concrete_type = type(concrete)
-    if concrete_type is float and concrete != concrete:
-        if sym == sym:
-            raise IgnoreAttempt("symbolic value is not NaN")
-        return
     with NoTracing():
-        eq = smt_for_python_eq(sym, concrete)
+        eq = smt_for_unification(sym, concrete)
     if eq is not None:
         context_statespace().add(eq)
-        if concrete_type is float and concrete == 0.0:
-            if math.copysign(1.0, sym) != math.copysign(1.0, concrete):  # type: ignore
-                raise IgnoreAttempt("symbolic zero has the wrong sign")
-        return
-    if concrete_type is dict:
+    elif concrete_type is dict:
         if len(sym) != len(concrete):  # type: ignore
             raise IgnoreAttempt("dict length mismatch")
         for key, value in concrete.items():  # type: ignore
@@ -404,20 +406,30 @@ def _pin_unify(sym: object, concrete: object) -> None:
             if got is _MISSING:
                 raise IgnoreAttempt("dict key mismatch")
             _pin_unify(got, value)
-        return
-    if concrete_type in _PIN_SEQUENCE_TYPES:
+    elif concrete_type in _PIN_SEQUENCE_TYPES:
         if len(sym) != len(concrete):  # type: ignore
             raise IgnoreAttempt("sequence length mismatch")
         for index, value in enumerate(concrete):  # type: ignore
             _pin_unify(sym[index], value)  # type: ignore
-        return
-    # Generic fallback: a single whole-value comparison, no structural descent.
-    if isinstance(concrete, Collection):
-        len_eq = len(concrete) == len(sym)  # type: ignore
-        if hasattr(len_eq, "var"):  # symbolic length -> add as a solver hint
-            context_statespace().add(len_eq.var)
-    if concrete != sym:
-        raise IgnoreAttempt("symbolic value != concrete value")
+    else:
+        # Generic fallback: a single whole-value comparison, no structural descent.
+        if isinstance(concrete, Collection):
+            len_eq = len(concrete) == len(sym)  # type: ignore
+            if hasattr(len_eq, "var"):  # symbolic length -> add as a solver hint
+                context_statespace().add(len_eq.var)
+        if concrete != sym:
+            raise IgnoreAttempt("symbolic value != concrete value")
+    if concrete_type is dict:
+        _pin_iteration_order(sym, concrete)  # type: ignore
+
+
+def _pin_iteration_order(sym: Iterable, concrete: Iterable) -> None:
+    """Constrain `sym` to iterate in the order of `concrete`, forking as needed."""
+    for sym_item, item in zip(sym, concrete):
+        matches = sym_item == item
+        with NoTracing():
+            if not prefer_true(matches):
+                raise IgnoreAttempt("iteration order mismatch")
 
 
 def class_with_realized_methods(cls: _T) -> _T:
