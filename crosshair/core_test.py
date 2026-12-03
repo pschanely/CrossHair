@@ -2,7 +2,6 @@ import abc
 import dataclasses
 import importlib
 import inspect
-import math
 import re
 import sys
 import time
@@ -33,6 +32,7 @@ from crosshair.fnutil import FunctionInfo, walk_qualname
 from crosshair.libimpl.builtinslib import (
     LazyIntSymbolicStr,
     ModelingDirector,
+    PreciseIeeeSymbolicFloat,
     RealBasedSymbolicFloat,
     SymbolicInt,
 )
@@ -1797,6 +1797,11 @@ def test_unreproducible_callee_precondition_failure_is_not_reported() -> None:
         pre: 0 <= x < 10
         post: True
         """
+        with NoTracing():
+            if space := optional_context_statespace():
+                space.extra(ModelingDirector).global_representations[float] = (
+                    PreciseIeeeSymbolicFloat
+                )
         return float_callee(x * 0.1)
 
     check_states(f, CANNOT_CONFIRM)
