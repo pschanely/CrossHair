@@ -4711,6 +4711,8 @@ class SymbolicBytes(BytesLike):
     def decode(self, encoding="utf-8", errors="strict"):
         return codecs.decode(self, encoding, errors=errors)
 
+    maketrans = bytes.maketrans  # type: ignore[assignment]
+
     @classmethod
     def fromhex(cls, hexstr):
         accumulated = []
@@ -4885,6 +4887,8 @@ class SymbolicByteArray(BytesLike, ShellMutableSequence):  # type: ignore
         del self[:n]
         with NoTracing():
             return SymbolicBytes(taken)
+
+    maketrans = bytearray.maketrans  # type: ignore[assignment]
 
     @classmethod
     def fromhex(cls, hexstr):
@@ -5935,7 +5939,6 @@ def make_registrations():
         "ljust",
         "lower",
         "lstrip",
-        # TODO: patch makestrans?
         "partition",
         "replace",
         "rfind",
@@ -5969,16 +5972,21 @@ def make_registrations():
     register_patch(str.startswith, _str_startswith)
     register_patch(str.__contains__, _str_contains)
     register_patch(str.join, _str_join)
+    register_patch(str.maketrans, with_realized_args(str.maketrans, deep=True))
     register_patch(str.__repr__, with_symbolic_self(LazyIntSymbolicStr, str.__repr__))
     register_patch(str.__mod__, _str_percent_format)
 
     # Patches on bytes
     register_patch(bytes.join, _bytes_join)
     register_patch(bytes.fromhex, SymbolicBytes.fromhex)
+    register_patch(bytes.maketrans, with_realized_args(bytes.maketrans, deep=True))
 
     # Patches on bytearrays
     register_patch(bytearray.join, _bytearray_join)
     register_patch(bytearray.fromhex, SymbolicByteArray.fromhex)
+    register_patch(
+        bytearray.maketrans, with_realized_args(bytearray.maketrans, deep=True)
+    )
 
     # Patches on list
     register_patch(list.__len__, with_checked_self(list, "__len__"))
