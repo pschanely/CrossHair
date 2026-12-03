@@ -1,4 +1,0 @@
- * Fixed ``repr()`` raising ``TypeError`` on a ``time.struct_time`` holding
-   symbolic values, such as the result of ``date.timetuple()``.
- * ``repr()`` of a symbolic ``date.isocalendar()`` result now matches
-   CPython: ``datetime.IsoCalendarDate(...)``.

@@ -9,6 +9,38 @@ Next Version
 .. unreleased-changes
 
 
+Version 0.0.116
+---------------
+
+ * Fixed counterexamples and generated tests with invalid syntax when an
+   aliased value was passed as a keyword argument. Assignment expressions are
+   now parenthesized, as in ``f(a=(v1:=[]), b=v1)``.
+   (`see #608 <https://github.com/pschanely/CrossHair/issues/608>`__)
+ * Comparing a symbolic list, tuple, dict, set, frozenset, ``bytes``, or
+   ``bytearray`` with ``==`` to a concrete value, or to another symbolic
+   container of the same type, now stays symbolic, instead of splitting the
+   search on each element. (Containers of objects or of IEEE floats still
+   compare element by element.)
+ * Fixed two symbolic lists (or tuples) with equal contents sometimes
+   comparing unequal.
+ * Fixed symbolic lists of IEEE floats comparing ``0.0`` and ``-0.0`` as
+   unequal, and two NaNs as equal.
+ * Fixed symbolic containers of ``int`` treating a non-integral number as one
+   of their elements: for example, ``1.5 in t`` could be true for a tuple
+   ``t`` containing ``1``, and ``d[1.5]`` could return ``d[1]``.
+ * Fixed membership tests and lookups on symbolic containers of ``int``
+   raising an error for ``nan`` and ``inf``, as in ``float("inf") in t``.
+ * Fixed arguments annotated as ``Tuple[()]`` or ``tuple[()]`` being
+   generated as tuples of any length.
+ * Fixed ``repr()`` raising ``TypeError`` on a ``time.struct_time`` holding
+   symbolic values, such as the result of ``date.timetuple()``.
+ * ``repr()`` of a symbolic ``date.isocalendar()`` result now matches
+   CPython: ``datetime.IsoCalendarDate(...)``.
+ * ``decimal.Decimal(...)`` and ``decimal.Context`` methods now return real
+   ``decimal.Decimal`` instances when no argument is symbolic, so these values
+   remain ordinary ``Decimal`` objects after analysis.
+
+
 Version 0.0.115
 ---------------
 
