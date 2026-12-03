@@ -14,7 +14,7 @@ CrossHair is a Python analysis tool that uses **symbolic execution** and an **SM
 - **`crosshair/tracers.py`** – Bytecode tracing for symbolic execution (C extension in `_tracers.c`)
 - **`crosshair/smt.py`** – SMT terms, solvers, and models all go through it. Names follow SMT-LIB (`smt.ite`, `smt.and_`, `smt.select`, ...), and constructors never convert Python values: build literals with `smt.int_val(...)`, `smt.true`, etc. It re-exports a backend: `smt_z3.py` (the only module that imports z3; the default) or the experimental `smt_cvc5.py` (selected with `CROSSHAIR_SMT_BACKEND=cvc5`; requires `pip install cvc5`).
 - **`crosshair/smtlib.py`** – Parsing of SMT-LIB literals
-- **`doc/source/`** - documentation (log user-facing changes in `changelog.rst`)
+- **`doc/source/`** - documentation (log each user-facing change in a new `doc/changes/<branch-or-issue>.rst` file; see `contributing.rst`)
 
 ## Development Environment
 

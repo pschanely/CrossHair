@@ -89,6 +89,26 @@ There are many tests, but they parallelize; having more cores will help a lot.
 Note that the super fest tests run first; don't assume pytest is hanging later on!
 
 
+Log User-Facing Changes
+=======================
+
+Describe each user-facing change in a new file under ``doc/changes/``, named
+after your branch or issue (for example, ``doc/changes/608.rst``). Write one or
+more reStructuredText bullets in the style of the `changelog`_:
+
+.. code-block:: rst
+
+     * Fixed ``reversed()`` on a mutated symbolic dict yielding overwritten
+       keys twice.
+       (`see #518 <https://github.com/pschanely/CrossHair/issues/518>`__)
+
+The documentation build lists these files under "Next Version". At release
+time, ``python -m crosshair.tools.changelog VERSION`` moves them into a new
+section of ``doc/source/changelog.rst`` and deletes them.
+
+.. _changelog: https://crosshair.readthedocs.io/en/latest/changelog.html
+
+
 Write Commit Message
 ====================
 
