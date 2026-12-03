@@ -13,7 +13,7 @@ from crosshair.libimpl.decimallib import C_DECIMAL_IS_ACTIVE
 from crosshair.libimpl.decimallib import Decimal as PyDecimal
 from crosshair.statespace import POST_FAIL
 from crosshair.test_util import check_states
-from crosshair.tracers import NoTracing
+from crosshair.tracers import NoTracing, ResumedTracing
 from crosshair.util import debug
 
 pytestmark = pytest.mark.skipif(
@@ -55,6 +55,31 @@ def test_context_method_on_symbolic():
         ExtendedContext.exp(proxy_for_type(Decimal, "d"))
         ExtendedContext.divide_int(Decimal(12), proxy_for_type(Decimal, "d"))
         ExtendedContext.divide_int(Decimal(12), Decimal(2))
+
+
+@pytest.mark.parametrize("arg", ["-sNaN", "1.5", 7, 2.5, (1, (3, 1, 4), -2)])
+def test_decimal_from_concrete_args_is_real(arg):
+    with standalone_statespace:
+        d = Decimal(arg)
+    assert type(d) is Decimal
+
+
+def test_decimal_from_tuple_with_symbolic_digit_is_modeled(space):
+    digit = proxy_for_type(int, "digit")
+    with ResumedTracing():
+        space.add(0 <= digit)
+        space.add(digit <= 9)
+        d = Decimal((0, (digit,), 0))
+    assert type(d) is PyDecimal
+
+
+def test_context_method_on_tuple_with_symbolic_digit_is_modeled(space):
+    digit = proxy_for_type(int, "digit")
+    with ResumedTracing():
+        space.add(0 <= digit)
+        space.add(digit <= 9)
+        d = ExtendedContext.create_decimal((0, [digit], 0))
+    assert type(d) is PyDecimal
 
 
 def test_symbolic_decimal_is_not_pinned_to_zero():
