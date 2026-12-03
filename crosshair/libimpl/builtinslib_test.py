@@ -2605,6 +2605,37 @@ def test_str_translate_on_concrete_map(space):
         thestring.translate(tmap)
 
 
+@pytest.mark.parametrize("on_symbolic_str", [False, True])
+def test_str_maketrans_accepts_symbolic_dict(space, on_symbolic_str):
+    table = proxy_for_type(Dict[int, str], "table")
+    receiver = proxy_for_type(str, "receiver") if on_symbolic_str else ""
+    with ResumedTracing():
+        result = receiver.maketrans(table)
+    assert type(result) is dict
+    assert result == deep_realize(table)
+
+
+def test_str_maketrans_accepts_symbolic_strs(space):
+    src = proxy_for_type(str, "src")
+    dst = proxy_for_type(str, "dst")
+    drop = proxy_for_type(str, "drop")
+    with ResumedTracing():
+        space.add(len(src) == len(dst))
+        result = str.maketrans(src, dst, drop)
+    assert result == str.maketrans(realize(src), realize(dst), realize(drop))
+
+
+@pytest.mark.parametrize("typ", [bytes, bytearray])
+def test_bytes_maketrans_on_symbolic(space, typ):
+    receiver = proxy_for_type(typ, "receiver")
+    src = proxy_for_type(bytes, "src")
+    dst = proxy_for_type(bytes, "dst")
+    with ResumedTracing():
+        space.add(len(src) == len(dst))
+        result = receiver.maketrans(src, dst)
+    assert result == bytes.maketrans(realize(src), realize(dst))
+
+
 def test_object_deep_realize():
     @dataclasses.dataclass
     class Container:
