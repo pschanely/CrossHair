@@ -84,6 +84,7 @@ from crosshair.simplestructs import (
     SliceView,
     compose_slices,
     concatenate_sequences,
+    repeat_sequence,
 )
 from crosshair.statespace import (
     HeapRef,
@@ -2600,17 +2601,10 @@ class SymbolicSequence(SymbolicValue, collections.abc.Sequence):
             return SymbolicBool(smt.gt(smt.seq_len(self.var), _SMT_INT_ZERO)).__bool__()
 
     def __mul__(self, other):
-        if not isinstance(other, int):
-            raise TypeError("can't multiply by non-int")
-        if other <= 0:
-            return self[0:0]
-        ret = self
-        for idx in range(1, other):
-            ret = self.__add__(ret)
-        return ret
+        return repeat_sequence(self, other)
 
     def __rmul__(self, other):
-        return self.__mul__(other)
+        return repeat_sequence(self, other)
 
 
 class SymbolicArrayBasedUniformTuple(SymbolicSequence):

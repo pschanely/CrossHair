@@ -66,6 +66,8 @@ _STRUCT_TIME_FIELDS = (
 
 
 def _struct_time_repr(self: real_time.struct_time) -> str:
+    if not isinstance(self, real_time.struct_time):
+        raise TypeError
     fields = ", ".join(
         name + "=" + repr(value) for name, value in zip(_STRUCT_TIME_FIELDS, self)
     )

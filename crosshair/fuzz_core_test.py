@@ -92,21 +92,12 @@ KNOWN_FAILURES = {
     "difflib.ndiff": "SymbolicBool leaks through __bool__ (TypeError in difflib.compare)",
 }
 
-_SOLVER_ORDER_PROBES = frozenset({"iter", "reversed", "repr"})
-
 # Container probes (see behavior_compare.probe_container_behavior) on which an
 # op's unrealized result is known to diverge.  A divergence on any other probe
 # fails the test; a divergence only on these xfails it.
 KNOWN_PROBE_DIVERGENCES = {
-    # These dict results iterate in a solver-chosen order, not insertion order.
-    "dict.keys": _SOLVER_ORDER_PROBES,
-    "dict.items": _SOLVER_ORDER_PROBES,
-    "dict.copy": _SOLVER_ORDER_PROBES,
-    "dict.__or__": _SOLVER_ORDER_PROBES,
-    "collections.Counter.keys": _SOLVER_ORDER_PROBES,
-    "collections.Counter.items": _SOLVER_ORDER_PROBES,
-    "collections.defaultdict.keys": _SOLVER_ORDER_PROBES,
-    "collections.defaultdict.items": _SOLVER_ORDER_PROBES,
+    # The merged dict iterates in a solver-chosen order, not insertion order.
+    "dict.__or__": frozenset({"iter", "reversed", "repr"}),
     # Symbolic sets don't reproduce CPython's hash-table iteration order.
     "frozenset.copy": frozenset({"repr"}),
     "frozenset.symmetric_difference": frozenset({"repr"}),

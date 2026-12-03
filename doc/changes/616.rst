@@ -2,3 +2,5 @@
    symbolic values, such as the result of ``date.timetuple()``.
  * ``repr()`` of a symbolic ``date.isocalendar()`` result now matches
    CPython: ``datetime.IsoCalendarDate(...)``.
+ * Fixed multiplying a symbolic list or tuple by a large integer raising
+   ``RecursionError``.
