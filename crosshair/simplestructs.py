@@ -19,7 +19,7 @@ from typing import (
 )
 
 from crosshair import smt
-from crosshair.core import deep_realize, python_type, realize, smt_for_python_eq
+from crosshair.core import deep_realize, python_type, smt_for_python_eq
 from crosshair.tracers import NoTracing, ResumedTracing, tracing_iter
 from crosshair.util import (
     CrossHairInternal,
@@ -536,31 +536,18 @@ class SeqBase(CrossHairValue):
         raise TypeError(f"unsupported operand type(s) for +")
 
     def __mul__(self, other):
-        return repeat_sequence(self, other)
+        if not isinstance(other, int):
+            raise TypeError("can't multiply by non-int xx")
+        if other <= 0:
+            # A trick to get an empty thing of the same type!:
+            return self[0:0]
+        ret = self
+        for idx in range(1, other):
+            ret = self.__add__(ret)
+        return ret
 
     def __rmul__(self, other):
-        return repeat_sequence(self, other)
-
-
-def repeat_sequence(seq: Any, count: int) -> Any:
-    """
-    Concatenate ``count`` copies of ``seq`` with its ``__add__``, as ``seq * count``.
-
-    Concatenations nest only logarithmically deep in ``count``.
-    """
-    if not isinstance(count, int):
-        raise TypeError("can't multiply sequence by non-int")
-    count = realize(count)
-    if count <= 0:
-        return seq[0:0]
-    repeated, ret = seq, None
-    while True:
-        if count & 1:
-            ret = repeated if ret is None else ret.__add__(repeated)
-        count >>= 1
-        if count == 0:
-            return ret
-        repeated = repeated.__add__(repeated)
+        return self.__mul__(other)
 
 
 class SequenceConcatenation(collections.abc.Sequence, SeqBase):

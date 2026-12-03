@@ -90,6 +90,9 @@ KNOWN_FAILURES = {
     "urllib.parse.unquote_plus": "CrossHairInternal: numeric op on symbolic while not tracing",
     "urllib.parse.urlencode": "[3.10] CrossHairInternal: numeric op on symbolic while not tracing",
     "difflib.ndiff": "SymbolicBool leaks through __bool__ (TypeError in difflib.compare)",
+    # seq * n nests n concatenations; large n exceeds the recursion limit.
+    "list.__mul__": "symbolic list * large int raises RecursionError (Python 3.10-3.12)",
+    "traceback.StackSummary.__mul__": "symbolic list * large int raises RecursionError (Python 3.10-3.12)",
 }
 
 # Container probes (see behavior_compare.probe_container_behavior) on which an
