@@ -7,7 +7,7 @@ import time
 from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
-from threading import Thread
+from threading import Lock, Thread
 from typing import Any, Counter, Dict, List, Optional
 from urllib.parse import unquote, urlparse
 
@@ -22,9 +22,12 @@ from lsprotocol.types import (
     DidChangeTextDocumentParams,
     DidCloseTextDocumentParams,
     DidOpenTextDocumentParams,
+    LogMessageParams,
     Position,
+    PublishDiagnosticsParams,
     Range,
 )
+from lsprotocol.types import MessageType as LspMessageType
 
 try:
     from pygls.lsp.server import LanguageServer  # (v2.x)
@@ -51,7 +54,18 @@ class CrossHairLanguageServer(LanguageServer):
         if hasattr(self, "show_message_log"):
             self.show_message_log(message)
         else:
-            super().window_log_message(message)
+            super().window_log_message(
+                LogMessageParams(type=LspMessageType.Log, message=message)
+            )
+
+    def publish_file_diagnostics(self, uri: str, diagnostics: List[Diagnostic]):
+        # Just for version 1 & 2 compatibility
+        if hasattr(self, "text_document_publish_diagnostics"):
+            self.text_document_publish_diagnostics(
+                PublishDiagnosticsParams(uri=uri, diagnostics=diagnostics)
+            )
+        else:
+            self.publish_diagnostics(uri, diagnostics)
 
     CMD_REGISTER_COMPLETIONS = "registerCompletions"
     CMD_UNREGISTER_COMPLETIONS = "unregisterCompletions"
@@ -98,7 +112,7 @@ def publish_messages(
                 continue
             # TODO: consider server.window_log_message()ing the long description
             diagnostics.append(get_diagnostic(message, doc.lines if doc else []))
-        server.publish_diagnostics(uri, diagnostics)
+        server.publish_file_diagnostics(uri, diagnostics)
         if not diagnostics:
             # After we publish an empty set, it's safe to forget about the file:
             del messages[uri]
@@ -111,6 +125,7 @@ class LocalState:
     active_messages: Dict[str, Optional[Dict[int, AnalysisMessage]]] = field(
         default_factory=lambda: defaultdict(dict)
     )
+    messages_lock: Lock = field(default_factory=Lock)
     should_shutdown: bool = False
 
     def start_loop_thread(self):
@@ -122,6 +137,12 @@ class LocalState:
         self.watcher.shutdown()
         self.loop.join(3.0)  # run_iteration should check the flag 1x / second
 
+    def clear_file_messages(self, uri: str, suppress: bool) -> None:
+        """Clear a file's diagnostics, holding back new ones when `suppress` is set."""
+        with self.messages_lock:
+            self.active_messages[uri] = None if suppress else {}
+            self.server.publish_file_diagnostics(uri, [])
+
     def show_messages(self, messages: List[AnalysisMessage]) -> None:
         by_uri: Dict[str, Dict[int, AnalysisMessage]] = defaultdict(dict)
         for message in messages:
@@ -129,11 +150,12 @@ class LocalState:
             prior = file_messages.get(message.line)
             if prior is None or prior.state < message.state:
                 file_messages[message.line] = message
-        active_messages = self.active_messages
-        for uri in set(active_messages.keys()) | set(by_uri.keys()):
-            if active_messages.get(uri, {}) is not None:
-                active_messages[uri] = by_uri.get(uri, {})
-        publish_messages(active_messages, self.server)
+        with self.messages_lock:
+            active_messages = self.active_messages
+            for uri in set(active_messages.keys()) | set(by_uri.keys()):
+                if active_messages.get(uri, {}) is not None:
+                    active_messages[uri] = by_uri.get(uri, {})
+            publish_messages(active_messages, self.server)
 
     def run_watch_loop(
         self,
@@ -207,29 +229,26 @@ def create_lsp_server(options: AnalysisOptionSet) -> CrossHairLanguageServer:
     ):
         # server.window_log_message("did_change")
         uri = params.text_document.uri
-        getlocalstate(server).active_messages[uri] = None
-        server.publish_diagnostics(uri, [])
+        getlocalstate(server).clear_file_messages(uri, suppress=True)
 
     @crosshair_lsp_server.feature(TEXT_DOCUMENT_DID_CLOSE)
     def did_close(server: CrossHairLanguageServer, params: DidCloseTextDocumentParams):
         # server.window_log_message("did_close")
         uri = params.text_document.uri
-        getlocalstate(server).active_messages[uri] = None
-        server.publish_diagnostics(uri, [])
+        getlocalstate(server).clear_file_messages(uri, suppress=True)
         update_paths(server)
 
     @crosshair_lsp_server.feature(TEXT_DOCUMENT_DID_OPEN)
     def did_open(server: CrossHairLanguageServer, params: DidOpenTextDocumentParams):
         uri = params.text_document.uri
-        getlocalstate(server).active_messages[uri] = {}
+        getlocalstate(server).clear_file_messages(uri, suppress=False)
         update_paths(server)
 
     @crosshair_lsp_server.feature(TEXT_DOCUMENT_DID_SAVE)
     def did_save(server: CrossHairLanguageServer, params: DidOpenTextDocumentParams):
         uri = params.text_document.uri
         update_paths(server)
-        getlocalstate(server).active_messages[uri] = {}
-        server.publish_diagnostics(uri, [])
+        getlocalstate(server).clear_file_messages(uri, suppress=False)
 
     @crosshair_lsp_server.feature(SHUTDOWN)
     def did_shutdown(

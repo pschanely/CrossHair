@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import pytest
 from lsprotocol.types import Diagnostic, DiagnosticSeverity, Position, Range
 
@@ -28,3 +30,25 @@ def test_get_diagnostic():
 
 def test_watch_loop(state: LocalState):
     state.run_watch_loop(max_watch_iterations=1)
+
+
+class RecordingServer:
+    def __init__(self):
+        self.workspace = SimpleNamespace(documents={})
+        self.published = []
+
+    def publish_file_diagnostics(self, uri, diagnostics):
+        self.published.append((uri, [d.message for d in diagnostics]))
+
+
+def test_clear_file_messages():
+    server = RecordingServer()
+    state = LocalState(Watcher([]), server)
+    message = AnalysisMessage(MessageType.POST_FAIL, "fail", "/tmp/foo.py", 2, 0, "")
+    uri = "file:///tmp/foo.py"
+    state.clear_file_messages(uri, suppress=True)
+    state.show_messages([message])
+    assert server.published == [(uri, [])]
+    state.clear_file_messages(uri, suppress=False)
+    state.show_messages([message])
+    assert server.published[-1] == (uri, ["fail"])
