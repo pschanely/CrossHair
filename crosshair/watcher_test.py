@@ -166,8 +166,8 @@ class LateResultPool:
     def submit(self, item, urgent=False):
         self.running.append(self.result_for(item))
 
-    def cancel(self, path):
-        self.running = [r for r in self.running if r.path != path]
+    def cancel(self, paths):
+        self.running = [r for r in self.running if r.path not in paths]
 
     def garden_workers(self):
         pass
@@ -253,9 +253,9 @@ class RecordingPool(LateResultPool):
         super().__init__()
         self.cancelled = []
 
-    def cancel(self, path):
-        self.cancelled.append(path)
-        super().cancel(path)
+    def cancel(self, paths):
+        self.cancelled.append(set(paths))
+        super().cancel(paths)
 
 
 class RecordingWatcher(Watcher):
@@ -300,17 +300,21 @@ def test_invalidate_cancels_running_work(tmp_path: Path):
     watcher.check_changed()
     watcher.submit(tmp_path / "a.py")
     watcher.invalidate(resolved(tmp_path, "a.py"))
-    assert watcher._pool.cancelled == [tmp_path / "a.py"]
+    assert watcher._pool.cancelled == [{tmp_path / "a.py"}]
     assert watcher._files[tmp_path / "a.py"].running  # (resubmitted)
 
 
 def test_file_settles_after_quiet_analyses():
     state = FileState(mtime=0.0, budget=5)
     message = make_message("a.py")
-    assert state.merge(WorkResult(Path("a.py"), 0, Counter(), [message], None))
+    assert state.merge(
+        WorkResult(Path("a.py"), 0, Counter(), [message], None), sys.maxsize
+    )
     for _ in range(3):
         assert not state.settled
-        assert not state.merge(WorkResult(Path("a.py"), 0, Counter(), [message], None))
+        assert not state.merge(
+            WorkResult(Path("a.py"), 0, Counter(), [message], None), sys.maxsize
+        )
     assert state.settled
     assert state.budget == 5 * 2**4
 
@@ -319,7 +323,9 @@ def test_file_settling_resets_on_upgraded_message():
     state = FileState(mtime=0.0, budget=5)
     state.quiet_analyses = 2
     confirmed = make_message("a.py", state=MessageType.CONFIRMED)
-    assert state.merge(WorkResult(Path("a.py"), 0, Counter(), [confirmed], None))
+    assert state.merge(
+        WorkResult(Path("a.py"), 0, Counter(), [confirmed], None), sys.maxsize
+    )
     assert state.quiet_analyses == 0
 
 
@@ -396,9 +402,32 @@ def test_file_without_open_conditions_settles():
     state = FileState(mtime=0.0, budget=5)
     message = make_message("a.py", state=MessageType.CONFIRMED)
     result = WorkResult(Path("a.py"), 0, Counter(), [message], frozenset())
-    state.merge(replace(result, num_open=1))
+    state.merge(replace(result, num_open=1), sys.maxsize)
     assert not state.settled
-    state.merge(replace(result, num_open=0))
+    state.merge(replace(result, num_open=0), sys.maxsize)
     assert state.settled
     state.reset(5)
     assert not state.settled
+
+
+def test_file_settles_at_budget_cap():
+    state = FileState(mtime=0.0, budget=5)
+    for budget, message_text in [(5, "a"), (10, "b"), (12, "c")]:
+        assert not state.settled
+        assert state.budget == budget
+        message = make_message("a.py", text=message_text)
+        message = replace(message, line=len(message_text) + budget)
+        result = WorkResult(Path("a.py"), 0, Counter(), [message], None, num_open=1)
+        assert state.merge(result, 12)
+    assert state.settled
+
+
+@pytest.mark.parametrize(
+    "user_budget,initial,cap",
+    [(None, 5, sys.maxsize), (12, 5, 12), (3, 3, 3), (0, 5, sys.maxsize)],
+)
+def test_user_budget_caps_watch_budget(user_budget, initial, cap):
+    options = AnalysisOptionSet(max_uninteresting_iterations=user_budget)
+    watcher = Watcher([], options)
+    assert watcher.initial_budget() == initial
+    assert watcher.budget_cap() == cap
