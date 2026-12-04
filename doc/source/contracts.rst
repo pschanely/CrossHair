@@ -131,13 +131,16 @@ Type Ctrl-C to stop this command.
                                 icontract  : check icontract contracts (decorator-based)
                                 deal       : check deal contracts (decorator-based)
       --max_uninteresting_iterations INT
-                            Maximum effort to spend on each file.
-                            Each file is analyzed repeatedly, doubling its
-                            max_uninteresting_iterations each time, starting from 5.
-                            Analysis of a file stops once its iterations reach this
-                            value, until the file (or something it imports) changes.
-                            By default (or when zero), effort is unbounded, and a file's
-                            analysis instead stops once it stops finding anything new.
+                            Maximum max_uninteresting_iterations for checking each
+                            condition.
+                            Each file is analyzed repeatedly; each analysis checks the
+                            file's open conditions with double the
+                            max_uninteresting_iterations of the last, starting from 5.
+                            Once that reaches this value, the file is not analyzed again
+                            until it (or something it imports) changes.
+                            By default (or when zero), there is no maximum. Instead, a
+                            file stops being analyzed after 3 analyses in a row find
+                            nothing new, even if some of its conditions remain open.
 
 .. Help ends: crosshair watch --help
 

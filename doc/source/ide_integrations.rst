@@ -41,7 +41,7 @@ as the project. You might also want check whether crosshair is installed in the
 project's python environment before attempting to start the server.
 
 Add ``--max_uninteresting_iterations`` to the command line to limit how much effort
-the server spends on each file.
+the server spends checking each condition.
 
 The server also sends a ``crosshair/status`` notification whenever its progress
 changes. Clients may ignore it, or use it to show whether CrossHair is busy.
@@ -78,11 +78,12 @@ last changed:
   continues. One of:
 
   * ``"no_open_conditions"``: every condition was confirmed or refuted.
-  * ``"budget_cap"``: the effort reached ``--max_uninteresting_iterations``.
-  * ``"quiet"``: several analyses, each with double the effort of the last,
-    found nothing new.
+  * ``"budget_cap"``: ``budget`` reached ``--max_uninteresting_iterations``.
+  * ``"quiet"``: several analyses in a row, each with double the ``budget`` of
+    the last, found nothing new. Open conditions may remain.
 
-* ``budget``: the ``max_uninteresting_iterations`` for the file's next analysis.
+* ``budget``: the ``max_uninteresting_iterations`` for checking each open
+  condition in the file's next analysis.
 * ``analyses`` and ``paths``: how many analyses ran, and the paths they explored.
 * ``openConditions``: conditions that are neither confirmed nor refuted
   (``null`` before the first analysis finishes).
