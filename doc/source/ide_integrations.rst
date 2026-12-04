@@ -40,6 +40,57 @@ the project, it's important to start the LSP server using the same python execut
 as the project. You might also want check whether crosshair is installed in the
 project's python environment before attempting to start the server.
 
+Add ``--max_uninteresting_iterations`` to the command line to limit how much effort
+the server spends checking each condition.
+
+The server also sends a ``crosshair/status`` notification whenever its progress
+changes. Clients may ignore it, or use it to show whether CrossHair is busy.
+Its parameters look like this:
+
+.. code-block:: json
+
+    {
+      "state": "idle",
+      "paths": 12,
+      "files": [
+        {
+          "uri": "file:///project/foo.py",
+          "running": false,
+          "settleReason": "no_open_conditions",
+          "budget": 10,
+          "analyses": 1,
+          "paths": 12,
+          "openConditions": 0,
+          "concludedConditions": 1,
+          "messageCounts": {"POST_FAIL": 1}
+        }
+      ]
+    }
+
+``state`` is ``"analyzing"`` while any file still has work left, and ``"idle"``
+once no further analysis will happen until a file changes.
+``paths`` counts the execution paths explored since the server started.
+Each entry of ``files`` describes an open file since it, or something it imports,
+last changed:
+
+* ``running``: whether the file is being analyzed right now.
+* ``settleReason``: why analysis of the file has stopped, or ``null`` while it
+  continues. One of:
+
+  * ``"no_open_conditions"``: every condition was confirmed or refuted.
+  * ``"budget_cap"``: ``budget`` reached ``--max_uninteresting_iterations``.
+  * ``"quiet"``: several analyses in a row, each with double the ``budget`` of
+    the last, found nothing new. Open conditions may remain.
+
+* ``budget``: the ``max_uninteresting_iterations`` for checking each open
+  condition in the file's next analysis.
+* ``analyses`` and ``paths``: how many analyses ran, and the paths they explored.
+* ``openConditions``: conditions that are neither confirmed nor refuted
+  (``null`` before the first analysis finishes).
+* ``concludedConditions``: conditions that are confirmed or refuted, and so are
+  no longer analyzed.
+* ``messageCounts``: the file's current results, counted by kind.
+
 Integrate by parsing command output
 -----------------------------------
 

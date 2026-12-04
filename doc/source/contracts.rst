@@ -99,6 +99,7 @@ Type Ctrl-C to stop this command.
 
     usage: crosshair watch [-h] [--verbose] [--extra_plugin FILE [FILE ...]]
                            [--unblock EVENT [EVENT ...]] [--analysis_kind KIND]
+                           [--max_uninteresting_iterations INT]
                            TARGET [TARGET ...]
 
     The watch command continuously looks for contract counterexamples.
@@ -129,6 +130,17 @@ Type Ctrl-C to stop this command.
                                 PEP316     : check PEP316 contracts (docstring-based)
                                 icontract  : check icontract contracts (decorator-based)
                                 deal       : check deal contracts (decorator-based)
+      --max_uninteresting_iterations INT
+                            Maximum max_uninteresting_iterations for checking each
+                            condition.
+                            Each file is analyzed repeatedly; each analysis checks the
+                            file's open conditions with double the
+                            max_uninteresting_iterations of the last, starting from 5.
+                            Once that reaches this value, the file is not analyzed again
+                            until it (or something it imports) changes.
+                            By default (or when zero), there is no maximum. Instead, a
+                            file stops being analyzed after 3 analyses in a row find
+                            nothing new, even if some of its conditions remain open.
 
 .. Help ends: crosshair watch --help
 

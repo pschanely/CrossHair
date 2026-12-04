@@ -13,6 +13,7 @@ from crosshair.statespace import AnalysisMessage, MessageType
 from crosshair.test_util import simplefs
 from crosshair.watcher import (
     FileState,
+    SettleReason,
     Watcher,
     WorkItem,
     WorkResult,
@@ -317,7 +318,7 @@ def test_file_settles_after_quiet_analyses():
         assert not state.merge(
             WorkResult(Path("a.py"), 0, Counter(), [message], None), sys.maxsize
         )
-    assert state.settled
+    assert state.settle_reason == SettleReason.QUIET
     assert state.budget == 5 * 2**4
 
 
@@ -407,7 +408,7 @@ def test_file_without_open_conditions_settles():
     state.merge(replace(result, num_open=1), sys.maxsize)
     assert not state.settled
     state.merge(replace(result, num_open=0), sys.maxsize)
-    assert state.settled
+    assert state.settle_reason == SettleReason.NO_OPEN_CONDITIONS
     state.reset(5)
     assert not state.settled
 
@@ -421,7 +422,7 @@ def test_file_settles_at_budget_cap():
         message = replace(message, line=len(message_text) + budget)
         result = WorkResult(Path("a.py"), 0, Counter(), [message], None, num_open=1)
         assert state.merge(result, 12)
-    assert state.settled
+    assert state.settle_reason == SettleReason.BUDGET_CAP
 
 
 @pytest.mark.parametrize(
@@ -433,3 +434,39 @@ def test_user_budget_caps_watch_budget(user_budget, initial, cap):
     watcher = Watcher([], options)
     assert watcher.initial_budget() == initial
     assert watcher.budget_cap() == cap
+
+
+@pytest.mark.parametrize("command", [["watch", "foo.py"], ["server"]])
+def test_max_uninteresting_iterations_option(command):
+    args = command_line_parser().parse_args(
+        command + ["--max_uninteresting_iterations=12"]
+    )
+    options = option_set_from_dict(args.__dict__)
+    assert Watcher([], options).budget_cap() == 12
+
+
+def test_file_status():
+    state = FileState(mtime=0.0, budget=5)
+    confirmed = make_message("a.py", state=MessageType.CONFIRMED)
+    failed = replace(make_message("a.py"), line=2)
+    result = WorkResult(
+        Path("a.py"),
+        0,
+        Counter(num_paths=7),
+        [confirmed, failed],
+        frozenset(),
+        frozenset({("target", 0)}),  # type: ignore
+        num_open=1,
+    )
+    state.merge(result, sys.maxsize)
+    state.merge(replace(result, stats=Counter(num_paths=3)), sys.maxsize)
+    status = state.status(Path("a.py"))
+    assert status.settle_reason is None
+    assert status.budget == 20
+    assert status.num_analyses == 2
+    assert status.num_paths == 10
+    assert status.num_open == 1
+    assert status.num_concluded == 1
+    assert status.message_counts == {MessageType.CONFIRMED: 1, MessageType.POST_FAIL: 1}
+    state.reset(5)
+    assert state.status(Path("a.py")).num_paths == 0

@@ -19,6 +19,7 @@ from lsprotocol.types import (
 from pygls.lsp.client import LanguageClient
 
 from crosshair.lsp_server import (
+    STATUS_NOTIFICATION,
     LocalState,
     create_lsp_server,
     get_diagnostic,
@@ -75,14 +76,20 @@ def test_clear_file_messages(tmp_path):
     assert server.published[-1] == (uri, ["fail"])
 
 
-async def diagnostics_from_server(path, timeout):
+async def analyze_until_idle(path, timeout):
+    """Open `path` in a server; return its diagnostics and its first idle status."""
     client = LanguageClient("test-client", "v1")
-    found = asyncio.get_running_loop().create_future()
+    diagnostics = []
+    idle = asyncio.get_running_loop().create_future()
 
     @client.feature(TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS)
     def on_diagnostics(params):
-        if params.diagnostics and not found.done():
-            found.set_result(params)
+        diagnostics.append(params)
+
+    @client.feature(STATUS_NOTIFICATION)
+    def on_status(params):
+        if params.state == "idle" and params.files and not idle.done():
+            idle.set_result(params)
 
     await client.start_io(sys.executable, "-m", "crosshair", "server")
     try:
@@ -100,14 +107,14 @@ async def diagnostics_from_server(path, timeout):
                 )
             )
         )
-        return await asyncio.wait_for(found, timeout)
+        return diagnostics, await asyncio.wait_for(idle, timeout)
     finally:
         await client.shutdown_async(None)
         client.exit(None)
         await client.stop()
 
 
-def test_server_publishes_diagnostics(tmp_path):
+def test_server_reports_diagnostics_and_status(tmp_path):
     path = tmp_path / "foo.py"
     path.write_text(
         textwrap.dedent(
@@ -118,8 +125,16 @@ def test_server_publishes_diagnostics(tmp_path):
             """
         )
     )
-    params = asyncio.run(diagnostics_from_server(path, timeout=30))
-    assert params.uri == normalize_uri(path.as_uri())
+    diagnostics, status = asyncio.run(analyze_until_idle(path, timeout=30))
+    uri = normalize_uri(path.as_uri())
+    [*_, params] = [p for p in diagnostics if p.diagnostics]
+    assert params.uri == uri
     [diagnostic] = params.diagnostics
     assert diagnostic.severity == DiagnosticSeverity.Error
     assert "false when calling f(3)" in diagnostic.message
+    [file_status] = status.files
+    assert file_status.uri == uri
+    assert file_status.settleReason == "no_open_conditions"
+    assert file_status.concludedConditions == 1
+    assert file_status.paths > 0
+    assert status.paths >= file_status.paths
