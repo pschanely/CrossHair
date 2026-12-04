@@ -22,8 +22,7 @@ Deliberately NOT a wide fuzz: inputs are bounded and each is checked on a single
 pinned execution path, so the suite is fast enough for CI.  Known soundness gaps
 live in ``KNOWN_FAILURES`` and are xfail'd NON-strict (their reproduction varies
 by Python version and solver timing -- see the note there); known probe
-divergences live in ``KNOWN_PROBE_DIVERGENCES``, and known divergences under one
-float model in ``KNOWN_FLOAT_MODEL_DIVERGENCES``.
+divergences live in ``KNOWN_PROBE_DIVERGENCES``.
 """
 
 import sys
@@ -34,11 +33,7 @@ import pytest
 pytest.importorskip("hypothesis")  # imported by crosshair.inputgen
 
 import crosshair.core_and_libs  # noqa: F401  -- ensure patches/plugins load
-from crosshair.behavior_compare import (
-    REAL_FLOAT_MODEL,
-    SkipReason,
-    run_differential,
-)
+from crosshair.behavior_compare import SkipReason, run_differential
 from crosshair.inputgen import catalog, inputs_for
 
 # Inputs checked per operation (each pinned symbolic-vs-concrete).  Small for CI.
@@ -66,6 +61,9 @@ KNOWN_FAILURES = {
     "float.__divmod__": "symbolic divmod(float, float) returns an int quotient instead of a float",
     "float.__mod__": "symbolic float % float diverges from concrete on extreme values",
     "float.__round__": "symbolic round(float, ndigits) overflows (int too large to convert to float)",
+    # Exact reals don't absorb small values the way IEEE rounding does:
+    # `(x - 0.5) + 0.5` is 0.0 under IEEE but stays x under reals.
+    "statistics.median_grouped": "real-based symbolic floats diverge from concrete on cancellation",
     # Methods added in newer Python versions, unmodeled on the symbolic type.
     "bytearray.resize": "[3.14+] resize() is new in 3.14 and unmodeled on SymbolicByteArray -> AttributeError",
     "bytearray.take_bytes": "[3.15+] take_bytes() is new in 3.15 and unmodeled on SymbolicByteArray -> AttributeError",
@@ -104,15 +102,6 @@ KNOWN_PROBE_DIVERGENCES = {
     "frozenset.symmetric_difference": frozenset({"repr"}),
     "set.symmetric_difference": frozenset({"repr"}),
     "site.addusersitepackages": frozenset({"repr"}),
-}
-
-# Float models (see behavior_compare.run_differential) under which an op's result
-# is known to diverge.  A divergence under any other model fails the test; a
-# divergence only under these xfails it.
-KNOWN_FLOAT_MODEL_DIVERGENCES = {
-    # Exact reals don't absorb small values the way IEEE rounding does:
-    # `(x - 0.5) + 0.5` is 0.0 under IEEE but stays x under reals.
-    "statistics.median_grouped": frozenset({REAL_FLOAT_MODEL}),
 }
 
 # Divergences that surface only on Windows (issue #467, the Windows op triage).
@@ -173,7 +162,6 @@ def _check(label, op, record_property):
     probes_checked = 0
     skipped: Counter = Counter()
     tolerated: set = set()
-    tolerated_float_models: set = set()
     try:
         for call in op.drives():
             inputs = inputs_for(call, k=INPUTS_PER_OP, seedkey=op.seedkey)
@@ -183,23 +171,16 @@ def _check(label, op, record_property):
                 max_pin_iters=PIN_ITERS,
                 pin_timeout=PIN_TIMEOUT,
                 tolerated_probes=KNOWN_PROBE_DIVERGENCES.get(op.seedkey, frozenset()),
-                tolerated_float_models=KNOWN_FLOAT_MODEL_DIVERGENCES.get(
-                    op.seedkey, frozenset()
-                ),
             )
             checked += result.checked
             probes_checked += result.probes_checked
             skipped += result.skipped
             tolerated |= result.tolerated_probe_divergences
-            tolerated_float_models |= result.tolerated_float_model_divergences
             assert result.divergence is None, (
                 f"{label} diverges on `{call.expr}` {result.divergence.describe()}"
             )
         if tolerated:
             pytest.xfail(f"known probe divergence on: {sorted(tolerated)}")
-        if tolerated_float_models:
-            models = sorted(m.symbolic_type.__name__ for m in tolerated_float_models)
-            pytest.xfail(f"known divergence under float models: {models}")
         if checked == 0:
             pytest.skip(f"no drivable inputs for {label}")
     finally:

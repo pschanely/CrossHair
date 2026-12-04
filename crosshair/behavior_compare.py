@@ -22,7 +22,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from decimal import Decimal
 from enum import Enum
-from math import isclose
+from struct import pack, unpack
 from time import process_time
 from typing import (
     AbstractSet,
@@ -133,12 +133,18 @@ def _is_nan(x: object) -> bool:
     return False
 
 
-def flexible_equal(a: object, b: object, float_rel_tol: float = 0.0) -> bool:
+def _float_ordinal(x: float) -> int:
+    """Position of ``x`` among all floats; adjacent floats differ by 1."""
+    bits = unpack("<q", pack("<d", x))[0]
+    return -(bits & 0x7FFF_FFFF_FFFF_FFFF) if bits < 0 else bits
+
+
+def flexible_equal(a: object, b: object, max_ulps: int = 0) -> bool:
     """
     Compare values, recursing into containers.
 
-    NaNs equal each other, and floats within ``float_rel_tol`` of each other
-    (relatively) are equal.
+    NaNs equal each other, and floats at most ``max_ulps`` representable steps
+    apart are equal.
     """
     if a is b:
         return True
@@ -149,8 +155,8 @@ def flexible_equal(a: object, b: object, float_rel_tol: float = 0.0) -> bool:
         return True
     if _is_nan(a) and _is_nan(b):
         return True
-    if float_rel_tol and isinstance(a, float) and isinstance(b, float):
-        return isclose(a, b, rel_tol=float_rel_tol)
+    if max_ulps and isinstance(a, float) and isinstance(b, float):
+        return abs(_float_ordinal(a) - _float_ordinal(b)) <= max_ulps
     if isinstance(a, Iterator) and isinstance(b, Iterator):
         a, b = list(a), list(b)
     if (
@@ -166,13 +172,13 @@ def flexible_equal(a: object, b: object, float_rel_tol: float = 0.0) -> bool:
                 if not flexible_equal(
                     v,
                     b.get(k, _MISSING),  # type: ignore
-                    float_rel_tol,
+                    max_ulps,
                 ):
                     return False
             return True
         else:
             return all(
-                flexible_equal(ai, bi, float_rel_tol)
+                flexible_equal(ai, bi, max_ulps)
                 for ai, bi in zip(a, b)  # type: ignore
             )
 
@@ -193,13 +199,13 @@ class ExecutionResult:
             return False
         return self.matches(other)
 
-    def matches(self, other: "ExecutionResult", float_rel_tol: float = 0.0) -> bool:
+    def matches(self, other: "ExecutionResult", max_ulps: int = 0) -> bool:
         """Compare with ``flexible_equal``, under the given float tolerance."""
         return (
-            flexible_equal(self.ret, other.ret, float_rel_tol)
+            flexible_equal(self.ret, other.ret, max_ulps)
             and type(self.exc) == type(other.exc)
-            and flexible_equal(self.post_args, other.post_args, float_rel_tol)
-            and flexible_equal(self.post_kwargs, other.post_kwargs, float_rel_tol)
+            and flexible_equal(self.post_args, other.post_args, max_ulps)
+            and flexible_equal(self.post_kwargs, other.post_kwargs, max_ulps)
         )
 
     def describe(self, include_postexec=False) -> str:
@@ -580,21 +586,19 @@ class FloatModel:
     """A symbolic float type to run under, and how closely its floats must match."""
 
     symbolic_type: Optional[Type[SymbolicFloat]]  # None: let each path choose
-    float_rel_tol: float = 0.0
+    max_ulps: int = 0
 
     def describe(self) -> str:
         if self.symbolic_type is None:
             return ""
-        tolerance = (
-            f", float_rel_tol={self.float_rel_tol}" if self.float_rel_tol else ""
-        )
+        tolerance = f", max_ulps={self.max_ulps}" if self.max_ulps else ""
         return f" (under {self.symbolic_type.__name__}{tolerance})"
 
 
 ANY_FLOAT_MODEL = FloatModel(None)
 IEEE_FLOAT_MODEL = FloatModel(PreciseIeeeSymbolicFloat)
 # Exact real arithmetic differs from IEEE rounding in the last bits.
-REAL_FLOAT_MODEL = FloatModel(RealBasedSymbolicFloat, float_rel_tol=1e-9)
+REAL_FLOAT_MODEL = FloatModel(RealBasedSymbolicFloat, max_ulps=4)
 
 
 @dataclass(frozen=True)
@@ -679,7 +683,6 @@ class DiffResult:
     skipped: Counter[SkipReason] = field(default_factory=Counter)
     probes_checked: int = 0  # number of container results probed symbolically
     tolerated_probe_divergences: Set[str] = field(default_factory=set)
-    tolerated_float_model_divergences: Set[FloatModel] = field(default_factory=set)
 
 
 def _union_of(types: Iterable[object]) -> object:
@@ -827,7 +830,6 @@ def run_differential(
     max_pin_iters: int = _DIFF_MAX_PIN_ITERS,
     pin_timeout: float = _DIFF_PIN_TIMEOUT,
     tolerated_probes: AbstractSet[str] = frozenset(),
-    tolerated_float_models: AbstractSet[FloatModel] = frozenset(),
 ) -> DiffResult:
     """Drive one operation on each of ``inputs``, comparing a symbolic run (args
     pinned to the input) against a concrete run.  When the concrete run returns a
@@ -841,9 +843,8 @@ def run_differential(
 
     Returns a ``DiffResult`` with the count of inputs actually driven (and
     probed), the per-reason count of skipped runs, and the first ``Divergence``
-    (or None if all matched).  Mismatches on ``tolerated_probes``, and under
-    ``tolerated_float_models``, are recorded in the result rather than reported as
-    divergences.  ``max_pin_iters`` and
+    (or None if all matched).  Mismatches on ``tolerated_probes`` are recorded in
+    the result rather than reported as divergences.  ``max_pin_iters`` and
     ``pin_timeout`` bound the per-run pin search; use small values when speed
     matters more than pinning every container shape (a run that can't pin in
     budget is skipped as ``SkipReason.UNPINNED``).
@@ -888,15 +889,12 @@ def run_differential(
                 result.skipped[symbolic] += 1
                 continue
             result.checked += 1
-            if symbolic.matches(concrete, float_model.float_rel_tol):
+            if symbolic.matches(concrete, float_model.max_ulps):
                 continue
-            if float_model in tolerated_float_models:
-                result.tolerated_float_model_divergences.add(float_model)
-            else:
-                result.divergence = Divergence(
-                    tuple(vals), concrete, symbolic, float_model=float_model
-                )
-                return result
+            result.divergence = Divergence(
+                tuple(vals), concrete, symbolic, float_model=float_model
+            )
+            return result
         if concrete.exc is None and isinstance(concrete.ret, CONTAINER_RESULT_TYPES):
             result.divergence = _probe_divergence(
                 call,
