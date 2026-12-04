@@ -41,11 +41,12 @@ class RecordingServer:
         self.published.append((uri, [d.message for d in diagnostics]))
 
 
-def test_clear_file_messages():
+def test_clear_file_messages(tmp_path):
     server = RecordingServer()
     state = LocalState(Watcher([]), server)
-    message = AnalysisMessage(MessageType.POST_FAIL, "fail", "/tmp/foo.py", 2, 0, "")
-    uri = "file:///tmp/foo.py"
+    filename = tmp_path / "foo.py"
+    message = AnalysisMessage(MessageType.POST_FAIL, "fail", str(filename), 2, 0, "")
+    uri = filename.as_uri()
     state.clear_file_messages(uri, suppress=True)
     state.show_messages([message])
     assert server.published == [(uri, [])]
