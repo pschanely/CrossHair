@@ -65,3 +65,34 @@ def test_log():
         space.add(f > 0)
         math.log(i)
         math.log(f)
+
+
+@pytest.mark.skipif(sys.version_info < (3, 12), reason="sumprod is new in 3.12")
+@pytest.mark.parametrize(
+    "p,q",
+    [
+        (
+            [-2.6229075025237076e16, 2.5890419884777833e-42],
+            [-1.1653754856425306e-07, 1.5033765002359543e40],
+        ),
+        ([1.0, 2.0], [3.0]),
+    ],
+)
+def test_sumprod_of_generators_matches_concrete(p, q, space):
+    space.extra(ModelingDirector).global_representations[float] = (
+        PreciseIeeeSymbolicFloat
+    )
+    p_symbolic = [PreciseIeeeSymbolicFloat(f"p{i}") for i in range(len(p))]
+    q_symbolic = [PreciseIeeeSymbolicFloat(f"q{i}") for i in range(len(q))]
+    try:
+        expected = math.sumprod(p, q)
+    except ValueError:
+        expected = ValueError
+    with ResumedTracing():
+        for symbolic, concrete in zip(p_symbolic + q_symbolic, p + q):
+            space.add(symbolic == concrete)
+        try:
+            actual = math.sumprod((x for x in p_symbolic), (x for x in q_symbolic))
+        except ValueError:
+            actual = ValueError
+    assert actual == expected

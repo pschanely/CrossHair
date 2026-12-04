@@ -3,7 +3,7 @@ import sys
 from numbers import Real
 
 from crosshair import NoTracing, register_patch, smt
-from crosshair.core import with_realized_args
+from crosshair.core import deep_realize, with_realized_args
 from crosshair.libimpl.builtinslib import (
     PreciseIeeeSymbolicFloat,
     RealBasedSymbolicFloat,
@@ -48,6 +48,10 @@ def _copysign(x, y):
             return type(x)(smt.ite(invert.var, negated.var, x.var))
         with ResumedTracing():
             return -x if invert else x
+
+
+def _sumprod(p, q):
+    return math.sumprod(map(deep_realize, p), map(deep_realize, q))
 
 
 def _gcd(a=0, b=0):
@@ -148,9 +152,6 @@ if sys.version_info >= (3, 11):
         ]
     )
 
-if sys.version_info >= (3, 12):
-    _FUNCTIONS_WITH_REALIZATION.append("sumprod")
-
 
 def make_registrations():
     register_patch(math.copysign, _copysign)
@@ -158,6 +159,8 @@ def make_registrations():
     register_patch(math.isfinite, _isfinite)
     register_patch(math.isnan, _isnan)
     register_patch(math.isinf, _isinf)
+    if sys.version_info >= (3, 12):
+        register_patch(math.sumprod, _sumprod)
     for fn_name in _FUNCTIONS_WITH_REALIZATION:
         fn = getattr(math, fn_name)
         register_patch(

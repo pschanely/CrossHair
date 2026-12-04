@@ -22,6 +22,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from decimal import Decimal
 from enum import Enum
+from struct import pack, unpack
 from time import process_time
 from typing import (
     AbstractSet,
@@ -38,6 +39,7 @@ from typing import (
     Sequence,
     Set,
     Tuple,
+    Type,
     Union,
 )
 
@@ -47,6 +49,12 @@ from crosshair.core import (
     pin_to,
     proxy_for_type,
     suspected_proxy_intolerance_exception,
+)
+from crosshair.libimpl.builtinslib import (
+    ModelingDirector,
+    PreciseIeeeSymbolicFloat,
+    RealBasedSymbolicFloat,
+    SymbolicFloat,
 )
 from crosshair.statespace import (
     CallAnalysis,
@@ -125,7 +133,19 @@ def _is_nan(x: object) -> bool:
     return False
 
 
-def flexible_equal(a: object, b: object) -> bool:
+def _float_ordinal(x: float) -> int:
+    """Position of ``x`` among all floats; adjacent floats differ by 1."""
+    bits = unpack("<q", pack("<d", x))[0]
+    return -(bits & 0x7FFF_FFFF_FFFF_FFFF) if bits < 0 else bits
+
+
+def flexible_equal(a: object, b: object, max_ulps: int = 0) -> bool:
+    """
+    Compare values, recursing into containers.
+
+    NaNs equal each other, and floats (or complex components) at most ``max_ulps``
+    representable steps apart are equal.
+    """
     if a is b:
         return True
     if a is UNREALIZABLE or b is UNREALIZABLE:
@@ -135,6 +155,12 @@ def flexible_equal(a: object, b: object) -> bool:
         return True
     if _is_nan(a) and _is_nan(b):
         return True
+    if max_ulps and isinstance(a, float) and isinstance(b, float):
+        return abs(_float_ordinal(a) - _float_ordinal(b)) <= max_ulps
+    if max_ulps and isinstance(a, complex) and isinstance(b, complex):
+        return flexible_equal(a.real, b.real, max_ulps) and flexible_equal(
+            a.imag, b.imag, max_ulps
+        )
     if isinstance(a, Iterator) and isinstance(b, Iterator):
         a, b = list(a), list(b)
     if (
@@ -147,11 +173,18 @@ def flexible_equal(a: object, b: object) -> bool:
             return False
         if isinstance(a, Mapping):
             for k, v in a.items():
-                if not flexible_equal(v, b.get(k, _MISSING)):  # type: ignore
+                if not flexible_equal(
+                    v,
+                    b.get(k, _MISSING),  # type: ignore
+                    max_ulps,
+                ):
                     return False
             return True
         else:
-            return all(flexible_equal(ai, bi) for ai, bi in zip(a, b))  # type: ignore
+            return all(
+                flexible_equal(ai, bi, max_ulps)
+                for ai, bi in zip(a, b)  # type: ignore
+            )
 
     return a == b
 
@@ -168,11 +201,15 @@ class ExecutionResult:
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, ExecutionResult):
             return False
+        return self.matches(other)
+
+    def matches(self, other: "ExecutionResult", max_ulps: int = 0) -> bool:
+        """Compare with ``flexible_equal``, under the given float tolerance."""
         return (
-            flexible_equal(self.ret, other.ret)
+            flexible_equal(self.ret, other.ret, max_ulps)
             and type(self.exc) == type(other.exc)
-            and flexible_equal(self.post_args, other.post_args)
-            and flexible_equal(self.post_kwargs, other.post_kwargs)
+            and flexible_equal(self.post_args, other.post_args, max_ulps)
+            and flexible_equal(self.post_kwargs, other.post_kwargs, max_ulps)
         )
 
     def describe(self, include_postexec=False) -> str:
@@ -282,24 +319,37 @@ def summarize_execution(
     return ExecutionResult(ret, exc, tbstr, args, kwargs)
 
 
+def _children(value: object) -> Iterable[object]:
+    """The keys, values, or items of a builtin container; empty for anything else."""
+    if isinstance(value, Mapping):
+        return [*value.keys(), *value.values()]
+    if isinstance(value, (list, tuple, AbcSet)):
+        return value
+    if isinstance(value, IterableResult):
+        return value.values
+    return ()
+
+
 def _crosshair_types_within(value: object, depth: int = 0) -> Set[str]:
     """Name the CrossHair value types found in (possibly nested) builtin containers."""
     with NoTracing():
         if isinstance(value, CrossHairValue):
             return {name_of_type(type(value))}
-        if isinstance(value, Mapping):
-            children: Iterable = [*value.keys(), *value.values()]
-        elif isinstance(value, (list, tuple, AbcSet)):
-            children = value
-        elif isinstance(value, IterableResult):
-            children = value.values
-        else:
-            return set()
         if depth >= 4:
             return set()
         return set().union(
-            *(_crosshair_types_within(child, depth + 1) for child in children)
+            *(_crosshair_types_within(child, depth + 1) for child in _children(value))
         )
+
+
+def _contains_float(value: object, depth: int = 0) -> bool:
+    """Whether a float or complex appears in ``value`` or its (possibly nested)
+    containers."""
+    if isinstance(value, (float, complex)):
+        return True
+    if depth >= 4:
+        return False
+    return any(_contains_float(child, depth + 1) for child in _children(value))
 
 
 @dataclass
@@ -537,6 +587,26 @@ _DIFF_PIN_TIMEOUT = 10.0
 
 
 @dataclass(frozen=True)
+class FloatModel:
+    """A symbolic float type to run under, and how closely its floats must match."""
+
+    symbolic_type: Optional[Type[SymbolicFloat]]  # None: let each path choose
+    max_ulps: int = 0
+
+    def describe(self) -> str:
+        if self.symbolic_type is None:
+            return ""
+        tolerance = f", max_ulps={self.max_ulps}" if self.max_ulps else ""
+        return f" (under {self.symbolic_type.__name__}{tolerance})"
+
+
+ANY_FLOAT_MODEL = FloatModel(None)
+IEEE_FLOAT_MODEL = FloatModel(PreciseIeeeSymbolicFloat)
+# Exact real arithmetic differs from IEEE rounding in the last bits.
+REAL_FLOAT_MODEL = FloatModel(RealBasedSymbolicFloat, max_ulps=4)
+
+
+@dataclass(frozen=True)
 class CallSpec:
     """How to call one operation.
 
@@ -587,15 +657,19 @@ class Divergence:
     concrete: ExecutionResult
     symbolic: ExecutionResult
     probes: Tuple[str, ...] = ()
+    float_model: FloatModel = ANY_FLOAT_MODEL
 
     def describe(self) -> str:
         if not self.probes:
             return (
-                f"on {self.args!r}:\n"
+                f"on {self.args!r}{self.float_model.describe()}:\n"
                 f"  concrete: {self.concrete.describe(include_postexec=True)}\n"
                 f"  symbolic: {self.symbolic.describe(include_postexec=True)}"
             )
-        header = f"on {self.args!r}, the unrealized result behaves differently"
+        header = (
+            f"on {self.args!r}{self.float_model.describe()},"
+            " the unrealized result behaves differently"
+        )
         if self.symbolic.exc is not None:
             return f"{header}; probing it raised {self.symbolic.describe()}"
         symbolic, concrete = self.symbolic.ret, self.concrete.ret
@@ -607,7 +681,9 @@ class Divergence:
 
 @dataclass
 class DiffResult:
-    checked: int  # number of inputs actually driven (pinned + run) symbolically
+    # Number of symbolic runs (pinned + compared); an input involving floats is run
+    # once per float model:
+    checked: int
     divergence: Optional[Divergence]  # first symbolic-vs-concrete mismatch, if any
     skipped: Counter[SkipReason] = field(default_factory=Counter)
     probes_checked: int = 0  # number of container results probed symbolically
@@ -648,11 +724,12 @@ def run_symbolic_pinned(
     concrete_vals: Sequence[object],
     max_pin_iters: int = _DIFF_MAX_PIN_ITERS,
     pin_timeout: float = _DIFF_PIN_TIMEOUT,
+    float_model: FloatModel = ANY_FLOAT_MODEL,
 ) -> Union[ExecutionResult, SkipReason]:
     """Run ``applier(*symbolic)`` with each symbolic arg pinned to its concrete
     value; return the ExecutionResult, or the ``SkipReason`` it could not be
     obtained.  ``pin_timeout`` caps each pin-and-run attempt (in process-time
-    seconds)."""
+    seconds).  Symbolic floats use ``float_model``'s symbolic type, if any."""
     search_root = RootNode()
     with COMPOSITE_TRACER, NoTracing():
         for _itr in range(1, max_pin_iters + 1):
@@ -661,6 +738,11 @@ def run_symbolic_pinned(
             )
             try:
                 with Patched(), StateSpaceContext(space):
+                    if float_model.symbolic_type is not None:
+                        director = space.extra(ModelingDirector)
+                        director.global_representations[float] = (
+                            float_model.symbolic_type
+                        )
                     proxies = {
                         n: proxy_for_type(_proxy_type(v), n)
                         for n, v in zip(arg_names, concrete_vals)
@@ -705,6 +787,7 @@ def _probe_divergence(
     concrete: ExecutionResult,
     max_pin_iters: int,
     pin_timeout: float,
+    float_model: FloatModel,
     tolerated_probes: AbstractSet[str],
     result: DiffResult,
 ) -> Optional[Divergence]:
@@ -722,7 +805,7 @@ def _probe_divergence(
         result.skipped[SkipReason.NONDETERMINISTIC] += 1
         return None
     symbolic_probes = run_symbolic_pinned(
-        probe_applier, call.arg_names, vals, max_pin_iters, pin_timeout
+        probe_applier, call.arg_names, vals, max_pin_iters, pin_timeout, float_model
     )
     if isinstance(symbolic_probes, SkipReason):
         result.skipped[symbolic_probes] += 1
@@ -731,7 +814,7 @@ def _probe_divergence(
     expected: Dict[str, object] = concrete_probes.ret  # type: ignore
     if symbolic_probes.exc is not None:
         return Divergence(
-            tuple(vals), concrete_probes, symbolic_probes, tuple(expected)
+            tuple(vals), concrete_probes, symbolic_probes, tuple(expected), float_model
         )
     actual: Dict[str, object] = symbolic_probes.ret  # type: ignore
     diverging = [p for p, outcome in expected.items() if actual.get(p) != outcome]
@@ -741,7 +824,9 @@ def _probe_divergence(
     untolerated = tuple(p for p in diverging if p not in tolerated_probes)
     if not untolerated:
         return None
-    return Divergence(tuple(vals), concrete_probes, symbolic_probes, untolerated)
+    return Divergence(
+        tuple(vals), concrete_probes, symbolic_probes, untolerated, float_model
+    )
 
 
 def run_differential(
@@ -755,6 +840,11 @@ def run_differential(
     pinned to the input) against a concrete run.  When the concrete run returns a
     container, a second symbolic run also compares how the unrealized result
     behaves (``probe_container_behavior``).
+
+    When floats (or complex numbers) appear in the input or the concrete result,
+    the symbolic run happens under each float model: exactly matching under IEEE
+    semantics, and within a few ULPs under real-number semantics.  Container probes
+    run under IEEE semantics only.
 
     Returns a ``DiffResult`` with the count of inputs actually driven (and
     probed), the per-reason count of skipped runs, and the first ``Divergence``
@@ -792,15 +882,25 @@ def run_differential(
             # reimpl).  The support map greys these too.
             result.skipped[SkipReason.OPAQUE] += 1
             continue
-        symbolic = run_symbolic_pinned(
-            applier, call.arg_names, vals, max_pin_iters, pin_timeout
-        )
-        if isinstance(symbolic, SkipReason):
-            result.skipped[symbolic] += 1
-            continue
-        result.checked += 1
-        if concrete != symbolic:
-            result.divergence = Divergence(tuple(vals), concrete, symbolic)
+        if _contains_float((vals, concrete.ret)):
+            float_models: Tuple[FloatModel, ...] = (IEEE_FLOAT_MODEL, REAL_FLOAT_MODEL)
+            probe_model = IEEE_FLOAT_MODEL
+        else:
+            float_models = (ANY_FLOAT_MODEL,)
+            probe_model = ANY_FLOAT_MODEL
+        for float_model in float_models:
+            symbolic = run_symbolic_pinned(
+                applier, call.arg_names, vals, max_pin_iters, pin_timeout, float_model
+            )
+            if isinstance(symbolic, SkipReason):
+                result.skipped[symbolic] += 1
+                continue
+            result.checked += 1
+            if symbolic.matches(concrete, float_model.max_ulps):
+                continue
+            result.divergence = Divergence(
+                tuple(vals), concrete, symbolic, float_model=float_model
+            )
             return result
         if concrete.exc is None and isinstance(concrete.ret, CONTAINER_RESULT_TYPES):
             result.divergence = _probe_divergence(
@@ -809,6 +909,7 @@ def run_differential(
                 concrete,
                 max_pin_iters,
                 pin_timeout,
+                probe_model,
                 tolerated_probes,
                 result,
             )

@@ -2,10 +2,13 @@ import ipaddress
 import itertools
 from collections import Counter
 from copy import deepcopy
+from math import inf, nextafter
 
 import pytest
 
 from crosshair.behavior_compare import (
+    IEEE_FLOAT_MODEL,
+    REAL_FLOAT_MODEL,
     UNREALIZABLE,
     CallSpec,
     SkipReason,
@@ -101,6 +104,16 @@ def test_safe_deep_realize_returns_sentinel_on_failure():
             raise RuntimeError("nope")
 
     assert safe_deep_realize(Stubborn()) is UNREALIZABLE
+
+
+def test_flexible_equal_with_float_tolerance():
+    assert not flexible_equal(0.1 + 0.2, 0.3)
+    assert flexible_equal(0.1 + 0.2, 0.3, max_ulps=1)
+    assert flexible_equal({"k": [0.1 + 0.2]}, {"k": [0.3]}, max_ulps=1)
+    assert not flexible_equal(1.0, nextafter(nextafter(1.0, 2.0), 2.0), max_ulps=1)
+    assert flexible_equal(-5e-324, 5e-324, max_ulps=2)
+    assert flexible_equal(complex(0.1 + 0.2, 1), complex(0.3, 1), max_ulps=1)
+    assert not flexible_equal(complex(0.1 + 0.2, 1), complex(0.3, 1))
 
 
 def test_flexible_equal_treats_unrealizable_as_equal():
@@ -289,3 +302,52 @@ def test_run_differential_probes_container_results():
     assert result.checked == 1
     assert result.probes_checked == 1
     assert result.tolerated_probe_divergences == set()
+
+
+def _pinned_with_float_error(diverging_model):
+    """A ``run_symbolic_pinned`` stand-in: runs concretely, nudging float results
+    under ``diverging_model``."""
+
+    def fake(applier, arg_names, vals, max_pin_iters, pin_timeout, float_model):
+        result = summarize_execution(applier, deepcopy(list(vals)), detach_path=False)
+        if float_model == diverging_model:
+            result.ret = nextafter(result.ret, inf)
+        return result
+
+    return fake
+
+
+_ADD_FLOAT = CallSpec(float.__add__, "a + 0.1", ("a",), {}, 0)
+
+
+def test_run_differential_runs_floats_under_each_model():
+    result = run_differential(_ADD_FLOAT, [(0.2,)])
+    assert result.divergence is None
+    assert result.checked == 2
+
+
+def test_run_differential_runs_complex_results_under_each_model():
+    make_complex = CallSpec(complex, "complex(a, 1)", ("a",), {}, 0)
+    result = run_differential(make_complex, [(2,)])
+    assert result.divergence is None
+    assert result.checked == 2
+
+
+@pytest.mark.parametrize(
+    "diverging_model,diverges",
+    [(IEEE_FLOAT_MODEL, True), (REAL_FLOAT_MODEL, False)],
+)
+def test_run_differential_float_tolerance_by_model(
+    monkeypatch, diverging_model, diverges
+):
+    from crosshair import behavior_compare
+
+    monkeypatch.setattr(
+        behavior_compare,
+        "run_symbolic_pinned",
+        _pinned_with_float_error(diverging_model),
+    )
+    result = run_differential(_ADD_FLOAT, [(0.2,)])
+    assert (result.divergence is not None) == diverges
+    if diverges:
+        assert "PreciseIeeeSymbolicFloat" in result.divergence.describe()

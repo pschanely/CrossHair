@@ -7,8 +7,10 @@ operation symbolically, and assert the outcome -- return value, exception type,
 and any in-place mutation -- matches running the same operation concretely.  When
 the concrete result is a container, a second pinned run also probes the
 *unrealized* symbolic result (iteration, repr, equality and arithmetic against
-builtin containers, ...) and asserts it behaves like the concrete one.  A
-divergence is a soundness bug in CrossHair's model of that operation.
+builtin containers, ...) and asserts it behaves like the concrete one.  When
+floats are involved, the symbolic run happens once under each float model: IEEE
+results must match exactly, and real-number results must match within a few ULPs.
+A divergence is a soundness bug in CrossHair's model of that operation.
 
 This is the thorough form of the support matrix's "black" check (see
 ``crosshair/tools/measure_support.py``): "black" detects the cheap proxy
@@ -59,15 +61,9 @@ KNOWN_FAILURES = {
     "float.__divmod__": "symbolic divmod(float, float) returns an int quotient instead of a float",
     "float.__mod__": "symbolic float % float diverges from concrete on extreme values",
     "float.__round__": "symbolic round(float, ndigits) overflows (int too large to convert to float)",
-    "colorsys.hls_to_rgb": "symbolic float arithmetic diverges from concrete",
-    "colorsys.hsv_to_rgb": "symbolic float arithmetic diverges from concrete",
-    "colorsys.rgb_to_yiq": "symbolic float arithmetic diverges from concrete",
-    # The unrealized (exact real) result compares unequal to the float it realizes to.
-    "colorsys.rgb_to_hls": "unrealized float result != its realized value on extreme inputs",
-    "colorsys.rgb_to_hsv": "unrealized float result != its realized value on extreme inputs",
-    "statistics.median_grouped": "symbolic float arithmetic diverges from concrete",
-    "statistics.covariance": "symbolic float arithmetic diverges from concrete (timing-dependent)",
-    "statistics.fmean": "symbolic float arithmetic diverges from concrete (timing-dependent)",
+    # Exact reals don't absorb small values the way IEEE rounding does:
+    # `(x - 0.5) + 0.5` is 0.0 under IEEE but stays x under reals.
+    "statistics.median_grouped": "real-based symbolic floats diverge from concrete on cancellation",
     # Methods added in newer Python versions, unmodeled on the symbolic type.
     "bytearray.resize": "[3.14+] resize() is new in 3.14 and unmodeled on SymbolicByteArray -> AttributeError",
     "bytearray.take_bytes": "[3.15+] take_bytes() is new in 3.15 and unmodeled on SymbolicByteArray -> AttributeError",
