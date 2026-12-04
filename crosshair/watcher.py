@@ -237,30 +237,33 @@ class Pool:
             workers.append(thread)
             thread.start()
 
-    def _stop_worker(self, worker: PoolWorkerShell) -> None:
-        if worker.is_alive() and worker.proc is not None:
-            worker.proc.terminate()
+    def _stop_workers(self, workers: List[PoolWorkerShell]) -> None:
+        procs = [
+            (w, proc) for w in workers if w.is_alive() and (proc := w.proc) is not None
+        ]
+        for _, proc in procs:
+            proc.terminate()
+        if procs:
             time.sleep(0.5)
+        for worker, proc in procs:
             if worker.is_alive():
-                worker.proc.kill()
+                proc.kill()
                 worker.join()
 
     def _prune_workers(self, curtime: float) -> None:
-        for worker in self._workers:
-            if curtime > worker.input_item.deadline:
-                debug("Killing worker over deadline", worker)
-                self._stop_worker(worker)
+        expired = [w for w in self._workers if curtime > w.input_item.deadline]
+        if expired:
+            debug("Killing workers over deadline", expired)
+            self._stop_workers(expired)
         self._workers = [w for w in self._workers if w.is_alive()]
 
     def terminate(self) -> None:
         self._prune_workers(float("+inf"))
         self._work = []
 
-    def cancel(self, path: Path) -> None:
-        self._work = [item for item in self._work if item.path != path]
-        for worker in self._workers:
-            if worker.input_item.path == path:
-                self._stop_worker(worker)
+    def cancel(self, paths: Set[Path]) -> None:
+        self._work = [item for item in self._work if item.path not in paths]
+        self._stop_workers([w for w in self._workers if w.input_item.path in paths])
         self._workers = [w for w in self._workers if w.is_alive()]
 
     def garden_workers(self) -> None:
@@ -299,13 +302,18 @@ class FileState:
     deps: Optional[FrozenSet[Path]] = None
     running: bool = False
     quiet_analyses: int = 0
+    reached_budget_cap: bool = False
     num_open: Optional[int] = None
     concluded: Set[ConditionKey] = field(default_factory=set)
     messages: Dict[Tuple[str, int], AnalysisMessage] = field(default_factory=dict)
 
     @property
     def settled(self) -> bool:
-        return self.num_open == 0 or self.quiet_analyses >= _QUIET_ANALYSES_TO_SETTLE
+        return (
+            self.num_open == 0
+            or self.reached_budget_cap
+            or self.quiet_analyses >= _QUIET_ANALYSES_TO_SETTLE
+        )
 
     def depends_on_any(self, resolved_paths: Set[Path]) -> bool:
         return self.deps is None or not self.deps.isdisjoint(resolved_paths)
@@ -315,17 +323,19 @@ class FileState:
         self.budget = budget
         self.running = False
         self.quiet_analyses = 0
+        self.reached_budget_cap = False
         self.num_open = None
         self.concluded.clear()
         self.messages.clear()
 
-    def merge(self, result: WorkResult) -> bool:
+    def merge(self, result: WorkResult, budget_cap: int) -> bool:
         """Record a finished analysis and return whether it reported anything new."""
         self.running = False
         self.deps = result.deps
         self.num_open = result.num_open
         self.concluded |= result.concluded
-        self.budget = min(self.budget * 2, sys.maxsize)
+        self.reached_budget_cap = self.budget >= budget_cap
+        self.budget = min(self.budget * 2, budget_cap)
         any_new = False
         for message in result.messages:
             key = (message.filename, message.line)
@@ -374,8 +384,19 @@ class Watcher:
     def startpool(self) -> Pool:
         return Pool(multiprocessing.cpu_count() - 1)
 
-    def initial_budget(self) -> int:
+    def budget_cap(self) -> int:
+        """The user's max_uninteresting_iterations, or sys.maxsize when unset."""
+        if self._options.max_uninteresting_iterations is None:
+            return sys.maxsize
         return DEFAULT_OPTIONS.overlay(self._options).get_max_uninteresting_iterations()
+
+    def initial_budget(self) -> int:
+        default_options = DEFAULT_OPTIONS.overlay(self._options).overlay(
+            max_uninteresting_iterations=sys.maxsize
+        )
+        return min(
+            default_options.get_max_uninteresting_iterations(), self.budget_cap()
+        )
 
     def submit(self, path: Path, urgent: bool = False) -> None:
         state = self._files[path]
@@ -423,7 +444,7 @@ class Watcher:
             if result is not None:
                 state = self._files.get(result.path)
                 if state is not None and state.generation == result.generation:
-                    changed |= state.merge(result)
+                    changed |= state.merge(result, self.budget_cap())
                 yield (result.stats, self.current_messages() if changed else None)
             elif changed:
                 yield (Counter(), self.current_messages())
@@ -450,16 +471,19 @@ class Watcher:
 
         Return whether any messages were discarded.
         """
+        invalidated = {
+            path
+            for path, state in self._files.items()
+            if path.resolve() in resolved_paths or state.depends_on_any(resolved_paths)
+        }
+        if not invalidated:
+            return False
+        debug("Invalidating", invalidated)
+        self._pool.cancel({p for p in invalidated if self._files[p].running})
         discarded_messages = False
         budget = self.initial_budget()
-        for path, state in self._files.items():
-            if path.resolve() not in resolved_paths and not state.depends_on_any(
-                resolved_paths
-            ):
-                continue
-            debug("Invalidating", path)
-            if state.running:
-                self._pool.cancel(path)
+        for path in invalidated:
+            state = self._files[path]
             discarded_messages |= bool(state.messages)
             state.reset(budget)
             self.submit(path, urgent=True)
@@ -483,8 +507,10 @@ class Watcher:
             else:
                 continue
             changed.add(curfile)
+        running_deleted = {p for p in unchecked if self._files[p].running}
+        if running_deleted:
+            self._pool.cancel(running_deleted)
         for delfile in unchecked:
-            if self._files.pop(delfile).running:
-                self._pool.cancel(delfile)
+            del self._files[delfile]
             changed.add(delfile)
         return changed
