@@ -112,6 +112,8 @@ def test_flexible_equal_with_float_tolerance():
     assert flexible_equal({"k": [0.1 + 0.2]}, {"k": [0.3]}, max_ulps=1)
     assert not flexible_equal(1.0, nextafter(nextafter(1.0, 2.0), 2.0), max_ulps=1)
     assert flexible_equal(-5e-324, 5e-324, max_ulps=2)
+    assert flexible_equal(complex(0.1 + 0.2, 1), complex(0.3, 1), max_ulps=1)
+    assert not flexible_equal(complex(0.1 + 0.2, 1), complex(0.3, 1))
 
 
 def test_flexible_equal_treats_unrealizable_as_equal():
@@ -320,6 +322,13 @@ _ADD_FLOAT = CallSpec(float.__add__, "a + 0.1", ("a",), {}, 0)
 
 def test_run_differential_runs_floats_under_each_model():
     result = run_differential(_ADD_FLOAT, [(0.2,)])
+    assert result.divergence is None
+    assert result.checked == 2
+
+
+def test_run_differential_runs_complex_results_under_each_model():
+    make_complex = CallSpec(complex, "complex(a, 1)", ("a",), {}, 0)
+    result = run_differential(make_complex, [(2,)])
     assert result.divergence is None
     assert result.checked == 2
 

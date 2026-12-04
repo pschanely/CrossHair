@@ -143,8 +143,8 @@ def flexible_equal(a: object, b: object, max_ulps: int = 0) -> bool:
     """
     Compare values, recursing into containers.
 
-    NaNs equal each other, and floats at most ``max_ulps`` representable steps
-    apart are equal.
+    NaNs equal each other, and floats (or complex components) at most ``max_ulps``
+    representable steps apart are equal.
     """
     if a is b:
         return True
@@ -157,6 +157,10 @@ def flexible_equal(a: object, b: object, max_ulps: int = 0) -> bool:
         return True
     if max_ulps and isinstance(a, float) and isinstance(b, float):
         return abs(_float_ordinal(a) - _float_ordinal(b)) <= max_ulps
+    if max_ulps and isinstance(a, complex) and isinstance(b, complex):
+        return flexible_equal(a.real, b.real, max_ulps) and flexible_equal(
+            a.imag, b.imag, max_ulps
+        )
     if isinstance(a, Iterator) and isinstance(b, Iterator):
         a, b = list(a), list(b)
     if (
@@ -339,8 +343,9 @@ def _crosshair_types_within(value: object, depth: int = 0) -> Set[str]:
 
 
 def _contains_float(value: object, depth: int = 0) -> bool:
-    """Whether a float appears in ``value`` or its (possibly nested) containers."""
-    if isinstance(value, float):
+    """Whether a float or complex appears in ``value`` or its (possibly nested)
+    containers."""
+    if isinstance(value, (float, complex)):
         return True
     if depth >= 4:
         return False
@@ -836,10 +841,10 @@ def run_differential(
     container, a second symbolic run also compares how the unrealized result
     behaves (``probe_container_behavior``).
 
-    When floats appear in the input or the concrete result, the symbolic run happens
-    under each float model: exactly matching under IEEE semantics, and within a few
-    ULPs under real-number semantics.  Container probes run under IEEE semantics
-    only.
+    When floats (or complex numbers) appear in the input or the concrete result,
+    the symbolic run happens under each float model: exactly matching under IEEE
+    semantics, and within a few ULPs under real-number semantics.  Container probes
+    run under IEEE semantics only.
 
     Returns a ``DiffResult`` with the count of inputs actually driven (and
     probed), the per-reason count of skipped runs, and the first ``Divergence``
@@ -879,8 +884,10 @@ def run_differential(
             continue
         if _contains_float((vals, concrete.ret)):
             float_models: Tuple[FloatModel, ...] = (IEEE_FLOAT_MODEL, REAL_FLOAT_MODEL)
+            probe_model = IEEE_FLOAT_MODEL
         else:
             float_models = (ANY_FLOAT_MODEL,)
+            probe_model = ANY_FLOAT_MODEL
         for float_model in float_models:
             symbolic = run_symbolic_pinned(
                 applier, call.arg_names, vals, max_pin_iters, pin_timeout, float_model
@@ -902,7 +909,7 @@ def run_differential(
                 concrete,
                 max_pin_iters,
                 pin_timeout,
-                float_models[0],
+                probe_model,
                 tolerated_probes,
                 result,
             )

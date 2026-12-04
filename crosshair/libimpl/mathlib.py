@@ -3,7 +3,7 @@ import sys
 from numbers import Real
 
 from crosshair import NoTracing, register_patch, smt
-from crosshair.core import realize, with_realized_args
+from crosshair.core import deep_realize, with_realized_args
 from crosshair.libimpl.builtinslib import (
     PreciseIeeeSymbolicFloat,
     RealBasedSymbolicFloat,
@@ -51,7 +51,7 @@ def _copysign(x, y):
 
 
 def _sumprod(p, q):
-    return math.sumprod(map(realize, p), map(realize, q))
+    return math.sumprod(map(deep_realize, p), map(deep_realize, q))
 
 
 def _gcd(a=0, b=0):
