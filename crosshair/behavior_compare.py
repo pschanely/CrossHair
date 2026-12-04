@@ -837,9 +837,9 @@ def run_differential(
     behaves (``probe_container_behavior``).
 
     When floats appear in the input or the concrete result, the symbolic run happens
-    under each float model: exactly matching under IEEE semantics, and within a
-    relative tolerance under real-number semantics.  Container probes run under
-    IEEE semantics only.
+    under each float model: exactly matching under IEEE semantics, and within a few
+    ULPs under real-number semantics.  Container probes run under IEEE semantics
+    only.
 
     Returns a ``DiffResult`` with the count of inputs actually driven (and
     probed), the per-reason count of skipped runs, and the first ``Divergence``

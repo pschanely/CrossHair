@@ -9,8 +9,8 @@ the concrete result is a container, a second pinned run also probes the
 *unrealized* symbolic result (iteration, repr, equality and arithmetic against
 builtin containers, ...) and asserts it behaves like the concrete one.  When
 floats are involved, the symbolic run happens once under each float model: IEEE
-results must match exactly, and real-number results must match within a relative
-tolerance.  A divergence is a soundness bug in CrossHair's model of that operation.
+results must match exactly, and real-number results must match within a few ULPs.
+A divergence is a soundness bug in CrossHair's model of that operation.
 
 This is the thorough form of the support matrix's "black" check (see
 ``crosshair/tools/measure_support.py``): "black" detects the cheap proxy
