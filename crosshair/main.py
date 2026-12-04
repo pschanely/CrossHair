@@ -421,6 +421,21 @@ def command_line_parser() -> argparse.ArgumentParser:
                 deal       : check deal contracts (decorator-based)
             """),
         )
+    for subparser in (watch_parser, lsp_server_parser):
+        subparser.add_argument(
+            "--max_uninteresting_iterations",
+            type=int,
+            metavar="INT",
+            help=textwrap.dedent("""\
+            Maximum effort to spend on each file.
+            Each file is analyzed repeatedly, doubling its
+            max_uninteresting_iterations each time, starting from 5.
+            Analysis of a file stops once its iterations reach this
+            value, until the file (or something it imports) changes.
+            By default (or when zero), effort is unbounded, and a file's
+            analysis instead stops once it stops finding anything new.
+            """),
+        )
     return parser
 
 

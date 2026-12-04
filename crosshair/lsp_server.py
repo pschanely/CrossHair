@@ -32,7 +32,9 @@ from pygls.uris import to_fs_path
 from crosshair import __version__, env_info
 from crosshair.options import DEFAULT_OPTIONS, AnalysisOptionSet
 from crosshair.statespace import AnalysisMessage, MessageType
-from crosshair.watcher import Watcher
+from crosshair.watcher import FileStatus, Watcher
+
+STATUS_NOTIFICATION = "crosshair/status"
 
 
 class CrossHairLanguageServer(LanguageServer):
@@ -50,11 +52,38 @@ class CrossHairLanguageServer(LanguageServer):
             PublishDiagnosticsParams(uri=uri, diagnostics=diagnostics)
         )
 
+    def send_status(self, status: Dict[str, Any]):
+        self.protocol.notify(STATUS_NOTIFICATION, status)
+
 
 def normalize_uri(uri: str) -> str:
     """Spell a file URI the way `Path.as_uri` does, with a lowercase drive letter."""
     path = to_fs_path(unquote(uri))
     return uri if path is None else Path(path).as_uri()
+
+
+def file_status_json(status: FileStatus) -> Dict[str, Any]:
+    settle_reason = status.settle_reason
+    return {
+        "uri": normalize_uri(status.path.as_uri()),
+        "running": status.running,
+        "settleReason": None if settle_reason is None else settle_reason.value,
+        "budget": status.budget,
+        "analyses": status.num_analyses,
+        "paths": status.num_paths,
+        "openConditions": status.num_open,
+        "concludedConditions": status.num_concluded,
+        "messageCounts": {t.name: n for t, n in status.message_counts.items()},
+    }
+
+
+def status_json(watcher: Watcher, num_paths: int) -> Dict[str, Any]:
+    """Describe the analysis state as the `crosshair/status` notification's params."""
+    return {
+        "state": "idle" if watcher.is_settled else "analyzing",
+        "paths": num_paths,
+        "files": [file_status_json(s) for s in watcher.file_statuses()],
+    }
 
 
 def get_diagnostic(message: AnalysisMessage, doclines: List[str]) -> Diagnostic:
@@ -150,6 +179,7 @@ class LocalState:
         watcher = self.watcher
         stats: Counter[str] = Counter()
         status = ""
+        status_params: Dict[str, Any] = {}
         for _i in range(max_watch_iterations):
             if self.should_shutdown:
                 return
@@ -157,6 +187,10 @@ class LocalState:
                 stats.update(curstats)
                 if messages is not None:
                     self.show_messages(messages)
+                new_status_params = status_json(watcher, stats["num_paths"])
+                if new_status_params != status_params:
+                    status_params = new_status_params
+                    self.server.send_status(status_params)
             if self.should_shutdown:
                 return
             numpaths = stats["num_paths"]

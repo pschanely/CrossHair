@@ -1,5 +1,6 @@
 import base64
 import binascii
+import enum
 import multiprocessing
 import os
 import pickle
@@ -294,6 +295,27 @@ class Pool:
 _QUIET_ANALYSES_TO_SETTLE = 3
 
 
+class SettleReason(enum.Enum):
+    NO_OPEN_CONDITIONS = "no_open_conditions"
+    BUDGET_CAP = "budget_cap"
+    QUIET = "quiet"
+
+
+@dataclass(frozen=True)
+class FileStatus:
+    """Analysis progress for one file since it, or a file it imports, last changed."""
+
+    path: Path
+    running: bool
+    settle_reason: Optional[SettleReason]
+    budget: int
+    num_analyses: int
+    num_paths: int
+    num_open: Optional[int]
+    num_concluded: int
+    message_counts: Dict[MessageType, int]
+
+
 @dataclass
 class FileState:
     mtime: float
@@ -301,6 +323,8 @@ class FileState:
     generation: int = 0
     deps: Optional[FrozenSet[Path]] = None
     running: bool = False
+    num_analyses: int = 0
+    num_paths: int = 0
     quiet_analyses: int = 0
     reached_budget_cap: bool = False
     num_open: Optional[int] = None
@@ -308,11 +332,30 @@ class FileState:
     messages: Dict[Tuple[str, int], AnalysisMessage] = field(default_factory=dict)
 
     @property
+    def settle_reason(self) -> Optional[SettleReason]:
+        if self.num_open == 0:
+            return SettleReason.NO_OPEN_CONDITIONS
+        if self.reached_budget_cap:
+            return SettleReason.BUDGET_CAP
+        if self.quiet_analyses >= _QUIET_ANALYSES_TO_SETTLE:
+            return SettleReason.QUIET
+        return None
+
+    @property
     def settled(self) -> bool:
-        return (
-            self.num_open == 0
-            or self.reached_budget_cap
-            or self.quiet_analyses >= _QUIET_ANALYSES_TO_SETTLE
+        return self.settle_reason is not None
+
+    def status(self, path: Path) -> FileStatus:
+        return FileStatus(
+            path=path,
+            running=self.running,
+            settle_reason=self.settle_reason,
+            budget=self.budget,
+            num_analyses=self.num_analyses,
+            num_paths=self.num_paths,
+            num_open=self.num_open,
+            num_concluded=len(self.concluded),
+            message_counts=dict(Counter(m.state for m in self.messages.values())),
         )
 
     def depends_on_any(self, resolved_paths: Set[Path]) -> bool:
@@ -322,6 +365,8 @@ class FileState:
         self.generation += 1
         self.budget = budget
         self.running = False
+        self.num_analyses = 0
+        self.num_paths = 0
         self.quiet_analyses = 0
         self.reached_budget_cap = False
         self.num_open = None
@@ -331,6 +376,8 @@ class FileState:
     def merge(self, result: WorkResult, budget_cap: int) -> bool:
         """Record a finished analysis and return whether it reported anything new."""
         self.running = False
+        self.num_analyses += 1
+        self.num_paths += result.stats["num_paths"]
         self.deps = result.deps
         self.num_open = result.num_open
         self.concluded |= result.concluded
@@ -371,6 +418,9 @@ class Watcher:
     def is_settled(self) -> bool:
         """Whether no further analysis will happen until something changes."""
         return all(s.settled and not s.running for s in self._files.values())
+
+    def file_statuses(self) -> List[FileStatus]:
+        return [state.status(path) for path, state in self._files.items()]
 
     def current_messages(self) -> List[AnalysisMessage]:
         return [m for s in self._files.values() for m in s.messages.values()]
