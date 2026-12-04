@@ -122,64 +122,44 @@ class LocalState:
         self.watcher.shutdown()
         self.loop.join(3.0)  # run_iteration should check the flag 1x / second
 
+    def show_messages(self, messages: List[AnalysisMessage]) -> None:
+        by_uri: Dict[str, Dict[int, AnalysisMessage]] = defaultdict(dict)
+        for message in messages:
+            file_messages = by_uri[Path(message.filename).as_uri()]
+            prior = file_messages.get(message.line)
+            if prior is None or prior.state < message.state:
+                file_messages[message.line] = message
+        active_messages = self.active_messages
+        for uri in set(active_messages.keys()) | set(by_uri.keys()):
+            if active_messages.get(uri, {}) is not None:
+                active_messages[uri] = by_uri.get(uri, {})
+        publish_messages(active_messages, self.server)
+
     def run_watch_loop(
         self,
         max_watch_iterations: int = sys.maxsize,
     ) -> None:
-        def log(*a):
-            pass  # self.server.window_log_message(*a)
-
-        log("loop thread started")
         watcher = self.watcher
-        server = self.server
-        active_messages = self.active_messages
-        restart = True
         stats: Counter[str] = Counter()
+        status = ""
         for _i in range(max_watch_iterations):
             if self.should_shutdown:
                 return
-            if restart:
-                numfiles = len(watcher._modtimes)
-                server.window_log_message(
-                    f"Scanning {numfiles} file(s) for properties to check."
-                )
-                max_uninteresting_iterations = (
-                    DEFAULT_OPTIONS.get_max_uninteresting_iterations()
-                )
-                restart = False
-                stats = Counter()
-                for k, v in list(active_messages.items()):
-                    active_messages[k] = None if v is None else {}
-            else:
-                time.sleep(0.25)
-                max_uninteresting_iterations = min(
-                    sys.maxsize, 2 * max_uninteresting_iterations
-                )
-            log(f"iteration starting" + str(_i))
-            for curstats, messages in watcher.run_iteration(
-                max_uninteresting_iterations
-            ):
-                log(f"iteration yielded {curstats, messages}")
+            for curstats, messages in watcher.run_iteration():
                 stats.update(curstats)
-                for message in messages:
-                    filename, line = (message.filename, message.line)
-                    file_messages = active_messages[Path(filename).as_uri()]
-                    if file_messages is not None and (
-                        line not in file_messages
-                        or file_messages[line].state < message.state
-                    ):
-                        file_messages[line] = message
-            numpaths = stats["num_paths"]
+                if messages is not None:
+                    self.show_messages(messages)
             if self.should_shutdown:
                 return
+            numpaths = stats["num_paths"]
             if numpaths > 0:
-                status = f"Analyzed {numpaths} paths in {len(watcher._modtimes)} files."
-                server.window_log_message(status)
-            publish_messages(active_messages, server)
-            if watcher._change_flag:
-                watcher._change_flag = False
-                restart = True
-        log(f"done run loop")
+                new_status = f"Analyzed {numpaths} paths in {watcher.num_files} files."
+                if watcher.is_settled:
+                    new_status += " Idle until files change."
+                if new_status != status:
+                    status = new_status
+                    self.server.window_log_message(status)
+            time.sleep(0.25)
 
 
 _LS: Optional[LocalState] = None

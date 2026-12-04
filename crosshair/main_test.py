@@ -6,6 +6,7 @@ import sys
 import tempfile
 from argparse import Namespace
 from os.path import join, split
+from typing import Tuple
 
 import pytest
 
@@ -18,7 +19,6 @@ from crosshair.main import (
     List,
     MessageType,
     Path,
-    Tuple,
     check,
     describe_message,
     diffbehavior,

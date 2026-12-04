@@ -18,12 +18,10 @@ from typing import (
     Dict,
     Iterable,
     List,
-    MutableMapping,
     NoReturn,
     Optional,
     Sequence,
     TextIO,
-    Tuple,
     Union,
     cast,
 )
@@ -431,47 +429,34 @@ def run_watch_loop(
     max_watch_iterations: int = sys.maxsize,
     term_lines_rewritable: bool = True,
 ) -> None:
-    restart = True
     stats: Counter[str] = Counter()
-    active_messages: Dict[Tuple[str, int], AnalysisMessage]
+    clear_screen()
+    print_divider("-")
+    line = f"  Analyzing {watcher.num_files} files."
+    print(color(line, AnsiColor.OKBLUE), end="")
     for _ in range(max_watch_iterations):
-        if restart:
-            clear_screen()
-            print_divider("-")
-            line = f"  Analyzing {len(watcher._modtimes)} files."
-            print(color(line, AnsiColor.OKBLUE), end="")
-            max_uninteresting_iterations = (
-                DEFAULT_OPTIONS.get_max_uninteresting_iterations()
-            )
-            restart = False
-            stats = Counter()
-            active_messages = {}
-        else:
-            time.sleep(0.1)
-            max_uninteresting_iterations = min(
-                max_uninteresting_iterations * 2, 100_000_000
-            )
-        for curstats, messages in watcher.run_iteration(max_uninteresting_iterations):
-            messages = [m for m in messages if m.state > MessageType.PRE_UNSAT]
+        for curstats, messages in watcher.run_iteration():
             stats.update(curstats)
-            if messages_merged(active_messages, messages):
+            if messages is not None:
                 linecache.checkcache()
                 clear_screen()
                 options = DEFAULT_OPTIONS.overlay(watcher._options)
-                for message in active_messages.values():
+                for message in messages:
+                    if not message.state > MessageType.PRE_UNSAT:
+                        continue
                     lines = long_describe_message(message, options)
                     if lines is None:
                         continue
                     print_divider("-")
                     print(lines, end="")
                 print_divider("-")
+            elif term_lines_rewritable:
+                print("\r", end="")
             else:
-                if term_lines_rewritable:
-                    print("\r", end="")
-                else:
+                if curstats:
                     print(".", end="")
-                    continue
-            num_files = len(watcher._modtimes)
+                continue
+            num_files = watcher.num_files
             if len(watcher._paths) > 1:
                 loc_desc = f"{num_files} files"
             else:
@@ -481,16 +466,17 @@ def run_watch_loop(
                     loc_desc = f'"{path_desc}" ({num_files} files)'
                 else:
                     loc_desc = f'"{path_desc}"'
-            if term_lines_rewritable:
-                line = f"  Analyzed {stats['num_paths']} paths in {loc_desc}.       "
-            else:
+            if not term_lines_rewritable:
                 line = f"  Analyzing paths in {loc_desc}: "
+            elif watcher.is_settled:
+                line = (
+                    f"  Analyzed {stats['num_paths']} paths in {loc_desc}; "
+                    "idle until files change."
+                )
+            else:
+                line = f"  Analyzed {stats['num_paths']} paths in {loc_desc}.       "
             print(color(line, AnsiColor.OKBLUE), end="")
-            if watcher._change_flag:
-                watcher._change_flag = False
-                restart = True
-                line = f"  Restarting analysis over {len(watcher._modtimes)} files."
-                print(color(line, AnsiColor.OKBLUE), end="")
+        time.sleep(0.1)
 
 
 def clear_screen():
@@ -519,19 +505,6 @@ class AnsiColor(enum.Enum):
 
 def color(text: str, *effects: AnsiColor) -> str:
     return "".join(e.value for e in effects) + text + AnsiColor.ENDC.value
-
-
-def messages_merged(
-    messages: MutableMapping[Tuple[str, int], AnalysisMessage],
-    new_messages: Iterable[AnalysisMessage],
-) -> bool:
-    any_change = False
-    for message in new_messages:
-        key = (message.filename, message.line)
-        if key not in messages:
-            messages[key] = message
-            any_change = True
-    return any_change
 
 
 _MOTD = [
