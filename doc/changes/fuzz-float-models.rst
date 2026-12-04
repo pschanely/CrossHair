@@ -1,3 +1,2 @@
 * Fixed ``math.sumprod()`` on generators of symbolic floats losing the
   extended precision of the concrete function.
-  (`see #618 <https://github.com/pschanely/CrossHair/issues/618>`__)
