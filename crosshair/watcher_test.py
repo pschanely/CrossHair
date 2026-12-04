@@ -94,7 +94,7 @@ def test_added_file_to_empty_dir(tmp_path: Path):
     # Find bug in new file.
     results = list(watcher.run_iteration())
     assert len(results) == 1
-    assert [m.state for m in results[0][1]] == [MessageType.POST_FAIL]
+    assert [m.state for m in results[0][1] or []] == [MessageType.POST_FAIL]
 
 
 def test_modified_file(tmp_path: Path):
@@ -146,7 +146,7 @@ def test_auditwall_unblock(unblock: str, expected_state: MessageType, tmp_path: 
     # Real results in new file:
     results = list(watcher.run_iteration())
     assert len(results) == 1
-    assert [m.state for m in results[0][1]] == [expected_state]
+    assert [m.state for m in results[0][1] or []] == [expected_state]
 
 
 def make_message(path, text="msg", state=MessageType.POST_FAIL):
@@ -206,7 +206,7 @@ def test_result_from_finished_worker_is_not_dropped(tmp_path: Path):
     assert watcher.check_changed()
     watcher._next_file_check = time.time() + 1_000
     events = list(watcher.run_iteration())
-    assert [[m.message for m in msgs] for _, msgs in events] == [["msg"]]
+    assert [[m.message for m in msgs or []] for _, msgs in events] == [["msg"]]
 
 
 class SaveDuringAnalysisPool(LateResultPool):
@@ -241,7 +241,7 @@ def test_result_after_change_during_analysis_is_dropped(tmp_path: Path, changed_
     watcher = SaveDuringAnalysisWatcher([tmp_path])
     assert watcher.check_changed()
     watcher._next_file_check = time.time() + 1_000
-    seen = set()
+    seen: set = set()
     for _, messages in watcher.run_iteration():
         seen.update(m.message for m in messages or [])
     assert "stale" not in seen
@@ -300,7 +300,9 @@ def test_invalidate_cancels_running_work(tmp_path: Path):
     watcher.check_changed()
     watcher.submit(tmp_path / "a.py")
     watcher.invalidate(resolved(tmp_path, "a.py"))
-    assert watcher._pool.cancelled == [{tmp_path / "a.py"}]
+    pool = watcher._pool
+    assert isinstance(pool, RecordingPool)
+    assert pool.cancelled == [{tmp_path / "a.py"}]
     assert watcher._files[tmp_path / "a.py"].running  # (resubmitted)
 
 
