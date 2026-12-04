@@ -36,7 +36,7 @@ dependencies = [
     "typing_extensions>=4.11.0",
     "z3-solver>=4.13.0.0",
     "importlib_metadata>=4.0.0; python_version < '3.10'",
-    "pygls>=1.0.0",
+    "pygls>=2.0.0",
     "typeshed-client>=2.0.5",
 ]
 
@@ -97,14 +97,6 @@ disable_error_code = ["annotation-unchecked"]
 [[tool.mypy.overrides]]
 module = "crosshair.tools.*"
 ignore_errors = true
-
-[[tool.mypy.overrides]]
-module = "crosshair.lsp_server"
-ignore_errors = true
-
-[[tool.mypy.overrides]]
-module = "pygls.*"
-ignore_missing_imports = true
 
 [tool.pydocstyle]
 ignore = "D1,D203,D200,D205,D212,D400,D401,D402,D403,D415"

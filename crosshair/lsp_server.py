@@ -1,6 +1,3 @@
-import logging
-import os
-import pathlib
 import re
 import sys
 import time
@@ -9,7 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from threading import Lock, Thread
 from typing import Any, Counter, Dict, List, Optional
-from urllib.parse import unquote, urlparse
+from urllib.parse import unquote
 
 from lsprotocol.types import (
     SHUTDOWN,
@@ -22,26 +19,20 @@ from lsprotocol.types import (
     DidChangeTextDocumentParams,
     DidCloseTextDocumentParams,
     DidOpenTextDocumentParams,
+    DidSaveTextDocumentParams,
     LogMessageParams,
     Position,
     PublishDiagnosticsParams,
     Range,
 )
 from lsprotocol.types import MessageType as LspMessageType
-
-try:
-    from pygls.lsp.server import LanguageServer  # (v2.x)
-except ImportError:
-    from pygls.server import LanguageServer  # (v1.x)
+from pygls.lsp.server import LanguageServer
+from pygls.uris import to_fs_path
 
 from crosshair import __version__, env_info
 from crosshair.options import DEFAULT_OPTIONS, AnalysisOptionSet
 from crosshair.statespace import AnalysisMessage, MessageType
 from crosshair.watcher import Watcher
-
-# logging.basicConfig(
-#     filename="/Users/pschanely/pygls.log", filemode="w", level=logging.DEBUG
-# )
 
 
 class CrossHairLanguageServer(LanguageServer):
@@ -49,26 +40,21 @@ class CrossHairLanguageServer(LanguageServer):
         self.options = options
         super().__init__("CrossHairServer", __version__)
 
-    def window_log_message(self, message: str):
-        # Just for version 1 & 2 compatibility
-        if hasattr(self, "show_message_log"):
-            self.show_message_log(message)
-        else:
-            super().window_log_message(
-                LogMessageParams(type=LspMessageType.Log, message=message)
-            )
+    def log_message(self, message: str):
+        self.window_log_message(
+            LogMessageParams(type=LspMessageType.Log, message=message)
+        )
 
     def publish_file_diagnostics(self, uri: str, diagnostics: List[Diagnostic]):
-        # Just for version 1 & 2 compatibility
-        if hasattr(self, "text_document_publish_diagnostics"):
-            self.text_document_publish_diagnostics(
-                PublishDiagnosticsParams(uri=uri, diagnostics=diagnostics)
-            )
-        else:
-            self.publish_diagnostics(uri, diagnostics)
+        self.text_document_publish_diagnostics(
+            PublishDiagnosticsParams(uri=uri, diagnostics=diagnostics)
+        )
 
-    CMD_REGISTER_COMPLETIONS = "registerCompletions"
-    CMD_UNREGISTER_COMPLETIONS = "unregisterCompletions"
+
+def normalize_uri(uri: str) -> str:
+    """Spell a file URI the way `Path.as_uri` does, with a lowercase drive letter."""
+    path = to_fs_path(unquote(uri))
+    return uri if path is None else Path(path).as_uri()
 
 
 def get_diagnostic(message: AnalysisMessage, doclines: List[str]) -> Diagnostic:
@@ -102,7 +88,7 @@ def publish_messages(
     server: CrossHairLanguageServer,
 ):
     for uri, file_messages in list(messages.items()):
-        doc = server.workspace.documents.get(uri, None)
+        doc = server.workspace.text_documents.get(unquote(uri))
         if file_messages is None:
             # closed/editing, and client already notified as empty
             continue
@@ -110,7 +96,7 @@ def publish_messages(
         for message in file_messages.values():
             if message.state < MessageType.PRE_UNSAT:
                 continue
-            # TODO: consider server.window_log_message()ing the long description
+            # TODO: consider server.log_message()ing the long description
             diagnostics.append(get_diagnostic(message, doc.lines if doc else []))
         server.publish_file_diagnostics(uri, diagnostics)
         if not diagnostics:
@@ -146,7 +132,7 @@ class LocalState:
     def show_messages(self, messages: List[AnalysisMessage]) -> None:
         by_uri: Dict[str, Dict[int, AnalysisMessage]] = defaultdict(dict)
         for message in messages:
-            file_messages = by_uri[Path(message.filename).as_uri()]
+            file_messages = by_uri[normalize_uri(Path(message.filename).as_uri())]
             prior = file_messages.get(message.line)
             if prior is None or prior.state < message.state:
                 file_messages[message.line] = message
@@ -180,7 +166,7 @@ class LocalState:
                     new_status += " Idle until files change."
                 if new_status != status:
                     status = new_status
-                    self.server.window_log_message(status)
+                    self.server.log_message(status)
             time.sleep(0.25)
 
 
@@ -190,7 +176,7 @@ _LS: Optional[LocalState] = None
 def getlocalstate(server: CrossHairLanguageServer) -> LocalState:
     global _LS
     if _LS is None:
-        server.window_log_message(env_info())
+        server.log_message(env_info())
         watcher = Watcher([], server.options)
         watcher.startpool()
         _LS = LocalState(watcher, server)
@@ -202,20 +188,12 @@ def getlocalstate(server: CrossHairLanguageServer) -> LocalState:
 
 def update_paths(server: CrossHairLanguageServer):
     paths = []
-    for uri, doc in server.workspace.documents.items():
-        if not doc.filename.endswith(".py"):
-            continue
-        parsed = urlparse(uri)
-        if parsed.netloc != "":
-            continue
-        path = unquote(parsed.path)
-        if os.name == "nt":
-            while path.startswith("/"):
-                path = path[1:]  # Remove leading slashes on windows
-            path = path.replace("/", "\\")
-        paths.append(pathlib.Path(path))
+    for uri in server.workspace.text_documents:
+        path = to_fs_path(uri)
+        if path is not None and path.endswith(".py"):
+            paths.append(Path(path))
     watcher = getlocalstate(server).watcher
-    server.window_log_message("New path set: " + repr(paths))
+    server.log_message("New path set: " + repr(paths))
     watcher.update_paths(paths)
 
 
@@ -227,26 +205,24 @@ def create_lsp_server(options: AnalysisOptionSet) -> CrossHairLanguageServer:
     def did_change(
         server: CrossHairLanguageServer, params: DidChangeTextDocumentParams
     ):
-        # server.window_log_message("did_change")
-        uri = params.text_document.uri
+        uri = normalize_uri(params.text_document.uri)
         getlocalstate(server).clear_file_messages(uri, suppress=True)
 
     @crosshair_lsp_server.feature(TEXT_DOCUMENT_DID_CLOSE)
     def did_close(server: CrossHairLanguageServer, params: DidCloseTextDocumentParams):
-        # server.window_log_message("did_close")
-        uri = params.text_document.uri
+        uri = normalize_uri(params.text_document.uri)
         getlocalstate(server).clear_file_messages(uri, suppress=True)
         update_paths(server)
 
     @crosshair_lsp_server.feature(TEXT_DOCUMENT_DID_OPEN)
     def did_open(server: CrossHairLanguageServer, params: DidOpenTextDocumentParams):
-        uri = params.text_document.uri
+        uri = normalize_uri(params.text_document.uri)
         getlocalstate(server).clear_file_messages(uri, suppress=False)
         update_paths(server)
 
     @crosshair_lsp_server.feature(TEXT_DOCUMENT_DID_SAVE)
-    def did_save(server: CrossHairLanguageServer, params: DidOpenTextDocumentParams):
-        uri = params.text_document.uri
+    def did_save(server: CrossHairLanguageServer, params: DidSaveTextDocumentParams):
+        uri = normalize_uri(params.text_document.uri)
         update_paths(server)
         getlocalstate(server).clear_file_messages(uri, suppress=False)
 
@@ -255,6 +231,7 @@ def create_lsp_server(options: AnalysisOptionSet) -> CrossHairLanguageServer:
         server: CrossHairLanguageServer,
         params: Any,
     ):
-        getlocalstate(server).shutdown()
+        if _LS is not None:
+            _LS.shutdown()
 
     return crosshair_lsp_server
