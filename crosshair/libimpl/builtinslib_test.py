@@ -5315,3 +5315,97 @@ def test_shallow_copy_shares_inner_objects(space, typ, shallow_copy):
         space.add(len(container) == 1)
         container_copy = shallow_copy(container)
         assert _only_value(container_copy) is _only_value(container)
+
+
+def _pinned_ieee_float(space, value):
+    x = PreciseIeeeSymbolicFloat("x")
+    space.add(smt.eq(x.var, smt.fp_val(value, x._ch_smt_sort())))
+    return x
+
+
+@pytest.mark.parametrize(
+    "concrete_x,ndigits",
+    [
+        (2.675, 2),
+        (0.285, 2),
+        (0.125, 2),
+        (0.375, 2),
+        (-0.04, 1),
+        (-0.0, 2),
+        (2.5, 0),
+        (1250.0, -2),
+        (1350.0, -2),
+        (123456.0, -2),
+        (1e300, 10),
+        (1e-300, 22),
+        (1e-300, 23),
+        (12345678901234567.0, 1),
+        (5e-324, 309),
+        (-2.6229075025237076e16, 848),
+        (1.5, -400),
+    ],
+)
+def test_ieee_float_round_ndigits(concrete_x, ndigits, space):
+    x = _pinned_ieee_float(space, concrete_x)
+    with ResumedTracing():
+        ret = realize(round(x, ndigits))
+    assert repr(ret) == repr(round(concrete_x, ndigits))
+
+
+def test_ieee_float_round_ndigits_stays_symbolic(space):
+    with NoTracing():
+        x = PreciseIeeeSymbolicFloat("x")
+    with ResumedTracing():
+        space.add(x >= 2.0)
+        space.add(x < 4.0)
+        ret = round(x, 2)
+        assert space.is_possible(ret == 2.67)
+        assert space.is_possible(ret != 2.67)
+
+
+@pytest.mark.parametrize(
+    "concrete_x,ndigits",
+    [
+        (0.125, 2),
+        (123456.0, -2),
+        (5e-324, 309),
+        (-2.6229075025237076e16, 848),
+        (1.5, -400),
+    ],
+)
+def test_real_float_round_ndigits(concrete_x, ndigits, space):
+    with NoTracing():
+        x = RealBasedSymbolicFloat("x")
+    with ResumedTracing():
+        space.add(x == concrete_x)
+        ret = realize(round(x, ndigits))
+    assert ret == round(concrete_x, ndigits)
+
+
+def test_float_round_ndigits_overflow(space):
+    with NoTracing():
+        x = PreciseIeeeSymbolicFloat("x")
+    with ResumedTracing():
+        space.add(x == 1.7976931348623157e308)
+        with pytest.raises(OverflowError):
+            round(x, -308)
+
+
+@pytest.mark.parametrize("concrete_x", [0.0, -0.0, 5e-324, -1e-310, 0.1, 6.0, 1e300])
+def test_ieee_float_as_integer_ratio(concrete_x, space):
+    x = _pinned_ieee_float(space, concrete_x)
+    with ResumedTracing():
+        ratio = deep_realize(x.as_integer_ratio())
+    assert ratio == concrete_x.as_integer_ratio()
+
+
+def test_ieee_float_as_integer_ratio_stays_symbolic(space):
+    with NoTracing():
+        x = PreciseIeeeSymbolicFloat("x")
+    with ResumedTracing():
+        space.add(x > 0.25)
+        space.add(x < 0.5)
+        _, denominator = x.as_integer_ratio()
+        assert space.is_possible(denominator == 8)
+        assert not space.is_possible(denominator == 6)
+        assert space.is_possible(x != 0.375)

@@ -135,7 +135,11 @@ def numeral_to_int(numeral: IntNumRef) -> int:
 
 
 def real_val(value: object) -> ExprRef:
-    """Make a real literal from a Python number or a string like "1/2"."""
+    """
+    Make a real literal from a Python number or a string like "1/2".
+
+    A float yields the decimal its repr shows, not its exact binary value.
+    """
     if isinstance(value, float):
         value = Fraction(value.__repr__())
     return tm.mkReal(str(value))
@@ -378,6 +382,11 @@ def fp_div(rounding_mode: ExprRef, a: ExprRef, b: ExprRef) -> FPRef:
     return _mk(Kind.FLOATINGPOINT_DIV, rounding_mode, a, b)
 
 
+def fp_fma(rounding_mode: ExprRef, a: ExprRef, b: ExprRef, c: ExprRef) -> FPRef:
+    """`a * b + c`, rounded once."""
+    return _mk(Kind.FLOATINGPOINT_FMA, rounding_mode, a, b, c)
+
+
 def fp_abs(expr: ExprRef) -> FPRef:
     return _mk(Kind.FLOATINGPOINT_ABS, expr)
 
@@ -441,6 +450,32 @@ def fp_to_real(expr: ExprRef) -> ExprRef:
 def real_to_fp(rounding_mode: ExprRef, expr: ExprRef, sort: SortRef) -> FPRef:
     op = tm.mkOp(Kind.FLOATINGPOINT_TO_FP_FROM_REAL, *_fp_dimensions(sort))
     return tm.mkTerm(op, rounding_mode, expr)
+
+
+def fp_to_ieee_bv(expr: ExprRef) -> ExprRef:
+    """The IEEE 754 bit pattern of float `expr`, as a bit-vector."""
+    raise CrosshairUnsupported("cvc5 has no fp.to_ieee_bv")
+
+
+# Bit-vectors
+
+
+def bv_val(value: int, width: int) -> ExprRef:
+    return tm.mkBitVector(width, value)
+
+
+def bv_extract(expr: ExprRef, high: int, low: int) -> ExprRef:
+    """Bits `high` down to `low` (inclusive) of bit-vector `expr`."""
+    return tm.mkTerm(tm.mkOp(Kind.BITVECTOR_EXTRACT, high, low), expr)
+
+
+def bv_concat(high: ExprRef, low: ExprRef) -> ExprRef:
+    return _mk(Kind.BITVECTOR_CONCAT, high, low)
+
+
+def ubv_to_int(expr: ExprRef) -> ExprRef:
+    """Bit-vector `expr` read as an unsigned integer."""
+    return _mk(Kind.BITVECTOR_UBV_TO_INT, expr)
 
 
 # Quantifiers
