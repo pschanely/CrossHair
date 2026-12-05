@@ -15,6 +15,7 @@ from abc import ABCMeta, abstractmethod
 from array import array
 from collections.abc import Mapping
 from dataclasses import dataclass
+from fractions import Fraction
 from itertools import zip_longest
 from math import inf, isfinite, isinf, isnan, nan, nextafter
 from numbers import Integral, Number, Real
@@ -1795,6 +1796,31 @@ class SymbolicFloat(SymbolicNumberAble, AtomicSymbolicValue):
     def hex(self) -> str:
         return realize(self).hex()
 
+    def __round__(self, ndigits=None):
+        if ndigits is None:
+            return self._round_to_int()
+        if not isinstance(ndigits, int):
+            raise TypeError(
+                f"'{name_of_type(type(ndigits))}' object cannot be interpreted as an integer"
+            )
+        ndigits = realize(ndigits)
+        if not isfinite(self) or ndigits > _ROUND_NDIGITS_MAX:
+            return self
+        if ndigits < _ROUND_NDIGITS_MIN:
+            return 0.0 * self
+        return self._round_to_ndigits(ndigits)
+
+    def _round_to_int(self) -> int:
+        raise NotImplementedError
+
+    def _round_to_ndigits(self, ndigits: int) -> "SymbolicFloat":
+        """Round a finite float to `ndigits` decimal digits, half to even."""
+        raise NotImplementedError
+
+
+_ROUND_NDIGITS_MAX = int((sys.float_info.mant_dig - sys.float_info.min_exp) * 0.30103)
+_ROUND_NDIGITS_MIN = -int((sys.float_info.max_exp + 1) * 0.30103)
+
 
 _PRECISE_IEEE_FLOAT_SORT = {
     11: smt.float16_sort,
@@ -1803,6 +1829,118 @@ _PRECISE_IEEE_FLOAT_SORT = {
 }[sys.float_info.mant_dig]
 
 _INT_TO_FLOAT_OVERFLOW_BOUNDARY = 2**1024 - 2**970
+
+_FLOAT_SIGNIFICAND_BITS = sys.float_info.mant_dig - 1
+_FLOAT_EXPONENT_BITS = (2 * sys.float_info.max_exp - 1).bit_length()
+_FLOAT_WIDTH = 1 + _FLOAT_EXPONENT_BITS + _FLOAT_SIGNIFICAND_BITS
+_FLOAT_MIN_EXPONENT = sys.float_info.min_exp - sys.float_info.mant_dig
+
+
+class FloatParts(NamedTuple):
+    """
+    A finite float: `-1**negative * significand * 2**exponent`.
+
+    `significand` is a bit-vector term of `sys.float_info.mant_dig` bits.
+    """
+
+    negative: bool
+    exponent: int
+    significand: smt.ExprRef
+
+
+@assert_tracing(False)
+def _fp_decompose(space: StateSpace, var: smt.ExprRef) -> FloatParts:
+    """Split finite float term `var` into parts; realizes its sign and exponent."""
+    pattern = smt.fp_to_ieee_bv(var)
+    sign_and_exponent: int = space.find_model_value(
+        smt.ubv_to_int(
+            smt.bv_extract(pattern, _FLOAT_WIDTH - 1, _FLOAT_SIGNIFICAND_BITS)
+        )
+    )
+    biased_exponent = sign_and_exponent & ((1 << _FLOAT_EXPONENT_BITS) - 1)
+    hidden_bit = int(biased_exponent != 0)
+    return FloatParts(
+        negative=bool(sign_and_exponent >> _FLOAT_EXPONENT_BITS),
+        exponent=max(biased_exponent, 1) - 1 + _FLOAT_MIN_EXPONENT,
+        significand=smt.bv_concat(
+            smt.bv_val(hidden_bit, 1),
+            smt.bv_extract(pattern, _FLOAT_SIGNIFICAND_BITS - 1, 0),
+        ),
+    )
+
+
+_MAX_EXACT_FLOAT_POWER_OF_TEN = max(
+    k for k in range(sys.float_info.max_10_exp) if 5**k < 2**sys.float_info.mant_dig
+)
+
+
+@assert_tracing(False)
+def _fp_round_to_ndigits(
+    space: StateSpace, var: smt.ExprRef, ndigits: int
+) -> smt.ExprRef:
+    """
+    Finite float term `var` rounded to `ndigits` decimal digits like CPython:
+    exactly, half to even, then to the nearest float.
+
+    Requires `0 < abs(ndigits) <= _MAX_EXACT_FLOAT_POWER_OF_TEN`. Forks on whether
+    the scaled value is near a tie.
+    """
+    sort = _PRECISE_IEEE_FLOAT_SORT
+
+    def val(value: float) -> smt.ExprRef:
+        return smt.fp_val(value, sort)
+
+    rne = smt.RNE
+    power = val(10.0 ** abs(ndigits))
+    if ndigits > 0:
+        scaled = smt.fp_mul(rne, var, power)
+    else:
+        scaled = smt.fp_div(rne, var, power)
+    nearest = smt.fp_round_to_integral(rne, scaled)
+    offset = smt.fp_sub(rne, scaled, nearest)
+    abs_scaled = smt.fp_abs(scaled)
+    near_tie = smt.or_(
+        smt.fp_eq(smt.fp_abs(offset), val(0.5)),
+        smt.not_(smt.fp_lt(abs_scaled, val(2.0**_FLOAT_SIGNIFICAND_BITS))),
+    )
+    digits = nearest
+    if space.smt_fork(near_tie, desc="round_near_tie", probability_true=0.1):
+        # `scaled` is inexact; the exact value is `scaled + error` (n > 0) or
+        # `scaled + error / power` (n < 0).
+        if ndigits > 0:
+            error = smt.fp_fma(rne, var, power, smt.fp_neg(scaled))
+            half = val(0.5)
+        else:
+            error = smt.fp_fma(rne, smt.fp_neg(scaled), power, var)
+            half = val(0.5 * 10.0**-ndigits)
+        half_nearest = smt.fp_mul(rne, nearest, val(0.5))
+        nearest_is_odd = smt.not_(
+            smt.fp_eq(smt.fp_round_to_integral(rne, half_nearest), half_nearest)
+        )
+        rounds_up = smt.or_(
+            smt.and_(smt.fp_eq(offset, val(0.5)), smt.fp_gt(error, val(0.0))),
+            smt.and_(smt.fp_is_zero(offset), smt.fp_eq(error, half), nearest_is_odd),
+        )
+        rounds_down = smt.or_(
+            smt.and_(smt.fp_eq(offset, val(-0.5)), smt.fp_lt(error, val(0.0))),
+            smt.and_(
+                smt.fp_is_zero(offset),
+                smt.fp_eq(error, smt.fp_neg(half)),
+                nearest_is_odd,
+            ),
+        )
+        digits = smt.ite(
+            rounds_up,
+            smt.fp_add(rne, nearest, val(1.0)),
+            smt.ite(rounds_down, smt.fp_sub(rne, nearest, val(1.0)), digits),
+        )
+    if ndigits > 0:
+        rounded = smt.fp_div(rne, digits, power)
+    else:
+        rounded = smt.fp_mul(rne, digits, power)
+    # Beyond 2**53, rounding moves the value by less than half of var's precision.
+    unchanged = smt.not_(smt.fp_lt(abs_scaled, val(2.0**sys.float_info.mant_dig)))
+    return smt.ite(unchanged, var, rounded)
 
 
 class PreciseIeeeSymbolicFloat(SymbolicFloat):
@@ -1862,38 +2000,32 @@ class PreciseIeeeSymbolicFloat(SymbolicFloat):
                 smt.to_int(smt.fp_to_real(smt.fp_round_to_integral(smt.RTZ, self.var)))
             )
 
-    def __round__(self, ndigits=None):
-        self_is_finite = isfinite(self)
-        if ndigits is None:
-            if not self_is_finite:
-                # CPython only errors like this when ndigits is None (for ... reasons)
-                if isinf(self):
-                    raise OverflowError("cannot convert float infinity to integer")
-                else:
-                    raise ValueError("cannot convert float NaN to integer")
-        elif ndigits != 0:
-            if not isinstance(ndigits, int):
-                raise TypeError(
-                    f"'{name_of_type(type(ndigits))}' object cannot be interpreted as an integer"
-                )
-            factor = 10**ndigits
-            return round(self * factor, 0) / factor
+    def _round_to_int(self) -> int:
+        if isinf(self):
+            raise OverflowError("cannot convert float infinity to integer")
+        if isnan(self):
+            raise ValueError("cannot convert float NaN to integer")
         with NoTracing():
-            if self_is_finite:
-                smt_rounded_real = smt.fp_round_to_integral(smt.RNE, self.var)
-                if ndigits is None:
-                    return SymbolicInt(smt.to_int(smt.fp_to_real(smt_rounded_real)))
-                else:
-                    return PreciseIeeeSymbolicFloat(smt_rounded_real)
-            # Non-finites returns themselves if you supply ndigits:
-            return self
+            rounded = smt.fp_round_to_integral(smt.RNE, self.var)
+            return SymbolicInt(smt.to_int(smt.fp_to_real(rounded)))  # type: ignore
 
+    def _round_to_ndigits(self, ndigits: int) -> "SymbolicFloat":
+        if ndigits == 0:
+            with NoTracing():
+                rounded = smt.fp_round_to_integral(smt.RNE, self.var)
+                return PreciseIeeeSymbolicFloat(rounded)
+        if abs(ndigits) > _MAX_EXACT_FLOAT_POWER_OF_TEN:
+            return round(realize(self), ndigits)  # type: ignore
+        with NoTracing():
+            rounded = _fp_round_to_ndigits(context_statespace(), self.var, ndigits)
+            return PreciseIeeeSymbolicFloat(rounded)
+
+    @assert_tracing(False)
     def _check_finite_convert_to(self, target: str) -> None:
-        if isfinite(self):
-            return
-        elif isinf(self):
+        space = context_statespace()
+        if space.smt_fork(smt.fp_is_infinite(self.var)):
             raise OverflowError("cannot convert Infinity to " + target)
-        else:
+        if space.smt_fork(smt.fp_is_nan(self.var)):
             raise ValueError("cannot convert NaN to " + target)
 
     def __floor__(self):
@@ -1914,7 +2046,42 @@ class PreciseIeeeSymbolicFloat(SymbolicFloat):
     def as_integer_ratio(self) -> Tuple[Integral, Integral]:
         with NoTracing():
             self._check_finite_convert_to("integer ratio")
-            return RealBasedSymbolicFloat(smt.fp_to_real(self.var)).as_integer_ratio()
+            parts = _fp_decompose(context_statespace(), self.var)
+            significand, exponent = parts.significand, parts.exponent
+            if exponent >= 0:
+                numerator = smt.mul(
+                    smt.ubv_to_int(significand), smt.int_val(2**exponent)
+                )
+                denominator = _SMT_INT_ONE
+            else:
+                # Cancel the factors of two that the significand and 2**exponent
+                # share.
+                if -exponent < sys.float_info.mant_dig:
+                    numerator = smt.ubv_to_int(
+                        smt.bv_extract(
+                            significand, sys.float_info.mant_dig - 1, -exponent
+                        )
+                    )
+                else:
+                    numerator = _SMT_INT_ZERO
+                denominator = _SMT_INT_ONE
+                for twos in reversed(range(min(-exponent, sys.float_info.mant_dig))):
+                    has_twos = smt.eq(
+                        smt.bv_extract(significand, twos, 0),
+                        smt.bv_val(2**twos, twos + 1),
+                    )
+                    remaining_bits = smt.bv_extract(
+                        significand, sys.float_info.mant_dig - 1, twos
+                    )
+                    numerator = smt.ite(
+                        has_twos, smt.ubv_to_int(remaining_bits), numerator
+                    )
+                    denominator = smt.ite(
+                        has_twos, smt.int_val(2 ** (-exponent - twos)), denominator
+                    )
+            if parts.negative:
+                numerator = smt.neg(numerator)
+            return (SymbolicInt(numerator), SymbolicInt(denominator))  # type: ignore
 
     def is_integer(self) -> SymbolicBool:
         return self == self.__int__()
@@ -1923,6 +2090,24 @@ class PreciseIeeeSymbolicFloat(SymbolicFloat):
 
 
 _SMT_ONE_HALF = smt.real_val("1/2")
+
+
+def _smt_real_round_half_even(var: smt.ExprRef) -> smt.ExprRef:
+    """The integer nearest to real `var`, ties to even."""
+    floor = smt.to_int(var)
+    floor_is_even = smt.eq(smt.mod(floor, _SMT_INT_TWO), _SMT_INT_ZERO)
+    return smt.ite(
+        smt.distinct(var, smt.add(smt.to_real(floor), _SMT_ONE_HALF)),
+        smt.to_int(smt.add(var, _SMT_ONE_HALF)),
+        smt.ite(floor_is_even, floor, smt.add(floor, _SMT_INT_ONE)),
+    )
+
+
+def _smt_real_round_to_ndigits(var: smt.ExprRef, ndigits: int) -> smt.ExprRef:
+    """Real `var` rounded to `ndigits` decimal digits, ties to even."""
+    scale = smt.real_val(Fraction(10) ** ndigits)
+    scaled = _smt_real_round_half_even(smt.mul(var, scale))
+    return smt.real_div(smt.to_real(scaled), scale)
 
 
 def _smt_real_trunc(var: smt.ExprRef) -> smt.ExprRef:
@@ -1964,33 +2149,14 @@ class RealBasedSymbolicFloat(SymbolicFloat):
         with NoTracing():
             return SymbolicInt(_smt_real_trunc(self.var))
 
-    def __round__(self, ndigits=None):
-        if ndigits is not None:
-            factor = 10 ** realize(
-                ndigits
-            )  # realize to avoid exponentation-to-variable
-            return round(self * factor) / factor
+    def _round_to_int(self) -> int:
         with NoTracing():
-            var, floor, nearest = (
-                self.var,
-                smt.to_int(self.var),
-                smt.to_int(smt.add(self.var, _SMT_ONE_HALF)),
-            )
-            floor_is_even = smt.eq(smt.mod(floor, _SMT_INT_TWO), _SMT_INT_ZERO)
-            ret = SymbolicInt(
-                smt.ite(
-                    smt.distinct(var, smt.add(smt.to_real(floor), _SMT_ONE_HALF)),
-                    nearest,
-                    smt.ite(floor_is_even, floor, smt.add(floor, _SMT_INT_ONE)),
-                )
-            )
-            context_statespace().defer_assumption(
-                # Float representation can thwart the rounding behavior;
-                # perform an extra check after-the-fact.
-                "float rounds as expected",
-                lambda: realize(ret) == round(realize(self), realize(ndigits)),
-            )
-            return ret
+            return SymbolicInt(_smt_real_round_half_even(self.var))  # type: ignore
+
+    def _round_to_ndigits(self, ndigits: int) -> "SymbolicFloat":
+        with NoTracing():
+            rounded = _smt_real_round_to_ndigits(self.var, ndigits)
+            return RealBasedSymbolicFloat(rounded)
 
     def __floor__(self):
         with NoTracing():

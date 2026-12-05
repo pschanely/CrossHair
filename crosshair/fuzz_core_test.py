@@ -57,13 +57,12 @@ PIN_TIMEOUT = 4.0
 # (XPASS) and prune this list.
 KNOWN_FAILURES = {
     "str.__format__": "format(symbolic_str) diverges from concrete",
-    # Symbolic float arithmetic diverges from concrete.
-    "float.__divmod__": "symbolic divmod(float, float) returns an int quotient instead of a float",
-    "float.__mod__": "symbolic float % float diverges from concrete on extreme values",
-    "float.__round__": "symbolic round(float, ndigits) overflows (int too large to convert to float)",
     # Exact reals don't absorb small values the way IEEE rounding does:
     # `(x - 0.5) + 0.5` is 0.0 under IEEE but stays x under reals.
     "statistics.median_grouped": "real-based symbolic floats diverge from concrete on cancellation",
+    # Real-based symbolic floats read a float literal as the decimal its repr shows.
+    "float.__divmod__": "real-based symbolic float % float diverges from concrete on extreme values",
+    "float.__mod__": "real-based symbolic float % float diverges from concrete on extreme values",
     # Methods added in newer Python versions, unmodeled on the symbolic type.
     "bytearray.resize": "[3.14+] resize() is new in 3.14 and unmodeled on SymbolicByteArray -> AttributeError",
     "bytearray.take_bytes": "[3.15+] take_bytes() is new in 3.15 and unmodeled on SymbolicByteArray -> AttributeError",
@@ -78,14 +77,7 @@ KNOWN_FAILURES = {
     "heapq.heappushpop_max": "[3.14+] C helper rejects SymbolicList (should realize first)",
     "decimal.IEEEContext": "[3.14+] symbolic int rejected by the C context helper",
     # Symbolic str operations diverge from concrete.
-    "urllib.parse.unquote": "symbolic str percent-decoding diverges",
     "inspect.getblock": "symbolic source tokenization diverges (TypeError)",
-    "urllib.parse.quote": "[3.10] CrossHairInternal: numeric op on symbolic while not tracing",
-    "urllib.parse.quote_from_bytes": "[3.10] CrossHairInternal: numeric op on symbolic while not tracing",
-    "urllib.parse.quote_plus": "[3.10] CrossHairInternal: numeric op on symbolic while not tracing",
-    "urllib.parse.unquote_plus": "CrossHairInternal: numeric op on symbolic while not tracing",
-    "urllib.parse.urlencode": "[3.10] CrossHairInternal: numeric op on symbolic while not tracing",
-    "difflib.ndiff": "SymbolicBool leaks through __bool__ (TypeError in difflib.compare)",
     # seq * n nests n concatenations; large n exceeds the recursion limit.
     "list.__mul__": "symbolic list * large int raises RecursionError (Python 3.10-3.12)",
     "traceback.StackSummary.__mul__": "symbolic list * large int raises RecursionError (Python 3.10-3.12)",

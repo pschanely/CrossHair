@@ -23,17 +23,21 @@ from z3 import (
     Z3_mk_and,
     Z3_mk_app,
     Z3_mk_array_sort,
+    Z3_mk_bv2int,
+    Z3_mk_concat,
     Z3_mk_const,
     Z3_mk_const_array,
     Z3_mk_distinct,
     Z3_mk_div,
     Z3_mk_eq,
     Z3_mk_exists_const,
+    Z3_mk_extract,
     Z3_mk_forall_const,
     Z3_mk_fpa_abs,
     Z3_mk_fpa_add,
     Z3_mk_fpa_div,
     Z3_mk_fpa_eq,
+    Z3_mk_fpa_fma,
     Z3_mk_fpa_geq,
     Z3_mk_fpa_gt,
     Z3_mk_fpa_is_infinite,
@@ -49,6 +53,7 @@ from z3 import (
     Z3_mk_fpa_round_to_integral,
     Z3_mk_fpa_sub,
     Z3_mk_fpa_to_fp_real,
+    Z3_mk_fpa_to_ieee_bv,
     Z3_mk_fpa_to_real,
     Z3_mk_fpa_zero,
     Z3_mk_func_decl,
@@ -175,7 +180,11 @@ def numeral_to_int(numeral: IntNumRef) -> int:
 
 
 def real_val(value: object) -> ExprRef:
-    """Make a real literal from a Python number or a string like "1/2"."""
+    """
+    Make a real literal from a Python number or a string like "1/2".
+
+    A float yields the decimal its repr shows, not its exact binary value.
+    """
     return z3.RealVal(value, ctx)
 
 
@@ -406,6 +415,16 @@ def fp_div(rounding_mode: ExprRef, a: ExprRef, b: ExprRef) -> FPRef:
     )
 
 
+def fp_fma(rounding_mode: ExprRef, a: ExprRef, b: ExprRef, c: ExprRef) -> FPRef:
+    """`a * b + c`, rounded once."""
+    return FPRef(
+        Z3_mk_fpa_fma(
+            ctx_ref, rounding_mode.as_ast(), a.as_ast(), b.as_ast(), c.as_ast()
+        ),
+        ctx,
+    )
+
+
 def fp_abs(expr: ExprRef) -> FPRef:
     return FPRef(Z3_mk_fpa_abs(ctx_ref, expr.as_ast()), ctx)
 
@@ -474,6 +493,32 @@ def real_to_fp(rounding_mode: ExprRef, expr: ExprRef, sort: SortRef) -> FPRef:
         Z3_mk_fpa_to_fp_real(ctx_ref, rounding_mode.as_ast(), expr.as_ast(), sort.ast),
         ctx,
     )
+
+
+def fp_to_ieee_bv(expr: ExprRef) -> ExprRef:
+    """The IEEE 754 bit pattern of float `expr`, as a bit-vector."""
+    return _to_expr_ref(Z3_mk_fpa_to_ieee_bv(ctx_ref, expr.as_ast()), ctx)
+
+
+# Bit-vectors
+
+
+def bv_val(value: int, width: int) -> ExprRef:
+    return z3.BitVecVal(value, width, ctx)
+
+
+def bv_extract(expr: ExprRef, high: int, low: int) -> ExprRef:
+    """Bits `high` down to `low` (inclusive) of bit-vector `expr`."""
+    return _to_expr_ref(Z3_mk_extract(ctx_ref, high, low, expr.as_ast()), ctx)
+
+
+def bv_concat(high: ExprRef, low: ExprRef) -> ExprRef:
+    return _to_expr_ref(Z3_mk_concat(ctx_ref, high.as_ast(), low.as_ast()), ctx)
+
+
+def ubv_to_int(expr: ExprRef) -> ExprRef:
+    """Bit-vector `expr` read as an unsigned integer."""
+    return _to_expr_ref(Z3_mk_bv2int(ctx_ref, expr.as_ast(), False), ctx)
 
 
 # Quantifiers

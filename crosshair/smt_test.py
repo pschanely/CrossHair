@@ -1,3 +1,5 @@
+import math
+import struct
 from enum import IntEnum
 
 import pytest
@@ -104,3 +106,30 @@ def test_to_python_refuses_astronomical_int():
     huge = smt.to_int(smt.int_val(2) ** smt.int_val(5_000_000))
     with pytest.raises(CrosshairUnsupported):
         smt.to_python(huge)
+
+
+@pytest.mark.parametrize("value", [2.675, -0.0, 5e-324, -1.7976931348623157e308])
+def test_float_bit_pattern(value):
+    pattern = int.from_bytes(struct.pack(">d", value), "big")
+    try:
+        bits = smt.fp_to_ieee_bv(smt.fp_val(value, smt.float64_sort))
+    except CrosshairUnsupported:
+        return
+    top = smt.bv_extract(bits, 63, 52)
+    rest = smt.bv_extract(bits, 51, 0)
+    rebuilt = smt.ubv_to_int(smt.bv_concat(top, rest))
+    solver = smt.Solver()
+    assert not solver.is_sat(smt.distinct(rebuilt, smt.int_val(pattern)))
+    assert not solver.is_sat(
+        smt.distinct(smt.ubv_to_int(top), smt.int_val(pattern >> 52))
+    )
+
+
+def test_fp_fma_rounds_once():
+    def val(v):
+        return smt.fp_val(v, smt.float64_sort)
+
+    product = smt.fp_mul(smt.RNE, val(0.1), val(10.0))
+    error = smt.fp_fma(smt.RNE, val(0.1), val(10.0), smt.fp_neg(product))
+    solver = smt.Solver()
+    assert not solver.is_sat(smt.not_(smt.fp_eq(error, val(2.0**-54))))
