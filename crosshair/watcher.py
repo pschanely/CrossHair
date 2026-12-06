@@ -290,15 +290,35 @@ class Pool:
             return None
 
 
-# A file stops being analyzed after this many consecutive analyses, each with
-# double the budget of the last, report nothing new.
-_QUIET_ANALYSES_TO_SETTLE = 3
+DEFAULT_WATCH_MAX_UNINTERESTING_ITERATIONS = 125
+
+
+def analysis_budget(max_iterations: int, analysis_index: int) -> Optional[int]:
+    """
+    Get the max_uninteresting_iterations for one of a file's successive analyses.
+
+    The analyses use max_iterations to the 1/3, the 2/3, and then the full
+    max_iterations; None means that no analysis remains.
+    A max_iterations of zero means unbounded: budgets grow by 5x forever.
+
+    >>> [analysis_budget(125, i) for i in range(4)]
+    [5, 25, 125, None]
+    >>> [analysis_budget(2, i) for i in range(3)]
+    [1, 2, None]
+    >>> [analysis_budget(0, i) for i in range(4)]
+    [5, 25, 125, 625]
+    """
+    if max_iterations == 0:
+        return 5 ** (analysis_index + 1)
+    budgets = sorted(
+        {max(1, round(max_iterations ** (i / 3))) for i in (1, 2)} | {max_iterations}
+    )
+    return budgets[analysis_index] if analysis_index < len(budgets) else None
 
 
 class SettleReason(enum.Enum):
     NO_OPEN_CONDITIONS = "no_open_conditions"
     BUDGET_CAP = "budget_cap"
-    QUIET = "quiet"
 
 
 @dataclass(frozen=True)
@@ -308,7 +328,7 @@ class FileStatus:
     path: Path
     running: bool
     settle_reason: Optional[SettleReason]
-    budget: int
+    budget: Optional[int]
     num_analyses: int
     num_paths: int
     num_open: Optional[int]
@@ -319,26 +339,27 @@ class FileStatus:
 @dataclass
 class FileState:
     mtime: float
-    budget: int  # max_uninteresting_iterations for the next analysis
+    max_iterations: int
     generation: int = 0
     deps: Optional[FrozenSet[Path]] = None
     running: bool = False
     num_analyses: int = 0
     num_paths: int = 0
-    quiet_analyses: int = 0
-    reached_budget_cap: bool = False
     num_open: Optional[int] = None
     concluded: Set[ConditionKey] = field(default_factory=set)
     messages: Dict[Tuple[str, int], AnalysisMessage] = field(default_factory=dict)
 
     @property
+    def budget(self) -> Optional[int]:
+        """The max_uninteresting_iterations for the current or next analysis."""
+        return analysis_budget(self.max_iterations, self.num_analyses)
+
+    @property
     def settle_reason(self) -> Optional[SettleReason]:
         if self.num_open == 0:
             return SettleReason.NO_OPEN_CONDITIONS
-        if self.reached_budget_cap:
+        if self.budget is None:
             return SettleReason.BUDGET_CAP
-        if self.quiet_analyses >= _QUIET_ANALYSES_TO_SETTLE:
-            return SettleReason.QUIET
         return None
 
     @property
@@ -361,19 +382,16 @@ class FileState:
     def depends_on_any(self, resolved_paths: Set[Path]) -> bool:
         return self.deps is None or not self.deps.isdisjoint(resolved_paths)
 
-    def reset(self, budget: int) -> None:
+    def reset(self) -> None:
         self.generation += 1
-        self.budget = budget
         self.running = False
         self.num_analyses = 0
         self.num_paths = 0
-        self.quiet_analyses = 0
-        self.reached_budget_cap = False
         self.num_open = None
         self.concluded.clear()
         self.messages.clear()
 
-    def merge(self, result: WorkResult, budget_cap: int) -> bool:
+    def merge(self, result: WorkResult) -> bool:
         """Record a finished analysis and return whether it reported anything new."""
         self.running = False
         self.num_analyses += 1
@@ -381,8 +399,6 @@ class FileState:
         self.deps = result.deps
         self.num_open = result.num_open
         self.concluded |= result.concluded
-        self.reached_budget_cap = self.budget >= budget_cap
-        self.budget = min(self.budget * 2, budget_cap)
         any_new = False
         for message in result.messages:
             key = (message.filename, message.line)
@@ -390,7 +406,6 @@ class FileState:
             if prior is None or prior.state < message.state:
                 self.messages[key] = message
                 any_new = True
-        self.quiet_analyses = 0 if any_new else self.quiet_analyses + 1
         return any_new
 
 
@@ -434,23 +449,17 @@ class Watcher:
     def startpool(self) -> Pool:
         return Pool(multiprocessing.cpu_count() - 1)
 
-    def budget_cap(self) -> int:
-        """The user's max_uninteresting_iterations, or sys.maxsize when unset."""
-        if self._options.max_uninteresting_iterations is None:
-            return sys.maxsize
-        return DEFAULT_OPTIONS.overlay(self._options).get_max_uninteresting_iterations()
-
-    def initial_budget(self) -> int:
-        default_options = DEFAULT_OPTIONS.overlay(self._options).overlay(
-            max_uninteresting_iterations=sys.maxsize
-        )
-        return min(
-            default_options.get_max_uninteresting_iterations(), self.budget_cap()
-        )
+    def max_iterations(self) -> int:
+        """The max_uninteresting_iterations of each file's final analysis (0: none)."""
+        max_iterations = self._options.max_uninteresting_iterations
+        if max_iterations is None:
+            return DEFAULT_WATCH_MAX_UNINTERESTING_ITERATIONS
+        return max_iterations
 
     def submit(self, path: Path, urgent: bool = False) -> None:
         state = self._files[path]
         budget = state.budget
+        assert budget is not None
         options = self._options.overlay(
             AnalysisOptionSet(max_uninteresting_iterations=budget)
         )
@@ -494,7 +503,7 @@ class Watcher:
             if result is not None:
                 state = self._files.get(result.path)
                 if state is not None and state.generation == result.generation:
-                    changed |= state.merge(result, self.budget_cap())
+                    changed |= state.merge(result)
                 yield (result.stats, self.current_messages() if changed else None)
             elif changed:
                 yield (Counter(), self.current_messages())
@@ -531,11 +540,10 @@ class Watcher:
         debug("Invalidating", invalidated)
         self._pool.cancel({p for p in invalidated if self._files[p].running})
         discarded_messages = False
-        budget = self.initial_budget()
         for path in invalidated:
             state = self._files[path]
             discarded_messages |= bool(state.messages)
-            state.reset(budget)
+            state.reset()
             self.submit(path, urgent=True)
         return discarded_messages
 
@@ -551,7 +559,7 @@ class Watcher:
             unchecked.discard(curfile)
             state = self._files.get(curfile)
             if state is None:
-                self._files[curfile] = FileState(cur_mtime, self.initial_budget())
+                self._files[curfile] = FileState(cur_mtime, self.max_iterations())
             elif state.mtime != cur_mtime:
                 state.mtime = cur_mtime
             else:

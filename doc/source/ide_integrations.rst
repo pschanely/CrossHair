@@ -57,7 +57,7 @@ Its parameters look like this:
           "uri": "file:///project/foo.py",
           "running": false,
           "settleReason": "no_open_conditions",
-          "budget": 10,
+          "budget": 25,
           "analyses": 1,
           "paths": 12,
           "openConditions": 0,
@@ -78,12 +78,12 @@ last changed:
   continues. One of:
 
   * ``"no_open_conditions"``: every condition was confirmed or refuted.
-  * ``"budget_cap"``: ``budget`` reached ``--max_uninteresting_iterations``.
-  * ``"quiet"``: several analyses in a row, each with double the ``budget`` of
-    the last, found nothing new. Open conditions may remain.
+  * ``"budget_cap"``: the analysis using the full ``--max_uninteresting_iterations``
+    finished. Open conditions may remain.
 
 * ``budget``: the ``max_uninteresting_iterations`` for checking each open
-  condition in the file's next analysis.
+  condition in the file's current or next analysis (``null`` once the file has
+  reached ``"budget_cap"``).
 * ``analyses`` and ``paths``: how many analyses ran, and the paths they explored.
 * ``openConditions``: conditions that are neither confirmed nor refuted
   (``null`` before the first analysis finishes).

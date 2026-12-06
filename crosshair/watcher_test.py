@@ -307,29 +307,13 @@ def test_invalidate_cancels_running_work(tmp_path: Path):
     assert watcher._files[tmp_path / "a.py"].running  # (resubmitted)
 
 
-def test_file_settles_after_quiet_analyses():
-    state = FileState(mtime=0.0, budget=5)
-    message = make_message("a.py")
-    assert state.merge(
-        WorkResult(Path("a.py"), 0, Counter(), [message], None), sys.maxsize
-    )
-    for _ in range(3):
-        assert not state.settled
-        assert not state.merge(
-            WorkResult(Path("a.py"), 0, Counter(), [message], None), sys.maxsize
-        )
-    assert state.settle_reason == SettleReason.QUIET
-    assert state.budget == 5 * 2**4
-
-
-def test_file_settling_resets_on_upgraded_message():
-    state = FileState(mtime=0.0, budget=5)
-    state.quiet_analyses = 2
+def test_merge_reports_only_new_or_upgraded_messages():
+    state = FileState(mtime=0.0, max_iterations=0)
     confirmed = make_message("a.py", state=MessageType.CONFIRMED)
-    assert state.merge(
-        WorkResult(Path("a.py"), 0, Counter(), [confirmed], None), sys.maxsize
-    )
-    assert state.quiet_analyses == 0
+    assert state.merge(WorkResult(Path("a.py"), 0, Counter(), [confirmed], None))
+    assert not state.merge(WorkResult(Path("a.py"), 0, Counter(), [confirmed], None))
+    failed = make_message("a.py")
+    assert state.merge(WorkResult(Path("a.py"), 0, Counter(), [failed], None))
 
 
 def test_watcher_goes_idle_once_settled(tmp_path: Path):
@@ -402,38 +386,47 @@ def test_worker_skips_concluded_conditions(tmp_path: Path):
 
 
 def test_file_without_open_conditions_settles():
-    state = FileState(mtime=0.0, budget=5)
+    state = FileState(mtime=0.0, max_iterations=0)
     message = make_message("a.py", state=MessageType.CONFIRMED)
     result = WorkResult(Path("a.py"), 0, Counter(), [message], frozenset())
-    state.merge(replace(result, num_open=1), sys.maxsize)
+    state.merge(replace(result, num_open=1))
     assert not state.settled
-    state.merge(replace(result, num_open=0), sys.maxsize)
+    state.merge(replace(result, num_open=0))
     assert state.settle_reason == SettleReason.NO_OPEN_CONDITIONS
-    state.reset(5)
+    state.reset()
     assert not state.settled
-
-
-def test_file_settles_at_budget_cap():
-    state = FileState(mtime=0.0, budget=5)
-    for budget, message_text in [(5, "a"), (10, "b"), (12, "c")]:
-        assert not state.settled
-        assert state.budget == budget
-        message = make_message("a.py", text=message_text)
-        message = replace(message, line=len(message_text) + budget)
-        result = WorkResult(Path("a.py"), 0, Counter(), [message], None, num_open=1)
-        assert state.merge(result, 12)
-    assert state.settle_reason == SettleReason.BUDGET_CAP
 
 
 @pytest.mark.parametrize(
-    "user_budget,initial,cap",
-    [(None, 5, sys.maxsize), (12, 5, 12), (3, 3, 3), (0, 5, sys.maxsize)],
+    "max_iterations,budgets",
+    [(125, [5, 25, 125]), (10, [2, 5, 10]), (2, [1, 2]), (1, [1])],
 )
-def test_user_budget_caps_watch_budget(user_budget, initial, cap):
-    options = AnalysisOptionSet(max_uninteresting_iterations=user_budget)
-    watcher = Watcher([], options)
-    assert watcher.initial_budget() == initial
-    assert watcher.budget_cap() == cap
+def test_file_settles_at_budget_cap(max_iterations, budgets):
+    state = FileState(mtime=0.0, max_iterations=max_iterations)
+    result = WorkResult(Path("a.py"), 0, Counter(), [], None, num_open=1)
+    for budget in budgets:
+        assert not state.settled
+        assert state.budget == budget
+        state.merge(result)
+    assert state.settle_reason == SettleReason.BUDGET_CAP
+    assert state.budget is None
+
+
+def test_unbounded_file_never_settles_with_open_conditions():
+    state = FileState(mtime=0.0, max_iterations=0)
+    result = WorkResult(Path("a.py"), 0, Counter(), [], None, num_open=1)
+    for _ in range(10):
+        state.merge(result)
+    assert not state.settled
+    assert state.budget == 5**11
+
+
+@pytest.mark.parametrize(
+    "user_max_iterations,max_iterations", [(None, 125), (12, 12), (0, 0)]
+)
+def test_watch_max_iterations(user_max_iterations, max_iterations):
+    options = AnalysisOptionSet(max_uninteresting_iterations=user_max_iterations)
+    assert Watcher([], options).max_iterations() == max_iterations
 
 
 @pytest.mark.parametrize("command", [["watch", "foo.py"], ["server"]])
@@ -442,11 +435,11 @@ def test_max_uninteresting_iterations_option(command):
         command + ["--max_uninteresting_iterations=12"]
     )
     options = option_set_from_dict(args.__dict__)
-    assert Watcher([], options).budget_cap() == 12
+    assert Watcher([], options).max_iterations() == 12
 
 
 def test_file_status():
-    state = FileState(mtime=0.0, budget=5)
+    state = FileState(mtime=0.0, max_iterations=125)
     confirmed = make_message("a.py", state=MessageType.CONFIRMED)
     failed = replace(make_message("a.py"), line=2)
     result = WorkResult(
@@ -458,15 +451,15 @@ def test_file_status():
         frozenset({("target", 0)}),  # type: ignore
         num_open=1,
     )
-    state.merge(result, sys.maxsize)
-    state.merge(replace(result, stats=Counter(num_paths=3)), sys.maxsize)
+    state.merge(result)
+    state.merge(replace(result, stats=Counter(num_paths=3)))
     status = state.status(Path("a.py"))
     assert status.settle_reason is None
-    assert status.budget == 20
+    assert status.budget == 125
     assert status.num_analyses == 2
     assert status.num_paths == 10
     assert status.num_open == 1
     assert status.num_concluded == 1
     assert status.message_counts == {MessageType.CONFIRMED: 1, MessageType.POST_FAIL: 1}
-    state.reset(5)
+    state.reset()
     assert state.status(Path("a.py")).num_paths == 0
