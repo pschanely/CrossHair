@@ -425,18 +425,16 @@ def command_line_parser() -> argparse.ArgumentParser:
         subparser.add_argument(
             "--max_uninteresting_iterations",
             type=int,
-            metavar="INT",
+            metavar="N",
             help=textwrap.dedent("""\
             Maximum max_uninteresting_iterations for checking each
-            condition.
-            Each file is analyzed repeatedly; each analysis checks the
-            file's open conditions with double the
-            max_uninteresting_iterations of the last, starting from 5.
-            Once that reaches this value, the file is not analyzed again
-            until it (or something it imports) changes.
-            By default (or when zero), there is no maximum. Instead, a
-            file stops being analyzed after 3 analyses in a row find
-            nothing new, even if some of its conditions remain open.
+            condition. (125 by default)
+            Each file is analyzed three times, checking its open conditions
+            with N^(1/3), N^(2/3), and then N max_uninteresting_iterations;
+            analysis then stops until the file (or something it imports)
+            changes.
+            When zero, analyses continue forever, each with 5 times the
+            max_uninteresting_iterations of the last.
             """),
         )
     return parser
