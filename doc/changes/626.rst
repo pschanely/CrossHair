@@ -1,0 +1,3 @@
+* Report failing PEP 316 postconditions for functions decorated with
+  ``functools.wraps`` instead of incorrectly confirming them.
+  (`see #626 <https://github.com/pschanely/CrossHair/issues/626>`__)

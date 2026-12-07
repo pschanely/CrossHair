@@ -2,8 +2,9 @@ import contextlib
 import copy
 import functools
 import os
+from dataclasses import replace
 from types import FrameType
-from typing import Callable, Dict, Mapping, Optional, Set, Tuple
+from typing import Callable, Dict, Iterator, List, Mapping, Optional, Set, Tuple
 
 from crosshair.condition_parser import (
     ConditionParser,
@@ -108,8 +109,9 @@ def EnforcementWrapper(
                                 f'Precondition "{precondition.expr_source}" was not satisfied '
                                 f'before calling "{fn.__name__}"'
                             )
-            with ResumedTracing():
-                ret = fn(*a, **kw)
+            with enforced.currently_executing(conditions.fn):
+                with ResumedTracing():
+                    ret = fn(*a, **kw)
             with enforced.currently_enforcing(fn):
                 if fn.__name__ in ("__init__", "__new__"):
                     old["self"] = a[0]
@@ -190,6 +192,7 @@ class EnforcedConditions(TracingModule):
         )
         self.interceptor = interceptor
         self.fns_enforcing: Optional[Set[Callable]] = None
+        self.running_wrapped_functions: List[Set[int]] = []
         self.codeobj_cache: Dict[object, bool] = {}
 
     @contextlib.contextmanager
@@ -202,6 +205,42 @@ class EnforcedConditions(TracingModule):
                 yield None
             finally:
                 self.fns_enforcing.remove(fn)
+
+    @contextlib.contextmanager
+    def currently_executing(self, fn: Callable) -> Iterator[None]:
+        """Track functions whose copied contracts are checked on the outer call."""
+        wrapped_functions: Set[int] = set()
+        current_fn = getattr(fn, "__func__", fn)
+        seen_functions = {id(current_fn)}
+        while True:
+            wrapped_fn = getattr(current_fn, "__dict__", {}).get("__wrapped__")
+            if wrapped_fn is None:
+                break
+            current_fn = getattr(wrapped_fn, "__func__", wrapped_fn)
+            function_id = id(current_fn)
+            if function_id in seen_functions:
+                break
+            seen_functions.add(function_id)
+            wrapped_functions.add(function_id)
+
+        if not wrapped_functions:
+            yield None
+            return
+
+        self.running_wrapped_functions.append(wrapped_functions)
+        try:
+            yield None
+        finally:
+            self.running_wrapped_functions.pop()
+
+    def is_wrapped_function(self, fn: Callable) -> bool:
+        """Whether fn is an implementation behind an executing wrapper."""
+        fn = getattr(fn, "__func__", fn)
+        function_id = id(fn)
+        return any(
+            function_id in wrapped_functions
+            for wrapped_functions in self.running_wrapped_functions
+        )
 
     # TODO: replace this with PushedModule(EnforcedConditions)?
     @contextlib.contextmanager
@@ -253,6 +292,7 @@ class EnforcedConditions(TracingModule):
             return None
         if isinstance(fn, NoEnforce):
             return fn.fn
+        wrapped_function = self.is_wrapped_function(fn)
         if isinstance(fn, type) and fn not in (super, type):
             return manual_constructor(fn)
 
@@ -276,6 +316,11 @@ class EnforcedConditions(TracingModule):
             conditions = None
         if conditions is None:
             return None
+        if wrapped_function:
+            # The outer wrapper's copied postcondition is checked on its result.
+            conditions = replace(conditions, post=[])
+            if not conditions.has_any():
+                return None
         # debug("Enforcing conditions on", fn, " type(binding)=", type(binding_target))
         fn = self.interceptor(fn)  # conditions.fn)  # type: ignore
         wrapper = EnforcementWrapper(fn, conditions, self, binding_target)  # type: ignore

@@ -1,5 +1,6 @@
 import abc
 import dataclasses
+import functools
 import importlib
 import inspect
 import math
@@ -597,6 +598,47 @@ def test_not_implemented_error_is_reported() -> None:
 
     actual, expected = check_exec_err(f, "NotImplementedError")
     assert actual == expected
+
+
+def test_pep316_wrapped_function_reports_failed_postcondition() -> None:
+    def transparent_wrapper(fn):
+        @functools.wraps(fn)
+        def wrapper(*args, **kwargs):
+            return fn(*args, **kwargs)
+
+        return wrapper
+
+    @transparent_wrapper
+    def wrapped(values: list[int]) -> tuple[int, ...]:
+        """post: all(value in _ for value in values)"""
+        return ()
+
+    check_states(
+        wrapped,
+        POST_FAIL,
+        AnalysisOptionSet(analysis_kind=[AnalysisKind.PEP316]),
+    )
+
+
+def test_pep316_wrapped_function_checks_the_wrapper_result() -> None:
+    def repairing_wrapper(fn):
+        @functools.wraps(fn)
+        def wrapper(value: int) -> int:
+            fn(value)
+            return 1
+
+        return wrapper
+
+    @repairing_wrapper
+    def wrapped(value: int) -> int:
+        """post: _ == 1"""
+        return 0
+
+    check_states(
+        wrapped,
+        MessageType.CONFIRMED,
+        AnalysisOptionSet(analysis_kind=[AnalysisKind.PEP316]),
+    )
 
 
 def test_methods_directly() -> None:

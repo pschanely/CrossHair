@@ -1914,8 +1914,13 @@ def attempt_call(
         unenforced_fn = NoEnforce(fn)
         bargs, bkwargs = bound_args.args, bound_args.kwargs
         debug("Starting function body")
-        with enforced_conditions.enabled_enforcement(), short_circuit, ResumedTracing():
-            __return__ = unenforced_fn(*bargs, **bkwargs)
+        with enforced_conditions.currently_executing(fn):
+            with (
+                enforced_conditions.enabled_enforcement(),
+                short_circuit,
+                ResumedTracing(),
+            ):
+                __return__ = unenforced_fn(*bargs, **bkwargs)
         old_args = (
             _UnavailableOld()
             if snapshot.failures()
