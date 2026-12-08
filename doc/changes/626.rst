@@ -1,5 +1,0 @@
-* Check PEP 316 contracts on decorated functions (``functools.wraps``,
-  ``functools.lru_cache``, and others that set ``__wrapped__``) against the
-  undecorated function, instead of falsely confirming failing postconditions.
-  The decorator itself no longer runs during analysis.
-  (`see #626 <https://github.com/pschanely/CrossHair/issues/626>`__)

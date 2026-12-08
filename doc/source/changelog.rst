@@ -9,6 +9,44 @@ Next Version
 .. unreleased-changes
 
 
+Version 0.0.117
+---------------
+
+* Check PEP 316 contracts on decorated functions (``functools.wraps``,
+  ``functools.lru_cache``, and others that set ``__wrapped__``) against the
+  undecorated function, instead of falsely confirming failing postconditions.
+  The decorator itself no longer runs during analysis.
+  (`see #626 <https://github.com/pschanely/CrossHair/issues/626>`__)
+* Under the experimental cvc5 backend, ``float.as_integer_ratio()`` (and so
+  ``fractions.Fraction(float)``) realizes IEEE-based symbolic floats instead of
+  abandoning the path.
+* Fixed ``math.sumprod()`` on generators of symbolic floats losing the
+  extended precision of the concrete function.
+* Fixed ``round(float, ndigits)`` on symbolic floats: it no longer overflows on
+  very large or small ``ndigits``. IEEE-based symbolic floats now round exactly
+  like CPython (half to even on the exact binary value) without realizing.
+* ``float.as_integer_ratio()`` (and so ``fractions.Fraction(float)``) realizes
+  only the sign and exponent of IEEE-based symbolic floats, not the whole value.
+ * The language server now requires pygls 2.0 or newer.
+ * Fixed the language server under pygls 2, which never reported problems for
+   opened files.
+ * Fixed the language server on Windows not clearing a file's problems while it
+   is being edited.
+ * ``crosshair watch`` and the language server now restart analysis only for the
+   files that import a changed file, rather than for every file. Each file's
+   analysis effort grows independently. Conditions that have been confirmed or
+   refuted are not re-analyzed, and files stop being analyzed once their effort
+   reaches its maximum, until something they depend on changes.
+ * Fixed the language server's diagnostics and log messages under pygls 2.
+ * ``crosshair watch`` and ``crosshair server`` now accept
+   ``--max_uninteresting_iterations`` (125 by default; zero means no limit). Each
+   file is analyzed with N^(1/3), N^(2/3), and then N iterations, so the most
+   effort spent on a condition matches
+   ``crosshair check`` with the same option.
+ * The language server now sends a ``crosshair/status`` notification describing
+   its progress on each open file, as described in the IDE integration guide.
+
+
 Version 0.0.116
 ---------------
 
