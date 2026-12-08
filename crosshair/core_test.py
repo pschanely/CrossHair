@@ -1,5 +1,6 @@
 import abc
 import dataclasses
+import functools
 import importlib
 import inspect
 import math
@@ -596,6 +597,63 @@ def test_not_implemented_error_is_reported() -> None:
         raise NotImplementedError
 
     actual, expected = check_exec_err(f, "NotImplementedError")
+    assert actual == expected
+
+
+def passthrough(fn):
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        return fn(*args, **kwargs)
+
+    return wrapper
+
+
+def test_pep316_contract_on_decorated_function_is_checked():
+    @passthrough
+    def f(values: List[int]) -> Tuple[int, ...]:
+        """post: all(value in _ for value in values)"""
+        return ()
+
+    check_states(f, POST_FAIL)
+
+
+def test_pep316_contract_describes_the_undecorated_function():
+    def always_one(fn):
+        @functools.wraps(fn)
+        def wrapper(value: int) -> int:
+            fn(value)
+            return 1
+
+        return wrapper
+
+    @always_one
+    def f(value: int) -> int:
+        """post: _ == 1"""
+        return 0
+
+    check_states(f, POST_FAIL)
+
+
+def test_pep316_contract_under_lru_cache():
+    @functools.lru_cache
+    def f(x: int) -> int:
+        """post: _ != 42"""
+        return x
+
+    check_states(f, POST_FAIL)
+
+
+class DecoratedMethodExample:
+    @passthrough
+    def method(self, x: int) -> int:
+        """post: _ != 42"""
+        return x
+
+
+def test_pep316_contract_on_decorated_method_is_checked():
+    actual, expected = check_messages(
+        analyze_class(DecoratedMethodExample), state=MessageType.POST_FAIL
+    )
     assert actual == expected
 
 

@@ -668,6 +668,10 @@ class Pep316Parser(ConcreteConditionParser):
         if fn_and_sig is None:
             return None
         fn, sig = fn_and_sig
+        if not isinstance(fn, types.MethodType):
+            # Contracts describe the undecorated function. (a bound method is left
+            # alone: its __wrapped__ is the underlying unbound function)
+            fn = inspect.unwrap(fn)
         filename, first_fn_lineno, _lines = sourcelines(fn)
         if isinstance(fn, types.BuiltinFunctionType):
             return Conditions(fn, fn, [], [], frozenset(), sig, frozenset(), [])
