@@ -150,6 +150,10 @@ See the `PEP 316`_ specification for details. In short:
   - Class invariants apply additional pre- and post-conditions to each member
     function.
 
+- A contract describes the function whose docstring holds it. When a decorator
+  wraps the function (via ``functools.wraps`` or ``__wrapped__``), CrossHair
+  checks the contract against the undecorated function and does not run the
+  decorator.
 - Note: Unlike contracts on standalone functions, contracts on class methods
   often encourage/require contracts on the entire class.
 
