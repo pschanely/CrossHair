@@ -2046,7 +2046,10 @@ class PreciseIeeeSymbolicFloat(SymbolicFloat):
     def as_integer_ratio(self) -> Tuple[Integral, Integral]:
         with NoTracing():
             self._check_finite_convert_to("integer ratio")
-            parts = _fp_decompose(context_statespace(), self.var)
+            try:
+                parts = _fp_decompose(context_statespace(), self.var)
+            except CrosshairUnsupported:
+                return realize(self).as_integer_ratio()
             significand, exponent = parts.significand, parts.exponent
             if exponent >= 0:
                 numerator = smt.mul(
