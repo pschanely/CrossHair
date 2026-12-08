@@ -5399,6 +5399,16 @@ def test_ieee_float_as_integer_ratio(concrete_x, space):
     assert ratio == concrete_x.as_integer_ratio()
 
 
+def test_ieee_float_as_integer_ratio_without_bit_patterns(space, monkeypatch):
+    def unsupported(expr):
+        raise CrosshairUnsupported
+
+    monkeypatch.setattr(smt, "fp_to_ieee_bv", unsupported)
+    x = _pinned_ieee_float(space, 0.375)
+    with ResumedTracing():
+        assert x.as_integer_ratio() == (3, 8)
+
+
 def test_ieee_float_as_integer_ratio_stays_symbolic(space):
     with NoTracing():
         x = PreciseIeeeSymbolicFloat("x")
