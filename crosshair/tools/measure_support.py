@@ -65,6 +65,7 @@ from hypothesis import strategies as st
 
 import crosshair.core_and_libs  # noqa: F401  -- loads opcode patches / registrations
 from crosshair.behavior_compare import (
+    IEEE_FLOAT_MODEL,
     CallSpec,
     Divergence,
     _is_opaque,
@@ -697,7 +698,8 @@ def _diff_black(
     This is the thorough soundness signal: the holdout only catches *inverse*
     unsoundness (falsely confirming no input yields an output), so forward bugs
     like ``float // float`` returning an int read GREEN without it.  Ops whose
-    output legitimately varies (order/identity) are left to the holdout."""
+    output legitimately varies (order/identity) are left to the holdout.  Floats
+    are checked under IEEE semantics only."""
     if call is None or label in NOT_VALUE_FUNCTION:
         return None
     try:
@@ -705,6 +707,7 @@ def _diff_black(
             call,
             inputs_for(call, k=DIFF_K, seedkey=label),
             max_pin_iters=DIFF_MAX_PIN_ITERS,
+            float_models=(IEEE_FLOAT_MODEL,),
         )
     except BaseException:
         return None  # never let the soundness probe break measurement

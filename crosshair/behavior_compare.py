@@ -835,6 +835,7 @@ def run_differential(
     max_pin_iters: int = _DIFF_MAX_PIN_ITERS,
     pin_timeout: float = _DIFF_PIN_TIMEOUT,
     tolerated_probes: AbstractSet[str] = frozenset(),
+    float_models: Tuple[FloatModel, ...] = (IEEE_FLOAT_MODEL, REAL_FLOAT_MODEL),
 ) -> DiffResult:
     """Drive one operation on each of ``inputs``, comparing a symbolic run (args
     pinned to the input) against a concrete run.  When the concrete run returns a
@@ -842,9 +843,9 @@ def run_differential(
     behaves (``probe_container_behavior``).
 
     When floats (or complex numbers) appear in the input or the concrete result,
-    the symbolic run happens under each float model: exactly matching under IEEE
-    semantics, and within a few ULPs under real-number semantics.  Container probes
-    run under IEEE semantics only.
+    the symbolic run happens under each of ``float_models``, matching within each
+    model's ULP tolerance.  Container probes run under the first of
+    ``float_models`` only.
 
     Returns a ``DiffResult`` with the count of inputs actually driven (and
     probed), the per-reason count of skipped runs, and the first ``Divergence``
@@ -882,13 +883,12 @@ def run_differential(
             # reimpl).  The support map greys these too.
             result.skipped[SkipReason.OPAQUE] += 1
             continue
-        if _contains_float((vals, concrete.ret)):
-            float_models: Tuple[FloatModel, ...] = (IEEE_FLOAT_MODEL, REAL_FLOAT_MODEL)
-            probe_model = IEEE_FLOAT_MODEL
-        else:
-            float_models = (ANY_FLOAT_MODEL,)
-            probe_model = ANY_FLOAT_MODEL
-        for float_model in float_models:
+        models = (
+            float_models
+            if _contains_float((vals, concrete.ret))
+            else (ANY_FLOAT_MODEL,)
+        )
+        for float_model in models:
             symbolic = run_symbolic_pinned(
                 applier, call.arg_names, vals, max_pin_iters, pin_timeout, float_model
             )
@@ -909,7 +909,7 @@ def run_differential(
                 concrete,
                 max_pin_iters,
                 pin_timeout,
-                probe_model,
+                models[0],
                 tolerated_probes,
                 result,
             )
