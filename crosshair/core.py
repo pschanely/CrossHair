@@ -187,6 +187,11 @@ class _StandaloneStatespace(ExitStack):
 standalone_statespace = _StandaloneStatespace()
 
 
+# Exceptions that symbolic execution can raise spuriously, because CrossHair's own
+# frames and data structures consume stack and memory.
+RESOURCE_EXHAUSTION_EXCEPTIONS = (RecursionError, MemoryError)
+
+
 def suspected_proxy_intolerance_exception(exc_value: Exception) -> bool:
     # NOTE: this is an intentionally very hacky function that is used to
     # skip iterations where a symbolic is used in some function that can't
@@ -265,6 +270,10 @@ class ExceptionFilter:
                 # See https://github.com/pschanely/CrossHair/issues/8
                 debug("Proxy intolerace:", exc_value, "at", format_exc())
                 raise CrosshairUnsupported("Detected proxy intolerance")
+            if isinstance(exc_value, RESOURCE_EXHAUSTION_EXCEPTIONS):
+                space = optional_context_statespace()
+                if space is not None:
+                    space.mark_approximate()
             if isinstance(exc_value, (Exception, PreconditionFailed)):
                 if smt.is_solver_error(exc_value) or isinstance(
                     exc_value,

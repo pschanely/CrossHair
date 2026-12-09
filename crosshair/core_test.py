@@ -1286,6 +1286,25 @@ def test_recursive_fn_ok() -> None:
     check_states(recursive_example, CONFIRMED)
 
 
+def test_spurious_recursion_error_is_not_reported() -> None:
+    def f(a: List[int]) -> int:
+        """
+        pre: len(a) == 3
+        post: _ == 2100
+        """
+        return len(a * 700)
+
+    check_states(f, CANNOT_CONFIRM)
+
+
+def test_real_recursion_error_is_reported() -> None:
+    def f(x: int) -> int:
+        """post: True"""
+        return f(x)
+
+    check_states(f, EXEC_ERR)
+
+
 def test_recursive_postcondition_ok() -> None:
     def f(x: int) -> int:
         """post: _ == f(-x)"""

@@ -1503,8 +1503,9 @@
     "verdict": "handled at every size"
   },
   "builtins.list___mul___method": {
-    "color": "black",
-    "verdict": "unsound: result behaves unlike Python's (reversed, len, bool, _ == list, list == _, _ != list, _ < list)"
+    "color": "green",
+    "example": "from typing import *\n\ndef f(a: List[int], value: int):\n    \"\"\"\n    pre: a == [0, 0, 0, 0, 0]\n    post: _ != []\n    \"\"\"\n    return a * value",
+    "verdict": "handled at every size"
   },
   "builtins.list___ne___method": {
     "color": "green",

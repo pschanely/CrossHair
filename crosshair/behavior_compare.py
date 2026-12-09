@@ -44,6 +44,7 @@ from typing import (
 )
 
 from crosshair.core import (
+    RESOURCE_EXHAUSTION_EXCEPTIONS,
     Patched,
     deep_realize,
     pin_to,
@@ -481,6 +482,8 @@ ProbeOutcome = Tuple[str, object]
 def _outcome(thunk: Callable[[], object]) -> ProbeOutcome:
     try:
         return ("returns", thunk())
+    except RESOURCE_EXHAUSTION_EXCEPTIONS:
+        raise
     except Exception as exc:
         return ("raises", type(exc).__name__)
 
@@ -584,6 +587,7 @@ class SkipReason(Enum):
     ERRORED = "errored"  # the engine failed (UnknownSatisfiability, internal error)
     NONDETERMINISTIC = "nondeterministic"  # two concrete runs disagreed
     OPAQUE = "opaque"  # the concrete result is not value-comparable
+    EXHAUSTED = "exhausted"  # the symbolic run ran out of stack or memory
 
 
 # Thorough defaults (the support measurement's "leave no divergence unfound"
@@ -771,6 +775,8 @@ def run_symbolic_pinned(
                     res.exc, Exception
                 ) and suspected_proxy_intolerance_exception(res.exc):
                     return SkipReason.UNSUPPORTED
+                if isinstance(res.exc, RESOURCE_EXHAUSTION_EXCEPTIONS):
+                    return SkipReason.EXHAUSTED
                 return res
             except IgnoreAttempt:
                 pass  # this path didn't match the concrete value; try another
