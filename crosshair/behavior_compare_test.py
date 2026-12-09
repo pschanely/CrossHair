@@ -351,3 +351,16 @@ def test_run_differential_float_tolerance_by_model(
     assert (result.divergence is not None) == diverges
     if diverges:
         assert "PreciseIeeeSymbolicFloat" in result.divergence.describe()
+
+
+def test_run_differential_runs_floats_under_given_models_only(monkeypatch):
+    from crosshair import behavior_compare
+
+    monkeypatch.setattr(
+        behavior_compare,
+        "run_symbolic_pinned",
+        _pinned_with_float_error(REAL_FLOAT_MODEL),
+    )
+    result = run_differential(_ADD_FLOAT, [(0.2,)], float_models=(IEEE_FLOAT_MODEL,))
+    assert result.divergence is None
+    assert result.checked == 1

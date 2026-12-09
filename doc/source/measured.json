@@ -1162,9 +1162,9 @@
     "verdict": "handled at every size"
   },
   "builtins.float___mod___method": {
-    "color": "black",
-    "example": "from typing import *\n\ndef f(a: float, value: float):\n    \"\"\"\n    pre: a == -2.6229075025237076e+16 and value == 2.5890419884777833e-42\n    post: _ == 8.12552781506134e-43\n    \"\"\"\n    return a % value",
-    "verdict": "unsound: forward result differs from Python"
+    "color": "yellow",
+    "example": "from typing import *\n\ndef f(a: float, value: float):\n    \"\"\"\n    pre: a == 4.0\n    post: _ != 4.0\n    \"\"\"\n    return a % value",
+    "verdict": "slows down past size 4"
   },
   "builtins.float___mul___method": {
     "color": "green",
