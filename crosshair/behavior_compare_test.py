@@ -207,6 +207,11 @@ def _raise_internal_symbolically(a):
         raise CrossHairInternal("boom")
 
 
+def _exhaust_stack_symbolically(a):
+    if optional_context_statespace() is not None:
+        raise RecursionError
+
+
 _OPAQUE = object()
 _COUNTER = itertools.count()
 
@@ -215,6 +220,7 @@ _COUNTER = itertools.count()
     "fn,reason",
     [
         (_raise_internal_symbolically, SkipReason.ERRORED),
+        (_exhaust_stack_symbolically, SkipReason.EXHAUSTED),
         (lambda a: next(_COUNTER), SkipReason.NONDETERMINISTIC),
         (lambda a: _OPAQUE, SkipReason.OPAQUE),
     ],

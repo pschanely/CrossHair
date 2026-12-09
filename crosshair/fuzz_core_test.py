@@ -78,9 +78,6 @@ KNOWN_FAILURES = {
     "decimal.IEEEContext": "[3.14+] symbolic int rejected by the C context helper",
     # Symbolic str operations diverge from concrete.
     "inspect.getblock": "symbolic source tokenization diverges (TypeError)",
-    # seq * n nests n concatenations; large n exceeds the recursion limit.
-    "list.__mul__": "symbolic list * large int raises RecursionError (Python 3.10-3.12)",
-    "traceback.StackSummary.__mul__": "symbolic list * large int raises RecursionError (Python 3.10-3.12)",
 }
 
 # Container probes (see behavior_compare.probe_container_behavior) on which an
@@ -270,4 +267,5 @@ def test_input_counts_reported_even_when_skipped(monkeypatch, checked):
         "differential_errored": 0,
         "differential_nondeterministic": 0,
         "differential_opaque": 0,
+        "differential_exhausted": 0,
     }
