@@ -45,6 +45,7 @@ import shutil
 import sys
 import tempfile
 import time
+import traceback
 from pathlib import Path
 from typing import (
     Any,
@@ -76,6 +77,7 @@ from crosshair.inputgen import (  # shared surface + valid-input generation
     NOT_VALUE_FUNCTION,
     RECV,
     SKIP_DUNDERS,
+    Shape,
     _ann,
     _candidate_sigs,
     _func_candidate_sigs,
@@ -87,6 +89,7 @@ from crosshair.inputgen import (  # shared surface + valid-input generation
     is_deterministic,
     op_call,
     receiver_name,
+    render_args,
     surface,
     tuple_strategy,
 )
@@ -596,21 +599,51 @@ def _synth_candidates(
     recv_ann = RECV.get(typ, (f"{module}.{typ.__name__}", {}))[0]
     header = "" if module == "builtins" else f"import {module}\n"
     cands = []
-    for sig in _candidate_sigs(typ, method, module):
-        argnames = [n for n, _, _ in sig]
+    for shape in _candidate_sigs(typ, method, module):
+        argnames = list(shape.arg_names)
         recv = receiver_name(argnames)
-        expr = call_expr(method, argnames, recv)
+        expr = call_expr(method, argnames, recv, [kw for _n, kw in shape.key])
         if expr is None:  # operator form needs an arg the sig doesn't supply
             continue
+        recv_param = (recv, recv_ann, _ann(recv_ann))
+        for params in _variant_params(shape, module, method):
+            cands.append(([recv_param, *params], expr, header))
+    return cands
+
+
+def _func_candidates(module: str, func: str) -> List[Tuple[Any, str]]:
+    """[(params, expr), ...] candidate calls for ``module.func``, best-effort first;
+    ``params`` as in :func:`_synth_candidates` (no receiver)."""
+    cands = []
+    for shape in _func_candidate_sigs(module, func):
+        keywords = [kw for _n, kw in shape.key]
+        expr = f"{module}.{func}({render_args(shape.arg_names, keywords)})"
+        for params in _variant_params(shape, module, func):
+            cands.append((params, expr))
+    return cands
+
+
+def _variant_params(
+    shape: Shape, module: str, name: str
+) -> List[List[Tuple[str, str, Any]]]:
+    """One [(name, annotation, fuzz_spec), ...] per overload variant of ``shape``,
+    dropping variants whose arguments don't resolve to a fuzz spec."""
+    out = []
+    for variant in shape.variants:
         try:
-            params = [(recv, recv_ann, _ann(recv_ann))] + [
-                (n, ann, _resolve_arg(n, ann, lits, module, method))
-                for n, ann, lits in sig
-            ]
+            out.append(
+                [
+                    (
+                        a.name,
+                        a.annotation,
+                        _resolve_arg(a.name, a.annotation, a.literals, module, name),
+                    )
+                    for a in variant
+                ]
+            )
         except Exception:
             continue
-        cands.append((params, expr, header))
-    return cands
+    return out
 
 
 DIFF_K = 3  # valid inputs to try in the forward-soundness check
@@ -755,26 +788,14 @@ def measure_func(module: str, func: str) -> Optional[Tuple[str, str, Optional[st
             return ("?", "not in runtime: absent from interpreter", None)
     except Exception:
         return ("?", "not in runtime: module import failed", None)
-    cands = _func_candidate_sigs(module, func)
-    if not cands:
+    if not _func_candidate_sigs(module, func):
         return ("?", "no signature: no synthesizable call", None)
     seedkey = f"{module}.{func}"
     black = _diff_black(seedkey, func_call(module, func))  # forward-soundness first
     if black:
         return black
     header = f"import {module}\n"
-    drivable = []  # (params, expr) for each candidate whose arguments resolve
-    for sig in cands:
-        argnames = [n for n, _, _ in sig]
-        expr = f"{module}.{func}({', '.join(argnames)})"
-        try:
-            params = [
-                (n, ann, _resolve_arg(n, ann, lits, module, func))
-                for n, ann, lits in sig
-            ]
-        except Exception:
-            continue
-        drivable.append((params, expr))
+    drivable = _func_candidates(module, func)
     if not drivable:  # every candidate raised while resolving arguments
         return ("?", "no signature: no resolvable arguments", None)
     # zero-arg funcs are still measurable: invert the RETURN (CrossHair models
@@ -795,6 +816,8 @@ def measure_func(module: str, func: str) -> Optional[Tuple[str, str, Optional[st
     # keeps an input whose call actually changes its first argument, so a non-mutator
     # just yields no sample and keeps deferring (mirrors measure_op).
     for params, expr in drivable:
+        if not params:  # no argument to mutate
+            continue
         color, verdict, demo = _sweep(
             params, expr, header, module, seedkey, defer_on_norun=True, mut=True
         )
@@ -820,13 +843,15 @@ def _cleanup_tmp() -> None:
 def _safe(call: Callable[[], Any]) -> Any:
     """Run a measurement, silencing the op's own stdout/stderr (some ops print --
     calendar.prcal, pprint, ...) and never letting any BaseException (incl.
-    CrossHair's ControlFlowException internals) escape a worker."""
+    CrossHair's ControlFlowException internals) escape a worker.  An exception
+    is reported on stderr and yields None."""
     try:
         with contextlib.redirect_stdout(_DEVNULL), contextlib.redirect_stderr(_DEVNULL):
             return call()
     except (KeyboardInterrupt, SystemExit):
         raise
     except BaseException:
+        print(traceback.format_exc(limit=-1).rstrip(), file=sys.stderr, flush=True)
         return None
     finally:
         _cleanup_tmp()
@@ -1085,7 +1110,15 @@ def _measure_cmd(
     worker: Callable[[Any], Tuple[Optional[str], str, Any]],
     label_w: int,
 ) -> None:
-    tally = {"green": 0, "yellow": 0, "red": 0, "black": 0, "?": 0, "skip": 0}
+    tally = {
+        "green": 0,
+        "yellow": 0,
+        "red": 0,
+        "black": 0,
+        "?": 0,
+        "skip": 0,
+        "error": 0,
+    }
     out = {}
     # Track which curated demo overrides actually landed as a cell's demo, and why
     # the rest were dropped -- so a harvested demo silently going unused is visible.
@@ -1098,8 +1131,15 @@ def _measure_cmd(
     for key, label, res in _run_tasks(tasks, worker, args.jobs):
         done += 1
         if res is None:
-            tally["skip"] += 1
-            print(f"  [{done}/{len(tasks)}] skip {label}", file=sys.stderr, flush=True)
+            # A keyed None is a measurement that raised; an unkeyed one timed out
+            # or crashed its worker.
+            outcome = "error" if key else "skip"
+            tally[outcome] += 1
+            print(
+                f"  [{done}/{len(tasks)}] {outcome} {label}",
+                file=sys.stderr,
+                flush=True,
+            )
             continue
         color, verdict, example = res
         tally[color] += 1
@@ -1128,10 +1168,15 @@ def _measure_cmd(
     print("-" * (label_w + 30))
     print(
         f"green={tally['green']} yellow={tally['yellow']} red={tally['red']} "
-        f"black={tally['black']} defer(?)={tally['?']} skipped={tally['skip']}"
+        f"black={tally['black']} defer(?)={tally['?']} skipped={tally['skip']} "
+        f"errors={tally['error']}"
     )
     _report_overrides(ov_used, ov_drop)
     _emit(args, out)
+    if tally["error"]:
+        raise SystemExit(
+            f"{tally['error']} measurement(s) raised; their tracebacks are on stderr"
+        )
 
 
 def _report_overrides(used: Dict[str, str], dropped: Dict[str, str]) -> None:

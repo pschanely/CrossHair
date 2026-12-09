@@ -7,9 +7,11 @@ import pytest
 pytest.importorskip("hypothesis")  # imported by crosshair.tools.measure_support
 
 from crosshair.tools.measure_support import (
+    _func_candidates,
     _is_echo,
     _noise,
     _pair_noise,
+    _synth_candidates,
     _upgrade_echo_witness,
 )
 
@@ -73,3 +75,28 @@ def test_upgrade_echo_witness_gives_up_on_identity():
         )
         is None
     )
+
+
+def test_synth_candidates_drives_method_call_shapes():
+    exprs = [expr for _params, expr, _header in _synth_candidates(str, "split")]
+    assert exprs == ["a.split()", "a.split(sep, maxsplit)"]
+    params, _expr, _header = _synth_candidates(str, "split")[1]
+    assert [(n, ann) for n, ann, _spec in params] == [
+        ("a", "str"),
+        ("sep", "str"),
+        ("maxsplit", "int"),
+    ]
+
+
+def test_func_candidates_cover_each_overload_variant():
+    sigs = [
+        (expr, [ann for _n, ann, _spec in params])
+        for params, expr in _func_candidates("re", "sub")
+    ]
+    assert ("re.sub(pattern, repl, string)", ["str", "str", "str"]) in sigs
+    assert ("re.sub(pattern, repl, string)", ["bytes", "bytes", "bytes"]) in sigs
+
+
+def test_func_candidates_render_keyword_only_arguments():
+    exprs = [expr for _params, expr in _func_candidates("builtins", "sorted")]
+    assert "builtins.sorted(iterable, reverse=reverse)" in exprs

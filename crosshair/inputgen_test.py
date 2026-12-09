@@ -97,9 +97,11 @@ _SWEEP = textwrap.dedent("""
         # names the culprit and survives a hard process-group kill of the child.
         with open(heartbeat, "w") as fh:
             fh.write(f"{i}/{total} {time.time()-start:.0f}s {op.key}\\n")
-        reason = probe_side_effect(op.call, seedkey=None)
-        if reason is not None:
-            bad.append(f"{op.key}: {reason}")
+        for call in op.drives():
+            reason = probe_side_effect(call, seedkey=None)
+            if reason is not None:
+                bad.append(f"{op.key} [{call.expr}]: {reason}")
+                break
     with open(offenders, "w") as fh:
         fh.write("\\n".join(bad))
     """)
@@ -115,7 +117,8 @@ def test_uncategorized_ops_probe_cleanly():
     """One-sided guard on the classification exclusion lists.
 
     Every op the concrete support sweep runs forward -- i.e. every drivable op we
-    DON'T already classify away -- must run under the side-effect probe cleanly:
+    DON'T already classify away -- must run under the side-effect probe cleanly, in
+    each of its call shapes:
     without blocking, crashing the interpreter, or reaching for I/O.  A non-clean
     result names an op the sweep would run for real (wedging a worker, or doing
     actual I/O), so it must be categorized:
@@ -177,8 +180,10 @@ def test_uncategorized_ops_probe_cleanly():
                 "isolated, then add it to PROBE_HAZARD_OVERRIDES:\n  "
                 + (_read(heartbeat) or "(no heartbeat written)")
             )
+        offenders_text = _read(offenders_path)
+        last_heartbeat = _read(heartbeat)
 
-    offenders = [line for line in _read(offenders_path).splitlines() if line.strip()]
+    offenders = [line for line in offenders_text.splitlines() if line.strip()]
     detail = "\n  ".join(offenders)
     if proc.returncode != 0:
         # The sweep process died -- an op crashed the interpreter (the auditwall
@@ -186,7 +191,7 @@ def test_uncategorized_ops_probe_cleanly():
         detail += (
             f"\n[sweep exited {proc.returncode}: an op crashed the interpreter; the "
             "heartbeat names the in-flight op -- confirm with "
-            f"probe_side_effect_isolated]\n  {_read(heartbeat)}"
+            f"probe_side_effect_isolated]\n  {last_heartbeat}"
         )
     assert proc.returncode == 0 and not offenders, (
         "uncategorized ops don't probe cleanly (I/O side effect, or a hang/crash); "

@@ -1997,6 +1997,19 @@ SIDE_EFFECT_OVERRIDES: Dict[str, str] = {
     "os.lchmod": "mutates the filesystem (I/O)",  # win32 / darwin / BSD
     "os.chflags": "mutates the filesystem (I/O)",  # darwin / BSD
     "os.lchflags": "mutates the filesystem (I/O)",  # darwin / BSD
+    "posix.lchmod": "mutates the filesystem (I/O)",  # darwin / BSD
+    "posix.chflags": "mutates the filesystem (I/O)",  # darwin / BSD
+    "posix.lchflags": "mutates the filesystem (I/O)",  # darwin / BSD
+    # --- ops whose I/O only a non-primary call shape reaches
+    "asyncio.gather": "creates an event loop (opens a socket pair)",
+    "logging.basicConfig": "opens a log file (I/O)",
+    "tempfile.TemporaryFile": "creates a temporary file (I/O)",
+    "cProfile.runctx": "writes profile stats to a file (I/O)",
+    "profile.runctx": "writes profile stats to a file (I/O)",
+    "shutil.copy": "filesystem I/O",
+    "shutil.copy2": "filesystem I/O",
+    "shutil.copytree": "filesystem I/O",
+    "shutil.move": "filesystem I/O",
     # --- process exec / credential / node-creation ops the I/O sweep missed: a
     # fuzzed arg errors BEFORE the audit event fires, so the probe reads clean, but
     # with valid args they replace the process / drop privileges / touch the fs. ---
@@ -2316,6 +2329,7 @@ PROBE_HAZARD_OVERRIDES: Dict[str, str] = {
     "ctypes.string_at": "dereferences an arbitrary address (crashes the probe)",
     "ctypes.wstring_at": "dereferences an arbitrary address (crashes the probe)",
     "ctypes.memoryview_at": "dereferences an arbitrary address (crashes the probe)",
+    "locale.dcgettext": "[macOS] libintl aborts on an invalid category (crashes the probe)",
     # Windows console reads (msvcrt) block on real console input (they read CONIN$,
     # not the redirected sys.stdin) -- hand-classified; dormant off Windows.
     "msvcrt.getch": "blocks on console input",
