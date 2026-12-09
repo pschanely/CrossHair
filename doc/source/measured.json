@@ -1813,8 +1813,9 @@
     "verdict": "handled at every size [mut]"
   },
   "builtins.set_symmetric_difference_method": {
-    "color": "black",
-    "verdict": "unsound: result behaves unlike Python's (repr)"
+    "color": "green",
+    "example": "from typing import *\n\ndef f(a: Set[int], s: List[int]):\n    \"\"\"\n    pre: a == {0, 1, 2, 3, 4}\n    post: _ != {1, 2, 3, 4}\n    \"\"\"\n    return a.symmetric_difference(s)",
+    "verdict": "handled at every size"
   },
   "builtins.set_symmetric_difference_update_method": {
     "color": "green",

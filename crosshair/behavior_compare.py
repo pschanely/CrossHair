@@ -503,6 +503,14 @@ def _iteration_outcome(
     return _outcome(run)
 
 
+def _repr_outcome(value: object) -> ProbeOutcome:
+    def run() -> object:
+        text = repr(value)
+        return "".join(sorted(text)) if _is_unordered(value) else text
+
+    return _outcome(run)
+
+
 def containers_with_same_contents(value: Iterable[object]) -> Dict[str, Any]:
     """Containers of several builtin types holding the items of a concrete value."""
     items = list(value)
@@ -533,7 +541,7 @@ def probe_container_behavior(
         "reversed": _iteration_outcome(value, reversed),
         "contains item": _outcome(lambda: [x in value for x in sample_items]),
         "type": _outcome(lambda: _type_name(value)),
-        "repr": _outcome(lambda: repr(value)),
+        "repr": _repr_outcome(value),
         "len": _outcome(lambda: len(value)),
         "bool": _outcome(lambda: bool(value)),
         "hashable": _outcome(lambda: hash(value) is not None),
