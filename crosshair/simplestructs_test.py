@@ -27,7 +27,7 @@ def test_ShellMutableMap() -> None:
     m[4] = None
     del m[5]
     assert len(m) == 3
-    assert list(m) == [6, 3, 4]
+    assert list(m) == [4, 6, 3]
     assert m[4] is None
     with pytest.raises(KeyError):
         m[5]
@@ -43,6 +43,16 @@ def test_ShellMutableMap_reversed_is_reverse_of_iteration() -> None:
     del m[4]
     assert list(reversed(m)) == list(reversed(list(m)))
     assert list(reversed(m)) == [3, 5, 2, 1]
+
+
+def test_SimpleDict_nan_key_identity() -> None:
+    nan = float("nan")
+    d = SimpleDict([])
+    d[nan] = 1
+    d[nan] = 2
+    assert list(d.items()) == [(nan, 2)]
+    del d[nan]
+    assert len(d) == 0
 
 
 def test_ShellMutableMap_popitem_ordering() -> None:

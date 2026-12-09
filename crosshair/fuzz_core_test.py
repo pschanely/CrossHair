@@ -83,10 +83,7 @@ KNOWN_FAILURES = {
 # Container probes (see behavior_compare.probe_container_behavior) on which an
 # op's unrealized result is known to diverge.  A divergence on any other probe
 # fails the test; a divergence only on these xfails it.
-KNOWN_PROBE_DIVERGENCES = {
-    # The merged dict iterates in a solver-chosen order, not insertion order.
-    "dict.__or__": frozenset({"iter", "reversed", "repr"}),
-}
+KNOWN_PROBE_DIVERGENCES: dict[str, frozenset[str]] = {}
 
 # Divergences that surface only on Windows (issue #467, the Windows op triage).
 # Scoped to win32 -- not folded into KNOWN_FAILURES -- so they don't muddy the

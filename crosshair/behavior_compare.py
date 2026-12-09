@@ -77,13 +77,6 @@ from crosshair.util import (
 )
 
 
-class _Missing:
-    pass
-
-
-_MISSING = _Missing()
-
-
 class _Unrealizable:
     """
     Sentinel type returned by `safe_deep_realize` when realization fails.
@@ -145,7 +138,7 @@ def flexible_equal(a: object, b: object, max_ulps: int = 0) -> bool:
     Compare values, recursing into containers.
 
     NaNs equal each other, and floats (or complex components) at most ``max_ulps``
-    representable steps apart are equal.
+    representable steps apart are equal. Mappings must also agree on key order.
     """
     if a is b:
         return True
@@ -173,19 +166,11 @@ def flexible_equal(a: object, b: object, max_ulps: int = 0) -> bool:
         if len(a) != len(b):  # type: ignore
             return False
         if isinstance(a, Mapping):
-            for k, v in a.items():
-                if not flexible_equal(
-                    v,
-                    b.get(k, _MISSING),  # type: ignore
-                    max_ulps,
-                ):
-                    return False
-            return True
-        else:
-            return all(
-                flexible_equal(ai, bi, max_ulps)
-                for ai, bi in zip(a, b)  # type: ignore
-            )
+            a, b = a.items(), b.items()  # type: ignore
+        return all(
+            flexible_equal(ai, bi, max_ulps)
+            for ai, bi in zip(a, b)  # type: ignore
+        )
 
     return a == b
 

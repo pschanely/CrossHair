@@ -54,8 +54,10 @@ def test_flexible_equal():
 
     ordered_dict_1 = {1: 2, 3: 4}
     ordered_dict_2 = {3: 4, 1: 2}
-    assert list(ordered_dict_1.items()) != list(ordered_dict_2.items())
-    assert flexible_equal(ordered_dict_1, ordered_dict_2)
+    assert ordered_dict_1 == ordered_dict_2
+    assert not flexible_equal(ordered_dict_1, ordered_dict_2)
+
+    assert flexible_equal({float("nan"): 1, 2: 3}, {float("nan"): 1, 2: 3})
 
 
 def test_summarize_execution_realizes_post_args_on_exception():

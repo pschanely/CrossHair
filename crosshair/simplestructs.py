@@ -110,14 +110,23 @@ class MapBase(collections.abc.MutableMapping):
         contents = ", ".join(f"{repr(k)}: {repr(v)}" for (k, v) in self.items())
         return "{" + contents + "}"
 
-    def __or__(self, other: Mapping) -> Mapping:
-        if not isinstance(other, Mapping):
-            raise TypeError
+    def __or__(self, other: object) -> Mapping:
+        if not isinstance(other, dict):
+            return NotImplemented
         union_map = self.copy()
         union_map.update(other)
         return union_map
 
-    __ror__ = __or__
+    def __ror__(self, other: object) -> Mapping:
+        if not isinstance(other, dict):
+            return NotImplemented
+        union_map = ShellMutableMap(SimpleDict(list(other.items())))
+        union_map.update(self)
+        return union_map
+
+    def __ior__(self, other: object) -> "MapBase":
+        self.update(other)  # type: ignore
+        return self
 
     def values(self):
         return dict_values(self)
@@ -163,35 +172,35 @@ class SimpleDict(MapBase):
         """
         self.contents_ = contents
 
-    def __getitem__(self, key, default=_MISSING):
+    def _index_of(self, key) -> Optional[int]:
         if not is_hashable(key):
             raise TypeError("unhashable type")
-        for k, v in self.contents_:
-            # Note that the identity check below is not just an optimization;
-            # it is required to implement the semantics of NaN dict keys
+        for i, (k, _) in enumerate(self.contents_):
+            # The identity check is required to implement the semantics of NaN keys.
             if k is key or k == key:
-                return v
+                return i
+        return None
+
+    def __getitem__(self, key, default=_MISSING):
+        idx = self._index_of(key)
+        if idx is not None:
+            return self.contents_[idx][1]
         if default is _MISSING:
             raise KeyError
         return default
 
     def __setitem__(self, key, value):
-        if not is_hashable(key):
-            raise TypeError("unhashable type")
-        for i, (k, v) in enumerate(self.contents_):
-            if k == key:
-                self.contents_[i] = (k, value)
-                return
-        self.contents_.append((key, value))
+        idx = self._index_of(key)
+        if idx is None:
+            self.contents_.append((key, value))
+        else:
+            self.contents_[idx] = (self.contents_[idx][0], value)
 
     def __delitem__(self, key):
-        if not is_hashable(key):
-            raise TypeError("unhashable type")
-        for i, (k, v) in enumerate(self.contents_):
-            if k == key:
-                del self.contents_[i]
-                return
-        raise KeyError
+        idx = self._index_of(key)
+        if idx is None:
+            raise KeyError
+        del self.contents_[idx]
 
     def __iter__(self):
         return (k for (k, v) in self.contents_)
@@ -220,19 +229,38 @@ _NOT_FOUND = object()
 
 
 class ShellMutableMap(MapBase, collections.abc.MutableMapping):
+    """
+    A mutable mapping layered over an immutable (and possibly symbolic) one.
+
+    Keys of ``_inner`` keep their position; ``_patches`` maps them to a
+    replacement value or ``_DELETED``. ``_appended`` holds keys that iterate
+    after the ``_inner`` keys: new keys, and ``_inner`` keys that were deleted
+    and then re-added.
+    """
+
     def __init__(self, inner: Mapping):
-        self._mutations: MutableMapping = SimpleDict([])
         self._inner = inner
+        self._patches: MutableMapping = SimpleDict([])
+        self._appended: MutableMapping = SimpleDict([])
         self._len = inner.__len__()
+
+    def _is_unmodified(self) -> bool:
+        return not self._patches and not self._appended
+
+    def _deleted_keys(self) -> list:
+        return [k for k, v in self._patches.items() if v is _DELETED]
 
     def _smt_for_python_eq(self, other_value: Any) -> Optional[smt.ExprRef]:
         """See :func:`~crosshair.core.smt_for_python_eq`"""
-        if not self._mutations:
+        if self._is_unmodified():
             return smt_for_python_eq(self._inner, other_value)
         return None
 
     def __getitem__(self, key):
-        ret = self._mutations.get(key, _NOT_FOUND)
+        ret = self._appended.get(key, _NOT_FOUND)
+        if ret is not _NOT_FOUND:
+            return ret
+        ret = self._patches.get(key, _NOT_FOUND)
         if ret is _DELETED:
             raise KeyError
         elif ret is _NOT_FOUND:
@@ -244,29 +272,23 @@ class ShellMutableMap(MapBase, collections.abc.MutableMapping):
         return self._reversed()
 
     def _reversed(self):
-        mutations = self._mutations
-        for k in reversed(mutations):
-            if mutations[k] is not _DELETED:
-                yield k
-        suppress = list(mutations.keys())  # check against list to avoid hash
+        yield from reversed(self._appended)
+        deleted = self._deleted_keys()  # check against list to avoid hash
         for k in reversed(self._inner):
-            if k not in suppress:
+            if k not in deleted:
                 yield k
 
     def __iter__(self):
-        mutations = self._mutations
-        suppress = list(mutations.keys())  # check against list to avoid hash
+        deleted = self._deleted_keys()  # check against list to avoid hash
         for k in self._inner:
-            if k not in suppress:
+            if k not in deleted:
                 yield k
-        for k, v in self._mutations.items():
-            if v is not _DELETED:
-                yield k
+        yield from self._appended
 
     def __eq__(self, other):
-        if not self._mutations:
+        if self._is_unmodified():
             with NoTracing():
-                if isinstance(other, ShellMutableMap) and not other._mutations:
+                if isinstance(other, ShellMutableMap) and other._is_unmodified():
                     other = other._inner
             return self._inner.__eq__(other)
         if not isinstance(other, collections.abc.Mapping):
@@ -285,22 +307,33 @@ class ShellMutableMap(MapBase, collections.abc.MutableMapping):
         return self._len
 
     def __setitem__(self, key, val):
-        if key not in self:
-            self._len += 1
-        self._mutations[key] = val
+        appended = self._appended
+        if key in appended:
+            appended[key] = val
+            return
+        patch = self._patches.get(key, _NOT_FOUND)
+        if patch is _NOT_FOUND:
+            if key in self._inner:
+                self._patches[key] = val
+                return
+        elif patch is not _DELETED:
+            self._patches[key] = val
+            return
+        appended[key] = val
+        self._len += 1
 
     def __delitem__(self, key):
-        first_hit = self._mutations.get(key, _NOT_FOUND)
-        if first_hit is _DELETED:
-            raise KeyError
-        if first_hit is _NOT_FOUND:
-            if key not in self._inner:
+        appended = self._appended
+        if key in appended:
+            del appended[key]
+        else:
+            patch = self._patches.get(key, _NOT_FOUND)
+            if patch is _DELETED:
                 raise KeyError
-        self._mutations[key] = _DELETED
+            if patch is _NOT_FOUND and key not in self._inner:
+                raise KeyError
+            self._patches[key] = _DELETED
         self._len -= 1
-
-    def _lastitem(self):
-        raise KeyError
 
     def pop(self, key, default=_MISSING):
         # CPython checks the empty case before attempting to hash the key.
@@ -327,7 +360,9 @@ class ShellMutableMap(MapBase, collections.abc.MutableMapping):
 
     def copy(self):
         m = ShellMutableMap(self._inner)
-        m._mutations = self._mutations.copy()
+        m._patches = self._patches.copy()
+        m._appended = self._appended.copy()
+        m._len = self._len
         return m
 
 

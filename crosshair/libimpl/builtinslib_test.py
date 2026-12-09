@@ -3614,6 +3614,66 @@ def test_dict___or___method():
         assert d | {1: 2} == {1: 2}
 
 
+def test_dict___or___operand_precedence(space):
+    a = proxy_for_type(Dict[int, int], "a")
+    with ResumedTracing():
+        pin_to(a, {1: 2, 3: 4})
+        assert list(({1: 1, 5: 5} | a).items()) == [(1, 2), (5, 5), (3, 4)]
+        assert list((a | {1: 1, 5: 5}).items()) == [(1, 1), (3, 4), (5, 5)]
+
+
+def test_dict___or___defers_to_other_mapping_types(space):
+    a = proxy_for_type(Dict[int, int], "a")
+    with ResumedTracing():
+        pin_to(a, {1: 2})
+        assert type(a | collections.UserDict({1: 1})) is collections.UserDict
+        assert type(collections.UserDict({1: 1}) | a) is collections.UserDict
+
+
+def test_dict___ior___mutates_in_place(space):
+    a = proxy_for_type(Dict[int, int], "a")
+    with ResumedTracing():
+        pin_to(a, {1: 2})
+        alias = a
+        a |= [(3, 4)]
+        a |= {1: 5}
+        assert alias is a
+        assert list(alias.items()) == [(1, 5), (3, 4)]
+
+
+def test_dict_overwrite_keeps_position(space):
+    a = proxy_for_type(Dict[int, int], "a")
+    with ResumedTracing():
+        space.add(len(a) == 2)
+        k1, k2 = a
+        a[k1] = 5
+        assert list(a) == [k1, k2]
+        assert list(reversed(a)) == [k2, k1]
+
+
+def test_dict_readded_key_moves_to_end(space):
+    a = proxy_for_type(Dict[int, int], "a")
+    with ResumedTracing():
+        space.add(len(a) == 2)
+        k1, k2 = a
+        del a[k1]
+        a.update([(k2, 0), (k1, 0)])
+        assert list(a) == [k2, k1]
+        assert list(reversed(a)) == [k1, k2]
+
+
+def test_dict_copy_after_mutations(space):
+    a = proxy_for_type(Dict[int, int], "a")
+    with ResumedTracing():
+        pin_to(a, {1: 2, 3: 4})
+        del a[1]
+        a[5] = 6
+        a[1] = 7
+        b = a.copy()
+        assert len(b) == 3
+        assert list(b.items()) == [(3, 4), (5, 6), (1, 7)]
+
+
 @pytest.mark.demo("yellow")
 def test_dict___delitem___method() -> None:
     def f(a: Dict[str, int]) -> None:
@@ -3864,7 +3924,7 @@ def test_dict_construction_copies_dict(space):
 def test_dict_construction_with_duplicate_keys(space):
     with ResumedTracing():
         d = dict([(1, 2), (3, 4), (1, 10), (5, 6), (3, 10)])
-        assert d == {1: 10, 3: 10, 5: 6}
+        assert list(d.items()) == [(1, 10), (3, 10), (5, 6)]
 
 
 def test_dict_over_objects(space: StateSpace) -> None:
