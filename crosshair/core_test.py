@@ -1287,12 +1287,12 @@ def test_recursive_fn_ok() -> None:
 
 
 def test_spurious_recursion_error_is_not_reported() -> None:
-    def f(a: List[int]) -> int:
-        """
-        pre: len(a) == 3
-        post: _ == 2100
-        """
-        return len(a * 700)
+    def f(x: int) -> int:
+        """post: True"""
+        with NoTracing():
+            if isinstance(x, SymbolicInt):
+                raise RecursionError
+        return x
 
     check_states(f, CANNOT_CONFIRM)
 
