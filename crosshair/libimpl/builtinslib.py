@@ -5434,9 +5434,7 @@ def _chr(i: int) -> Union[str, LazyIntSymbolicStr]:
     return chr(realize(i))
 
 
-def _dict(arg=_MISSING, **kwargs) -> Union[dict, ShellMutableMap]:
-    if not optional_context_statespace():
-        newdict: Union[dict, ShellMutableMap] = dict() if arg is _MISSING else dict(arg)
+def _dict(arg=_MISSING, **kwargs) -> ShellMutableMap:
     if isinstance(arg, Mapping):
         newdict = ShellMutableMap(SimpleDict(list(arg.items())))
     elif arg is _MISSING:
@@ -5458,9 +5456,8 @@ def _dict(arg=_MISSING, **kwargs) -> Union[dict, ShellMutableMap]:
             simpledict = SimpleDict(all_items)
         else:  # we have one or more key conflicts:
             simpledict = SimpleDict([])
-            for key, val in reversed(all_items):
-                if key not in simpledict:
-                    simpledict[key] = val
+            for key, val in all_items:
+                simpledict[key] = val
         newdict = ShellMutableMap(simpledict)
     else:
         raise TypeError
