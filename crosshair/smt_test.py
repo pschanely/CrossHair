@@ -1,5 +1,8 @@
 import math
+import queue
 import struct
+import threading
+import time
 from enum import IntEnum
 
 import pytest
@@ -133,3 +136,30 @@ def test_fp_fma_rounds_once():
     error = smt.fp_fma(smt.RNE, val(0.1), val(10.0), smt.fp_neg(product))
     solver = smt.Solver()
     assert not solver.is_sat(smt.not_(smt.fp_eq(error, val(2.0**-54))))
+
+
+def test_terms_can_be_freed_on_another_thread_while_solving():
+    batches: queue.SimpleQueue = queue.SimpleQueue()
+
+    def free_batches():
+        while batches.get() is not None:
+            pass
+
+    freer = threading.Thread(target=free_batches)
+    freer.start()
+    x = smt.const("x", smt.int_sort)
+    y = smt.const("y", smt.int_sort)
+    solver = smt.Solver()
+    deadline = time.monotonic() + 1.0
+    try:
+        i = 0
+        while time.monotonic() < deadline:
+            batches.put([smt.add(x, smt.int_val(i + j)) for j in range(200)])
+            solver.is_sat(
+                smt.eq(smt.add(smt.mul(x, x), smt.mul(y, y)), smt.int_val(50 + i % 7)),
+                smt.gt(x, smt.int_val(i % 5)),
+            )
+            i += 1
+    finally:
+        batches.put(None)
+        freer.join()

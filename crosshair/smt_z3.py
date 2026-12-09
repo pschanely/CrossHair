@@ -93,6 +93,8 @@ from crosshair.util import (
 
 ctx = z3.main_ctx()
 ctx_ref = ctx.ref()
+# Python's garbage collector can free z3 objects on any thread, even mid-solve.
+z3.Z3_enable_concurrent_dec_ref(ctx_ref)
 
 
 def is_solver_error(exc: BaseException) -> bool:
