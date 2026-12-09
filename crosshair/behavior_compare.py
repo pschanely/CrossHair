@@ -44,6 +44,7 @@ from typing import (
 )
 
 from crosshair.core import (
+    RESOURCE_EXHAUSTION_EXCEPTIONS,
     Patched,
     deep_realize,
     pin_to,
@@ -466,6 +467,8 @@ ProbeOutcome = Tuple[str, object]
 def _outcome(thunk: Callable[[], object]) -> ProbeOutcome:
     try:
         return ("returns", thunk())
+    except RESOURCE_EXHAUSTION_EXCEPTIONS:
+        raise
     except Exception as exc:
         return ("raises", type(exc).__name__)
 
@@ -484,6 +487,14 @@ def _iteration_outcome(
     def run() -> object:
         items = list(iterate(value))
         return sorted(map(repr, items)) if _is_unordered(value) else items
+
+    return _outcome(run)
+
+
+def _repr_outcome(value: object) -> ProbeOutcome:
+    def run() -> object:
+        text = repr(value)
+        return "".join(sorted(text)) if _is_unordered(value) else text
 
     return _outcome(run)
 
@@ -518,7 +529,7 @@ def probe_container_behavior(
         "reversed": _iteration_outcome(value, reversed),
         "contains item": _outcome(lambda: [x in value for x in sample_items]),
         "type": _outcome(lambda: _type_name(value)),
-        "repr": _outcome(lambda: repr(value)),
+        "repr": _repr_outcome(value),
         "len": _outcome(lambda: len(value)),
         "bool": _outcome(lambda: bool(value)),
         "hashable": _outcome(lambda: hash(value) is not None),
@@ -561,6 +572,7 @@ class SkipReason(Enum):
     ERRORED = "errored"  # the engine failed (UnknownSatisfiability, internal error)
     NONDETERMINISTIC = "nondeterministic"  # two concrete runs disagreed
     OPAQUE = "opaque"  # the concrete result is not value-comparable
+    EXHAUSTED = "exhausted"  # the symbolic run ran out of stack or memory
 
 
 # Thorough defaults (the support measurement's "leave no divergence unfound"
@@ -748,6 +760,8 @@ def run_symbolic_pinned(
                     res.exc, Exception
                 ) and suspected_proxy_intolerance_exception(res.exc):
                     return SkipReason.UNSUPPORTED
+                if isinstance(res.exc, RESOURCE_EXHAUSTION_EXCEPTIONS):
+                    return SkipReason.EXHAUSTED
                 return res
             except IgnoreAttempt:
                 pass  # this path didn't match the concrete value; try another
@@ -820,6 +834,7 @@ def run_differential(
     max_pin_iters: int = _DIFF_MAX_PIN_ITERS,
     pin_timeout: float = _DIFF_PIN_TIMEOUT,
     tolerated_probes: AbstractSet[str] = frozenset(),
+    float_models: Tuple[FloatModel, ...] = (IEEE_FLOAT_MODEL, REAL_FLOAT_MODEL),
 ) -> DiffResult:
     """Drive one operation on each of ``inputs``, comparing a symbolic run (args
     pinned to the input) against a concrete run.  When the concrete run returns a
@@ -827,9 +842,9 @@ def run_differential(
     behaves (``probe_container_behavior``).
 
     When floats (or complex numbers) appear in the input or the concrete result,
-    the symbolic run happens under each float model: exactly matching under IEEE
-    semantics, and within a few ULPs under real-number semantics.  Container probes
-    run under IEEE semantics only.
+    the symbolic run happens under each of ``float_models``, matching within each
+    model's ULP tolerance.  Container probes run under the first of
+    ``float_models`` only.
 
     Returns a ``DiffResult`` with the count of inputs actually driven (and
     probed), the per-reason count of skipped runs, and the first ``Divergence``
@@ -867,13 +882,12 @@ def run_differential(
             # reimpl).  The support map greys these too.
             result.skipped[SkipReason.OPAQUE] += 1
             continue
-        if _contains_float((vals, concrete.ret)):
-            float_models: Tuple[FloatModel, ...] = (IEEE_FLOAT_MODEL, REAL_FLOAT_MODEL)
-            probe_model = IEEE_FLOAT_MODEL
-        else:
-            float_models = (ANY_FLOAT_MODEL,)
-            probe_model = ANY_FLOAT_MODEL
-        for float_model in float_models:
+        models = (
+            float_models
+            if _contains_float((vals, concrete.ret))
+            else (ANY_FLOAT_MODEL,)
+        )
+        for float_model in models:
             symbolic = run_symbolic_pinned(
                 applier, call.arg_names, vals, max_pin_iters, pin_timeout, float_model
             )
@@ -894,7 +908,7 @@ def run_differential(
                 concrete,
                 max_pin_iters,
                 pin_timeout,
-                probe_model,
+                models[0],
                 tolerated_probes,
                 result,
             )

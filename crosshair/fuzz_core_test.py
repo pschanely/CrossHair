@@ -78,21 +78,12 @@ KNOWN_FAILURES = {
     "decimal.IEEEContext": "[3.14+] symbolic int rejected by the C context helper",
     # Symbolic str operations diverge from concrete.
     "inspect.getblock": "symbolic source tokenization diverges (TypeError)",
-    # seq * n nests n concatenations; large n exceeds the recursion limit.
-    "list.__mul__": "symbolic list * large int raises RecursionError (Python 3.10-3.12)",
-    "traceback.StackSummary.__mul__": "symbolic list * large int raises RecursionError (Python 3.10-3.12)",
 }
 
 # Container probes (see behavior_compare.probe_container_behavior) on which an
 # op's unrealized result is known to diverge.  A divergence on any other probe
 # fails the test; a divergence only on these xfails it.
-KNOWN_PROBE_DIVERGENCES = {
-    # Symbolic sets don't reproduce CPython's hash-table iteration order.
-    "frozenset.copy": frozenset({"repr"}),
-    "frozenset.symmetric_difference": frozenset({"repr"}),
-    "set.symmetric_difference": frozenset({"repr"}),
-    "site.addusersitepackages": frozenset({"repr"}),
-}
+KNOWN_PROBE_DIVERGENCES: dict[str, frozenset[str]] = {}
 
 # Divergences that surface only on Windows (issue #467, the Windows op triage).
 # Scoped to win32 -- not folded into KNOWN_FAILURES -- so they don't muddy the
@@ -273,4 +264,5 @@ def test_input_counts_reported_even_when_skipped(monkeypatch, checked):
         "differential_errored": 0,
         "differential_nondeterministic": 0,
         "differential_opaque": 0,
+        "differential_exhausted": 0,
     }
