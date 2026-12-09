@@ -13,7 +13,9 @@ from crosshair.behavior_compare import (
     CallSpec,
     SkipReason,
     compare_returns,
+    containers_with_same_contents,
     flexible_equal,
+    probe_container_behavior,
     run_differential,
     run_symbolic_pinned,
     safe_deep_realize,
@@ -286,6 +288,16 @@ def test_run_differential_records_tolerated_probe_divergence(monkeypatch):
     assert result.divergence is None
     assert result.probes_checked == 1
     assert result.tolerated_probe_divergences == {"repr"}
+
+
+def test_probe_container_behavior_ignores_set_order():
+    resized = {-5, 5, -10}.symmetric_difference([8, 5, 4])
+    fresh = {8, -5, 4, -10}
+    assert repr(resized) != repr(fresh)
+    comparands = containers_with_same_contents(fresh)
+    assert probe_container_behavior(resized, comparands) == probe_container_behavior(
+        fresh, comparands
+    )
 
 
 def test_run_differential_probes_only_container_results():

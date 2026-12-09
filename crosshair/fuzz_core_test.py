@@ -89,11 +89,6 @@ KNOWN_FAILURES = {
 KNOWN_PROBE_DIVERGENCES = {
     # The merged dict iterates in a solver-chosen order, not insertion order.
     "dict.__or__": frozenset({"iter", "reversed", "repr"}),
-    # Symbolic sets don't reproduce CPython's hash-table iteration order.
-    "frozenset.copy": frozenset({"repr"}),
-    "frozenset.symmetric_difference": frozenset({"repr"}),
-    "set.symmetric_difference": frozenset({"repr"}),
-    "site.addusersitepackages": frozenset({"repr"}),
 }
 
 # Divergences that surface only on Windows (issue #467, the Windows op triage).
