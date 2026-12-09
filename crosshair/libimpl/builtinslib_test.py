@@ -520,6 +520,74 @@ def test_ieee_int_float_comparisons_are_exact(space, int_value, float_value, op)
         assert bool(op(symbolic_float, int_value)) is op(float_value, int_value)
 
 
+def _use_ieee_floats(space):
+    space.extra(ModelingDirector).global_representations[float] = (
+        PreciseIeeeSymbolicFloat
+    )
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        0,
+        -1,
+        2**53 + 1,
+        2**53 + 3,
+        -(2**53) - 1,
+        2**63 - 1,
+        -(2**63),
+        2**63,
+        -(2**63) - 1,
+        10**30 + 7,
+    ],
+)
+def test_ieee_int_to_float_rounds_to_nearest(space, value):
+    _use_ieee_floats(space)
+    x = SymbolicInt("x")
+    with ResumedTracing():
+        space.add(x == value)
+        assert realize(float(x)) == float(value)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [0.0, -0.0, 2.5, -2.5, 3.5, -0.5, 1e18, -(2.0**63), 2.0**63, -1e300, 1e300],
+    ids=repr,
+)
+def test_ieee_float_to_int(space, value):
+    _use_ieee_floats(space)
+    x = PreciseIeeeSymbolicFloat("x")
+    with ResumedTracing():
+        space.add(x == value)
+        assert realize(int(x)) == int(value)
+        assert realize(round(x)) == round(value)
+
+
+@pytest.mark.parametrize(
+    "numerator, denominator",
+    [(1, 3), (0, -5), (-7, 2), (2**53, 3), (2**53 + 1, 3), (10**20, 7), (1, -(2**60))],
+)
+def test_ieee_int_truediv(space, numerator, denominator):
+    _use_ieee_floats(space)
+    a, b = SymbolicInt("a"), SymbolicInt("b")
+    with ResumedTracing():
+        space.add(a == numerator)
+        space.add(b == denominator)
+        quotient = realize(a / b)
+    expected = numerator / denominator
+    assert quotient == expected
+    assert math.copysign(1.0, quotient) == math.copysign(1.0, expected)
+
+
+def test_ieee_int_to_float_can_lose_precision(space):
+    _use_ieee_floats(space)
+    x = SymbolicInt("x")
+    with ResumedTracing():
+        space.add(0 < x)
+        space.add(x < 2**60)
+        assert space.is_possible(float(x) == float(x + 1))
+
+
 def test_ieee_huge_int_pow_raises_overflow(space):
     space.extra(ModelingDirector).global_representations[float] = (
         PreciseIeeeSymbolicFloat

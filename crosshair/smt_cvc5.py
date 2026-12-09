@@ -60,6 +60,12 @@ float16_sort: SortRef = tm.mkFloatingPointSort(5, 11)
 float32_sort: SortRef = tm.mkFloatingPointSort(8, 24)
 float64_sort: SortRef = tm.mkFloatingPointSort(11, 53)
 
+
+def fp_sort(exponent_bits: int, significand_bits: int) -> SortRef:
+    """A float sort; `significand_bits` includes the hidden bit."""
+    return tm.mkFloatingPointSort(exponent_bits, significand_bits)
+
+
 _PACK_FORMATS = {16: "e", 32: "f", 64: "d"}
 
 
@@ -452,6 +458,24 @@ def real_to_fp(rounding_mode: ExprRef, expr: ExprRef, sort: SortRef) -> FPRef:
     return tm.mkTerm(op, rounding_mode, expr)
 
 
+def fp_to_fp(rounding_mode: ExprRef, expr: ExprRef, sort: SortRef) -> FPRef:
+    """Float `expr` converted to float `sort`."""
+    op = tm.mkOp(Kind.FLOATINGPOINT_TO_FP_FROM_FP, *_fp_dimensions(sort))
+    return tm.mkTerm(op, rounding_mode, expr)
+
+
+def sbv_to_fp(rounding_mode: ExprRef, expr: ExprRef, sort: SortRef) -> FPRef:
+    """Bit-vector `expr`, read as a signed integer, converted to float `sort`."""
+    op = tm.mkOp(Kind.FLOATINGPOINT_TO_FP_FROM_SBV, *_fp_dimensions(sort))
+    return tm.mkTerm(op, rounding_mode, expr)
+
+
+def fp_to_sbv(rounding_mode: ExprRef, expr: ExprRef, width: int) -> ExprRef:
+    """Float `expr` rounded to a signed integer bit-vector; unspecified when it
+    does not fit."""
+    return tm.mkTerm(tm.mkOp(Kind.FLOATINGPOINT_TO_SBV, width), rounding_mode, expr)
+
+
 def fp_to_ieee_bv(expr: ExprRef) -> ExprRef:
     """The IEEE 754 bit pattern of float `expr`, as a bit-vector."""
     raise CrosshairUnsupported("cvc5 has no fp.to_ieee_bv")
@@ -476,6 +500,16 @@ def bv_concat(high: ExprRef, low: ExprRef) -> ExprRef:
 def ubv_to_int(expr: ExprRef) -> ExprRef:
     """Bit-vector `expr` read as an unsigned integer."""
     return _mk(Kind.BITVECTOR_UBV_TO_INT, expr)
+
+
+def int_to_bv(expr: ExprRef, width: int) -> ExprRef:
+    """Integer `expr` modulo 2**`width`, as a bit-vector."""
+    return tm.mkTerm(tm.mkOp(Kind.INT_TO_BITVECTOR, width), expr)
+
+
+def sbv_to_int(expr: ExprRef) -> ExprRef:
+    """Bit-vector `expr` read as a two's complement integer."""
+    return _mk(Kind.BITVECTOR_SBV_TO_INT, expr)
 
 
 # Quantifiers

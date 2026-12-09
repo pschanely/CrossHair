@@ -51,14 +51,19 @@ from z3 import (
     Z3_mk_fpa_nan,
     Z3_mk_fpa_neg,
     Z3_mk_fpa_round_to_integral,
+    Z3_mk_fpa_sort,
     Z3_mk_fpa_sub,
+    Z3_mk_fpa_to_fp_float,
     Z3_mk_fpa_to_fp_real,
+    Z3_mk_fpa_to_fp_signed,
     Z3_mk_fpa_to_ieee_bv,
     Z3_mk_fpa_to_real,
+    Z3_mk_fpa_to_sbv,
     Z3_mk_fpa_zero,
     Z3_mk_func_decl,
     Z3_mk_ge,
     Z3_mk_gt,
+    Z3_mk_int2bv,
     Z3_mk_int2real,
     Z3_mk_is_int,
     Z3_mk_ite,
@@ -109,6 +114,11 @@ float16_sort: SortRef = z3.Float16(ctx)
 float32_sort: SortRef = z3.Float32(ctx)
 float64_sort: SortRef = z3.Float64(ctx)
 _int_sort_ast = int_sort.ast
+
+
+def fp_sort(exponent_bits: int, significand_bits: int) -> SortRef:
+    """A float sort; `significand_bits` includes the hidden bit."""
+    return _to_sort_ref(Z3_mk_fpa_sort(ctx_ref, exponent_bits, significand_bits), ctx)
 
 
 def array_sort(domain: SortRef, codomain: SortRef) -> SortRef:
@@ -495,6 +505,32 @@ def real_to_fp(rounding_mode: ExprRef, expr: ExprRef, sort: SortRef) -> FPRef:
     )
 
 
+def fp_to_fp(rounding_mode: ExprRef, expr: ExprRef, sort: SortRef) -> FPRef:
+    """Float `expr` converted to float `sort`."""
+    return FPRef(
+        Z3_mk_fpa_to_fp_float(ctx_ref, rounding_mode.as_ast(), expr.as_ast(), sort.ast),
+        ctx,
+    )
+
+
+def sbv_to_fp(rounding_mode: ExprRef, expr: ExprRef, sort: SortRef) -> FPRef:
+    """Bit-vector `expr`, read as a signed integer, converted to float `sort`."""
+    return FPRef(
+        Z3_mk_fpa_to_fp_signed(
+            ctx_ref, rounding_mode.as_ast(), expr.as_ast(), sort.ast
+        ),
+        ctx,
+    )
+
+
+def fp_to_sbv(rounding_mode: ExprRef, expr: ExprRef, width: int) -> ExprRef:
+    """Float `expr` rounded to a signed integer bit-vector; unspecified when it
+    does not fit."""
+    return _to_expr_ref(
+        Z3_mk_fpa_to_sbv(ctx_ref, rounding_mode.as_ast(), expr.as_ast(), width), ctx
+    )
+
+
 def fp_to_ieee_bv(expr: ExprRef) -> ExprRef:
     """The IEEE 754 bit pattern of float `expr`, as a bit-vector."""
     return _to_expr_ref(Z3_mk_fpa_to_ieee_bv(ctx_ref, expr.as_ast()), ctx)
@@ -519,6 +555,16 @@ def bv_concat(high: ExprRef, low: ExprRef) -> ExprRef:
 def ubv_to_int(expr: ExprRef) -> ExprRef:
     """Bit-vector `expr` read as an unsigned integer."""
     return _to_expr_ref(Z3_mk_bv2int(ctx_ref, expr.as_ast(), False), ctx)
+
+
+def int_to_bv(expr: ExprRef, width: int) -> ExprRef:
+    """Integer `expr` modulo 2**`width`, as a bit-vector."""
+    return _to_expr_ref(Z3_mk_int2bv(ctx_ref, width, expr.as_ast()), ctx)
+
+
+def sbv_to_int(expr: ExprRef) -> ExprRef:
+    """Bit-vector `expr` read as a two's complement integer."""
+    return _to_expr_ref(Z3_mk_bv2int(ctx_ref, expr.as_ast(), True), ctx)
 
 
 # Quantifiers

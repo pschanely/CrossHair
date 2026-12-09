@@ -790,6 +790,12 @@ def setup_binops():
             if isinstance(b, RealBasedSymbolicFloat):
                 return SymbolicBool(real_op(smt_a, b.var))
             if isinstance(b, PreciseIeeeSymbolicFloat):
+                sbv = _int_as_sbv(context_statespace(), a)
+                if sbv is not None:
+                    wide_a = smt.sbv_to_fp(smt.RNE, sbv, _WIDE_FLOAT_SORT)
+                    wide_b = smt.fp_to_fp(smt.RNE, b.var, _WIDE_FLOAT_SORT)
+                    fp_op = PreciseIeeeSymbolicFloat._smt_binops[op]
+                    return SymbolicBool(fp_op(wide_a, wide_b))
                 is_nan = smt.fp_is_nan(b.var)
                 is_infinite = smt.fp_is_infinite(b.var)
                 finite_comparison = real_op(smt_a, smt.fp_to_real(b.var))
@@ -1532,6 +1538,11 @@ class SymbolicInt(SymbolicIntable, AtomicSymbolicValue):
                 return RealBasedSymbolicFloat(smt.to_real(self.var))
             elif symbolic_type is PreciseIeeeSymbolicFloat:
                 space = context_statespace()
+                sbv = _int_as_sbv(space, self)
+                if sbv is not None:
+                    return PreciseIeeeSymbolicFloat(
+                        smt.sbv_to_fp(smt.RNE, sbv, _PRECISE_IEEE_FLOAT_SORT)
+                    )
                 overflow_boundary = smt.int_val(_INT_TO_FLOAT_OVERFLOW_BOUNDARY)
                 if space.smt_fork(
                     smt.or_(
@@ -1835,6 +1846,46 @@ _FLOAT_EXPONENT_BITS = (2 * sys.float_info.max_exp - 1).bit_length()
 _FLOAT_WIDTH = 1 + _FLOAT_EXPONENT_BITS + _FLOAT_SIGNIFICAND_BITS
 _FLOAT_MIN_EXPONENT = sys.float_info.min_exp - sys.float_info.mant_dig
 
+_SBV_BITS = 64
+_SBV_MIN = -(2 ** (_SBV_BITS - 1))
+_SBV_LIMIT = 2 ** (_SBV_BITS - 1)
+# Represents every _SBV_BITS-bit integer and every float exactly.
+_WIDE_FLOAT_SORT = smt.fp_sort(_FLOAT_EXPONENT_BITS + 1, _SBV_BITS)
+
+
+@assert_tracing(False)
+def _int_as_sbv(
+    space: StateSpace, value: Union[int, "SymbolicInt"]
+) -> Optional[smt.ExprRef]:
+    """
+    A signed bit-vector term equal to `value`.
+
+    Forks on whether `value` fits in the bit-vector; None when it does not.
+    """
+    if isinstance(value, int):
+        if _SBV_MIN <= value < _SBV_LIMIT:
+            return smt.bv_val(value % 2**_SBV_BITS, _SBV_BITS)
+        return None
+    term = value.var
+    fits = smt.and_(
+        smt.ge(term, smt.int_val(_SBV_MIN)), smt.lt(term, smt.int_val(_SBV_LIMIT))
+    )
+    if not space.smt_fork(fits):
+        return None
+    return smt.int_to_bv(term, _SBV_BITS)
+
+
+@assert_tracing(False)
+def _ieee_to_int(
+    space: StateSpace, var: smt.ExprRef, rounding_mode: smt.ExprRef
+) -> "SymbolicInt":
+    """Finite float term `var`, rounded to an integer with `rounding_mode`."""
+    bound = smt.fp_val(float(_SBV_LIMIT), _PRECISE_IEEE_FLOAT_SORT)
+    if space.smt_fork(smt.fp_lt(smt.fp_abs(var), bound)):
+        return SymbolicInt(smt.sbv_to_int(smt.fp_to_sbv(rounding_mode, var, _SBV_BITS)))
+    rounded = smt.fp_round_to_integral(rounding_mode, var)
+    return SymbolicInt(smt.to_int(smt.fp_to_real(rounded)))
+
 
 class FloatParts(NamedTuple):
     """
@@ -1996,9 +2047,7 @@ class PreciseIeeeSymbolicFloat(SymbolicFloat):
     def __int__(self):
         with NoTracing():
             self._check_finite_convert_to("integer")
-            return SymbolicInt(
-                smt.to_int(smt.fp_to_real(smt.fp_round_to_integral(smt.RTZ, self.var)))
-            )
+            return _ieee_to_int(context_statespace(), self.var, smt.RTZ)
 
     def _round_to_int(self) -> int:
         if isinf(self):
@@ -2006,8 +2055,7 @@ class PreciseIeeeSymbolicFloat(SymbolicFloat):
         if isnan(self):
             raise ValueError("cannot convert float NaN to integer")
         with NoTracing():
-            rounded = smt.fp_round_to_integral(smt.RNE, self.var)
-            return SymbolicInt(smt.to_int(smt.fp_to_real(rounded)))  # type: ignore
+            return _ieee_to_int(context_statespace(), self.var, smt.RNE)  # type: ignore
 
     def _round_to_ndigits(self, ndigits: int) -> "SymbolicFloat":
         if ndigits == 0:
