@@ -5874,15 +5874,23 @@ def _str_join(self, itr) -> str:
     return _join(self, itr, self_type=str, item_type=str)
 
 
-def _str_percent_format(self, other):
-    # Almost nobody uses percent formatting anymore, so it's
-    # probably OK to realize here.
-    # TODO: However, collections.namedtuple still uses percent formatting to
-    # do reprs, so we should consider handling the special case when there
-    # are only "%r" substitutions.
-    if not isinstance(self, str):
-        raise TypeError
-    return self.__mod__(deep_realize(other))
+def _make_percent_format(typ: type) -> Callable:
+    """Make a ``typ.__mod__`` patch that realizes the formatting arguments."""
+
+    def percent_format(self, other):
+        # Almost nobody uses percent formatting anymore, so it's
+        # probably OK to realize here.
+        # TODO: However, collections.namedtuple still uses percent formatting to
+        # do reprs, so we should consider handling the special case when there
+        # are only "%r" substitutions.
+        if not isinstance(self, typ):
+            raise TypeError(
+                f"descriptor '__mod__' requires a '{typ.__name__}' object but "
+                f"received a '{name_of_type(type(self))}'"
+            )
+        return self.__mod__(deep_realize(other))
+
+    return percent_format
 
 
 def _bytes_join(self, itr) -> bytes:
@@ -6140,7 +6148,9 @@ def make_registrations():
     register_patch(str.join, _str_join)
     register_patch(str.maketrans, with_realized_args(str.maketrans, deep=True))
     register_patch(str.__repr__, with_symbolic_self(LazyIntSymbolicStr, str.__repr__))
-    register_patch(str.__mod__, _str_percent_format)
+    register_patch(str.__mod__, _make_percent_format(str))
+    register_patch(bytes.__mod__, _make_percent_format(bytes))
+    register_patch(bytearray.__mod__, _make_percent_format(bytearray))
 
     # Patches on bytes
     register_patch(bytes.join, _bytes_join)
