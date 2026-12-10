@@ -1187,6 +1187,65 @@ def test_float_floordiv_and_divmod_return_float(space, float_type):
     assert realize(divmod_quotient) == divmod(realize(x), 2.0)[0]
 
 
+@pytest.mark.parametrize(
+    "float_type", [RealBasedSymbolicFloat, PreciseIeeeSymbolicFloat]
+)
+@pytest.mark.parametrize(
+    "dunder,expected", [("__floor__", 2), ("__ceil__", 3), ("__trunc__", 2)]
+)
+def test_float_rounding_dunders_return_int(space, float_type, dunder, expected):
+    space.extra(ModelingDirector).global_representations[float] = float_type
+    x = float_type("x")
+    with ResumedTracing():
+        space.add(x == 2.5)
+        result = getattr(x, dunder)()
+    assert isinstance(result, SymbolicInt), type(result)
+    assert realize(result) == expected
+
+
+@pytest.mark.parametrize("fn", [math.floor, math.ceil, math.trunc])
+def test_bool_rounding_returns_int(space, fn):
+    b = SymbolicBool("b")
+    with ResumedTracing():
+        space.add(b)
+        result = fn(b)
+        assert type(result) is int
+    assert realize(result) == 1
+
+
+@pytest.mark.parametrize(
+    "float_type", [RealBasedSymbolicFloat, PreciseIeeeSymbolicFloat]
+)
+@pytest.mark.parametrize("fn", [math.floor, math.ceil, math.trunc])
+def test_math_rounding_stays_symbolic(space, float_type, fn):
+    space.extra(ModelingDirector).global_representations[float] = float_type
+    x = float_type("x")
+    with ResumedTracing():
+        space.add(x > -100.0)
+        space.add(x < 100.0)
+        result = fn(x)
+        assert space.is_possible(result == 3)
+        assert space.is_possible(result != 3)
+
+
+@pytest.mark.parametrize("fn", [math.floor, math.ceil, math.trunc])
+@pytest.mark.parametrize(
+    "val,exc_type", [(float("inf"), OverflowError), (float("nan"), ValueError)]
+)
+def test_math_rounding_nonfinite_errors(space, fn, val, exc_type):
+    space.extra(ModelingDirector).global_representations[float] = (
+        PreciseIeeeSymbolicFloat
+    )
+    x = PreciseIeeeSymbolicFloat("x")
+    space.add(smt.eq(x.var, PreciseIeeeSymbolicFloat._smt_promote_literal(val)))
+    with pytest.raises(exc_type) as symbolic_exc:
+        with ResumedTracing():
+            fn(x)
+    with pytest.raises(exc_type) as concrete_exc:
+        fn(val)
+    assert str(symbolic_exc.value) == str(concrete_exc.value)
+
+
 def _pin_symbolic_to(space, name, val):
     if isinstance(val, bool):
         symbolic = SymbolicBool(name)
