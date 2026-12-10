@@ -2231,6 +2231,30 @@ def test_str_format_percent_unknown() -> None:
     check_states(f, CANNOT_CONFIRM)
 
 
+@pytest.mark.parametrize("template_type", [str, bytes, bytearray])
+@pytest.mark.parametrize(
+    "fmt", ["%d", "%i", "%x", "%o", "%c", "%e", "%E", "%f", "%g", "%5.2f", "%r", "%a"]
+)
+@pytest.mark.parametrize("val", [1872, 2.5, True])
+def test_percent_format_symbolic_arg(space, template_type, fmt, val):
+    template = template_type(fmt, "ascii") if template_type != str else fmt
+    try:
+        expected = template % val
+    except (TypeError, OverflowError) as exc:
+        expected = exc
+    symbolic = _pin_symbolic_to(space, "val", val)
+    with ResumedTracing():
+        try:
+            actual = template % symbolic
+        except (TypeError, OverflowError) as exc:
+            actual = exc
+        if isinstance(expected, Exception):
+            assert type(actual) is type(expected)
+        else:
+            assert type(actual) is template_type
+            assert actual == expected
+
+
 @pytest.mark.demo
 def test_str_join_method() -> None:
     def f(items: List[str]) -> str:
