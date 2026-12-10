@@ -695,7 +695,76 @@ class AttributeHolder:
             self.__dict__[k] = v
 
 
-class CrossHairValue:
+def python_type(o: object) -> Type:
+    if is_tracing():
+        raise CrossHairInternal("should not be tracing while getting pytype")
+    if hasattr(type(o), "__ch_pytype__"):
+        obj_type = o.__ch_pytype__()  # type: ignore
+        if hasattr(obj_type, "__origin__"):
+            obj_type = obj_type.__origin__
+        return obj_type
+    else:
+        return type(o)
+
+
+class _EmulatedTypeDoc:
+    """
+    A ``__doc__`` descriptor that reports the emulated type's docstring.
+
+    Class-level access reports the class's own docstring.
+    """
+
+    def __init__(self, class_doc: Optional[str]):
+        self.class_doc = class_doc
+
+    def __get__(self, obj: object, objtype: Optional[type] = None) -> Optional[str]:
+        if obj is None:
+            return self.class_doc
+        with NoTracing():
+            return python_type(obj).__doc__
+
+
+class _EmulatedTypeClass:
+    """
+    A ``__class__`` descriptor that reports the emulated type while tracing.
+
+    Without tracing, it reports the actual class.
+    """
+
+    def __get__(self, obj: object, objtype: Optional[type] = None) -> type:
+        if not is_tracing():
+            return type(obj)
+        with NoTracing():
+            return python_type(obj)
+
+    def __set__(self, obj: object, value: type) -> None:
+        object.__dict__["__class__"].__set__(obj, value)
+
+
+class EmulatesTypeAttributes:
+    """
+    Base class that makes instances report their emulated type's attributes.
+
+    Covers ``__doc__``, ``__class__``, and (while tracing) ``dir()``.
+    Subclasses can define ``__doc__`` as a descriptor to override this.
+    """
+
+    __class__ = _EmulatedTypeClass()  # type: ignore
+
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        class_doc = cls.__dict__.get("__doc__")
+        if class_doc is None or isinstance(class_doc, str):
+            cls.__doc__ = _EmulatedTypeDoc(class_doc)  # type: ignore
+
+    def __dir__(self) -> List[str]:
+        if not is_tracing():
+            return object.__dir__(self)
+        with NoTracing():
+            return dir(python_type(self))
+
+
+class CrossHairValue(EmulatesTypeAttributes):
     """Base class for values that are pretending to be other values."""
 
     pass

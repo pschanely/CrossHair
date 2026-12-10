@@ -24,6 +24,7 @@ from crosshair.tracers import NoTracing, ResumedTracing, tracing_iter
 from crosshair.util import (
     CrossHairInternal,
     CrossHairValue,
+    EmulatesTypeAttributes,
     assert_tracing,
     is_hashable,
     is_iterable,
@@ -64,7 +65,7 @@ class dict_items(collections.abc.ItemsView):
         return f"{self.__class__.__name__}({list(self._mapping.items())!r})"
 
 
-class MapBase(collections.abc.MutableMapping):
+class MapBase(collections.abc.MutableMapping, EmulatesTypeAttributes):
     def __eq__(self, other):
         # Make our own __eq__ because the one in abc will hash all of our keys.
         if not isinstance(other, collections.abc.Mapping):

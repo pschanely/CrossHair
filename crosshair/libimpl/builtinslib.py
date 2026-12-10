@@ -145,6 +145,7 @@ from crosshair.util import (
     CrossHairInternal,
     CrosshairUnsupported,
     CrossHairValue,
+    EmulatesTypeAttributes,
     IdKeyedDict,
     IgnoreAttempt,
     UnknownSatisfiability,
@@ -3016,7 +3017,7 @@ class SymbolicArrayBasedUniformTuple(SymbolicSequence):
         raise ValueError
 
 
-class SymbolicRange:
+class SymbolicRange(EmulatesTypeAttributes):
     start: Union[int, SymbolicInt]
     stop: Union[int, SymbolicInt]
     step: Union[int, SymbolicInt]
@@ -3288,6 +3289,13 @@ class SymbolicType(AtomicSymbolicValue, SymbolicValue, Untracable):
 
     def __getattr__(self, attrname: str) -> object:
         return getattr(self._realized(), attrname)
+
+    @property  # type: ignore
+    def __doc__(self) -> Optional[str]:  # type: ignore
+        return self._realized().__doc__
+
+    def __dir__(self) -> List[str]:
+        return dir(self._realized())
 
     def _realized(self):
         if self._realization is None:
@@ -3853,7 +3861,7 @@ def select_first(
         return result
 
 
-class AnySymbolicStr(AbcString):
+class AnySymbolicStr(AbcString, EmulatesTypeAttributes):
     _ch_select_first = staticmethod(select_first)
 
     def __ch_is_deeply_immutable__(self) -> bool:
