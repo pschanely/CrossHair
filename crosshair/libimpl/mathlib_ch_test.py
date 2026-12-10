@@ -1,5 +1,6 @@
 import math
 import sys
+from fractions import Fraction
 from typing import Union
 
 import pytest  # type: ignore
@@ -27,6 +28,21 @@ def check_gcd(a: int, b: int):
     post: _
     """
     return compare_results(math.gcd, a, b)
+
+
+def check_floor(x: Union[int, float, bool, Fraction, str]):
+    """post: _"""
+    return compare_results(math.floor, x)
+
+
+def check_ceil(x: Union[int, float, bool, Fraction, str]):
+    """post: _"""
+    return compare_results(math.ceil, x)
+
+
+def check_trunc(x: Union[int, float, bool, Fraction, str]):
+    """post: _"""
+    return compare_results(math.trunc, x)
 
 
 # This is the only real test definition.

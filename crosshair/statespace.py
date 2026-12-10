@@ -224,9 +224,9 @@ def force_true(v: Any) -> None:
             with ResumedTracing():
                 v = v.__bool__()
             if not (hasattr(v, "var")):
-                raise CrossHairInternal(
-                    "Attempted to call assert_true on a non-symbolic"
-                )
+                if not v:
+                    raise IgnoreAttempt
+                return
         space = context_statespace()
         # TODO: we can improve this by making a new kind of (unary) assertion node
         # that would not create these useless forks when the space is near exhaustion.
