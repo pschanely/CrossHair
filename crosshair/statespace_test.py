@@ -192,7 +192,7 @@ def test_bubble_status_accepts_call_analysis() -> None:
         with StateSpaceContext(space):
             space.choose_possible(x)
             top, exhausted = space.bubble_status(
-                CallAnalysis(VerificationStatus.CONFIRMED)
+                CallAnalysis(VerificationStatus.CONFIRMED)  # type: ignore[arg-type]
             )
     assert top == VerificationStatus.CONFIRMED
 
