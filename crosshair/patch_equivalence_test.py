@@ -101,9 +101,9 @@ def _params():
         except Exception:
             typed = []
         for i, args in enumerate(edge_args + typed):
-            argid = re.sub(r"[\W_]+", "_", re.sub(r" at 0x[0-9a-f]+", "", str(args)))[
-                :40
-            ]
+            argid = re.sub(
+                r"[\W_]+", "_", re.sub(r" at 0x[0-9a-fA-F]+", "", str(args))
+            )[:40]
             params.append(
                 pytest.param(native_fn, patched_fn, args, id=f"{name}-{argid}")
             )
