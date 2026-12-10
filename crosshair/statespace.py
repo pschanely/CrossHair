@@ -386,10 +386,10 @@ def node_status(node: Optional[NodeLike]) -> Optional[VerificationStatus]:
 
 
 class SearchLeaf(SearchTreeNode):
-    def __init__(self, status: Optional[VerificationStatus]):
+    def __init__(self, status: Optional[VerificationStatus], stats: StateSpaceCounter):
         self.status = status
         self.exhausted = True
-        self._stats = StateSpaceCounter({status: 1})
+        self._stats = stats
 
     def stats(self) -> StateSpaceCounter:
         return self._stats
@@ -467,9 +467,10 @@ class DetachedPathNode(SinglePathNode):
                 {
                     k: v
                     for k, v in self.child.stats().items()
-                    # We only propagate the verification status.
-                    # (we should mostly look like a SearchLeaf)
-                    if isinstance(k, VerificationStatus)
+                    # We only propagate what a SearchLeaf records.
+                    if k is None
+                    or isinstance(k, VerificationStatus)
+                    or k == "approximate"
                 }
             )
         return self._stats
@@ -1364,7 +1365,8 @@ class StateSpace:
         Record that this path models some values inexactly.
 
         A confirmation, or a path without a verification status, is bubbled as
-        UNKNOWN.
+        UNKNOWN. The path's stats keep its original status and count it as
+        "approximate".
         """
         self.is_approximate = True
 
@@ -1381,11 +1383,14 @@ class StateSpace:
         exhausted.
         """
         status = getattr(status, "verification_status", status)
-        if self.is_approximate and status in (None, VerificationStatus.CONFIRMED):
-            status = VerificationStatus.UNKNOWN
+        leaf_stats = StateSpaceCounter({status: 1})
+        if self.is_approximate:
+            leaf_stats["approximate"] = 1
+            if status in (None, VerificationStatus.CONFIRMED):
+                status = VerificationStatus.UNKNOWN
         # In some cases, we might ignore an attempt while not at a leaf.
         if isinstance(self._search_position, NodeStem):
-            self._search_position = self.grow_into(SearchLeaf(status))
+            self._search_position = self.grow_into(SearchLeaf(status, leaf_stats))
         else:
             assert isinstance(self._search_position, SearchTreeNode)
             self._search_position.exhausted = True
