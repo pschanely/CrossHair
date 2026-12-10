@@ -32,6 +32,7 @@ from typing import (
     Dict,
     Generator,
     Generic,
+    Iterable,
     List,
     Mapping,
     MutableMapping,
@@ -757,7 +758,7 @@ class EmulatesTypeAttributes:
         if class_doc is None or isinstance(class_doc, str):
             cls.__doc__ = _EmulatedTypeDoc(class_doc)  # type: ignore
 
-    def __dir__(self) -> List[str]:
+    def __dir__(self) -> Iterable[str]:
         if not is_tracing():
             return object.__dir__(self)
         with NoTracing():
