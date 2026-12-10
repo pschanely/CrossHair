@@ -182,6 +182,34 @@ def test_approximate_path_prevents_confirmation() -> None:
     assert top == VerificationStatus.UNKNOWN
 
 
+@pytest.mark.parametrize("detach", [False, True])
+def test_approximate_path_stats_keep_original_status(detach) -> None:
+    root = RootNode()
+    x = smt.const("x", smt.bool_sort)
+    exhausted = False
+    num_paths = 0
+    while not exhausted:
+        space = StateSpace(time.process_time() + 60, 10, root)
+        with StateSpaceContext(space):
+            if num_paths == 0:
+                space.mark_approximate()
+            if space.choose_possible(x):
+                status = VerificationStatus.CONFIRMED
+            else:
+                status = None
+            if detach:
+                with COMPOSITE_TRACER:
+                    space.detach_path()
+            _, exhausted = space.bubble_status(status)
+        num_paths += 1
+    assert num_paths == 2
+    stats = root.stats()
+    assert stats[VerificationStatus.CONFIRMED] == 1
+    assert stats[None] == 1
+    assert stats[VerificationStatus.UNKNOWN] == 0
+    assert stats["approximate"] == 1
+
+
 def test_bubble_status_accepts_call_analysis() -> None:
     # hypothesis-crosshair passes a CallAnalysis here.
     root = RootNode()
