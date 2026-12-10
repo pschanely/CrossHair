@@ -1,0 +1,7 @@
+* The support map now measures kind-of-object tests (``inspect.isclass()``,
+  ``callable()``, ``dataclasses.is_dataclass()``, ``typing.get_args()``, ...)
+  on classes, functions, dataclasses and generic aliases, rather than only on
+  ``int``.
+  (`see #639 <https://github.com/pschanely/CrossHair/issues/639>`__)
+* Fixed a ``ValueError`` when generating instances of classes whose ``__new__``
+  and ``__init__`` signatures combine ``*args`` with keyword arguments.

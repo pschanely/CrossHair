@@ -2,6 +2,7 @@
 
 import ast
 import gettext
+import importlib
 import multiprocessing
 import os
 import re
@@ -264,6 +265,28 @@ def test_strip_inputs_mostly_trim():
     tuples = valid_inputs(str.strip, k=40, seed=3, seedkey="str.strip")
     assert tuples
     assert _fraction(tuples, lambda t: t[0].strip() != t[0]) >= 0.6
+
+
+@pytest.mark.parametrize(
+    "module,func",
+    [
+        ("inspect", "isclass"),
+        ("inspect", "ismethod"),
+        ("inspect", "isgeneratorfunction"),
+        ("builtins", "callable"),
+        ("dataclasses", "is_dataclass"),
+        ("typing", "get_args"),
+    ],
+)
+def test_kind_test_inputs_give_truthy_outputs(module, func):
+    fn = getattr(importlib.import_module(module), func)
+    tuples = valid_inputs(fn, k=10, seed=3, seedkey=f"{module}.{func}")
+    assert tuples
+    assert all(fn(*t) for t in tuples)
+    assert func_call(module, func) is not None
+    assert [
+        a.annotation for a in _func_candidate_sigs(module, func)[0].variants[0]
+    ] == ["object"]
 
 
 def test_blend_keeps_some_plain_draws():

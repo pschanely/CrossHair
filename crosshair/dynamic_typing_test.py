@@ -230,6 +230,21 @@ def test_intersect_signatures_basic():
     assert intersection.return_annotation == List[bool]
 
 
+def test_intersect_signatures_orders_parameters_by_kind():
+    def f1(x: int, *args, **kw):
+        pass
+
+    def f2(*args, x: int = 1, **kw):
+        pass
+
+    intersection = intersect_signatures(signature(f1), signature(f2))
+    assert [(p.name, p.kind) for p in intersection.parameters.values()] == [
+        ("args", Parameter.VAR_POSITIONAL),
+        ("x", Parameter.KEYWORD_ONLY),
+        ("kw", Parameter.VAR_KEYWORD),
+    ]
+
+
 def test_intersect_signatures_typevars():
     _T = TypeVar("_T")
 

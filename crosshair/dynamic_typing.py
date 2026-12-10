@@ -352,7 +352,8 @@ def intersect_signatures(
     else:
         out_return_annotation = sig2.return_annotation
     result = Signature(
-        parameters=list(out_params.values()), return_annotation=out_return_annotation
+        parameters=sorted(out_params.values(), key=lambda p: p.kind),
+        return_annotation=out_return_annotation,
     )
     debug("Combined __init__ and __new__ signatures", sig1, "and", sig2, "into", result)
     return result

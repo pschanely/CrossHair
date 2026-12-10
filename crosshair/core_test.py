@@ -313,6 +313,23 @@ def test_get_constructor_signature_with_new():
     assert params["num"].annotation == int
 
 
+class NewAndInitWithVarargs:
+    def __new__(cls, *args, x: int = 1, **kwargs):
+        return super().__new__(cls)
+
+    def __init__(self, x: int, *args, **kwargs):
+        self.x = x
+
+
+def test_get_constructor_signature_intersects_new_and_init():
+    params = get_constructor_signature(NewAndInitWithVarargs).parameters
+    assert [(p.name, p.kind) for p in params.values()] == [
+        ("args", inspect.Parameter.VAR_POSITIONAL),
+        ("x", inspect.Parameter.KEYWORD_ONLY),
+        ("kwargs", inspect.Parameter.VAR_KEYWORD),
+    ]
+
+
 def test_proxy_alone() -> None:
     def f(pokeable: Pokeable) -> None:
         """
