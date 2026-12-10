@@ -5,6 +5,7 @@ import collections.abc
 import copy
 import dataclasses
 import enum
+import inspect
 import math
 import operator
 import re
@@ -1185,6 +1186,53 @@ def test_float_floordiv_and_divmod_return_float(space, float_type):
     assert isinstance(divmod_quotient, float_type), type(divmod_quotient)
     assert realize(quotient) == realize(x) // 2.0
     assert realize(divmod_quotient) == divmod(realize(x), 2.0)[0]
+
+
+_EMULATED_TYPES = [
+    int,
+    bool,
+    float,
+    str,
+    bytes,
+    bytearray,
+    List[int],
+    Tuple[int, ...],
+    dict,
+    Dict[int, int],
+    Set[int],
+    FrozenSet[int],
+    range,
+]
+
+
+@pytest.mark.parametrize("typ", _EMULATED_TYPES)
+def test_proxy_reports_emulated_type_attributes(space, typ):
+    x = proxy_for_type(typ, "x")
+    proxy_class = type(x)
+    with ResumedTracing():
+        pytype = type(x)
+        assert x.__doc__ == pytype.__doc__
+        assert getattr(x, "__doc__") == pytype.__doc__
+        assert inspect.getdoc(x) == inspect.getdoc(pytype)
+        assert x.__class__ is pytype
+        assert dir(x) == dir(pytype)
+    assert x.__class__ is proxy_class
+    assert not isinstance(x, pytype)
+
+
+def test_symbolic_type_reports_realized_doc(space):
+    t = proxy_for_type(type, "t")
+    with ResumedTracing():
+        doc = t.__doc__
+    assert doc == realize(t).__doc__
+
+
+def test_getdoc_on_symbolic_int() -> None:
+    def f(object: int):
+        """post: _ != inspect.getdoc(0)"""
+        return inspect.getdoc(object)
+
+    check_states(f, POST_FAIL)
 
 
 @pytest.mark.parametrize(

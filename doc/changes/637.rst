@@ -1,0 +1,5 @@
+* Symbolic values now report their emulated type's ``__doc__``, ``__class__``,
+  and ``dir()``, where they used to report CrossHair's internal proxy class.
+  For example, ``inspect.getdoc()`` on a symbolic ``int`` now returns
+  ``int``'s docstring.
+  (`see #637 <https://github.com/pschanely/CrossHair/issues/637>`__)

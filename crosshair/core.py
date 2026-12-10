@@ -127,6 +127,7 @@ from crosshair.util import (
     method_identifier,
     name_of_type,
     origin_of,
+    python_type,
     renamed_function,
     samefile,
     smtlib_typename,
@@ -333,18 +334,6 @@ def normalize_pytype(typ: Type) -> Type:
     if typing.get_origin(typ) is typing.Annotated:
         return normalize_pytype(typ.__origin__)
     return typ
-
-
-def python_type(o: object) -> Type:
-    if is_tracing():
-        raise CrossHairInternal("should not be tracing while getting pytype")
-    if hasattr(type(o), "__ch_pytype__"):
-        obj_type = o.__ch_pytype__()  # type: ignore
-        if hasattr(obj_type, "__origin__"):
-            obj_type = obj_type.__origin__
-        return obj_type
-    else:
-        return type(o)
 
 
 @assert_tracing(False)
