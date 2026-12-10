@@ -936,6 +936,22 @@ def test_newtype() -> None:
     assert isinstance(x, SymbolicInt)
 
 
+def test_literal_parameter_generates_each_allowed_value() -> None:
+    def f(value: Literal["a", "b"]) -> str:
+        """
+        post: _ == "a"
+        """
+        return value
+
+    check_states(f, POST_FAIL)
+
+
+def test_unparameterized_literal_is_unsupported() -> None:
+    with standalone_statespace:
+        with pytest.raises(IgnoreAttempt):
+            proxy_for_type(Literal, "value")
+
+
 @pytest.mark.skipif(sys.version_info < (3, 12), reason="type statements added in 3.12")
 def test_type_statement() -> None:
     env: dict[str, Any] = {}

@@ -1,0 +1,2 @@
+* Support ``typing.Literal`` parameters by exploring each allowed value.
+  (`see #646 <https://github.com/pschanely/CrossHair/issues/646>`__)
