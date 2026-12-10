@@ -1444,20 +1444,24 @@ def analyze_calltree(
             breakout=True,
         )
 
+    def clear_failing_precondition() -> None:
+        nonlocal failing_precondition
+        failing_precondition = None
+
     def run_path(space: StateSpace, args: BoundArguments) -> PathOutcome[CallAnalysis]:
         nonlocal failing_precondition, failing_precondition_reason
         nonlocal num_confirmed_paths
         # The real work happens here!:
         call_analysis = attempt_call(
-            conditions, args, short_circuit, enforced_conditions
+            conditions,
+            args,
+            short_circuit,
+            enforced_conditions,
+            clear_failing_precondition,
         )
-        if failing_precondition is not None:
-            cur_precondition = call_analysis.failing_precondition
-            if cur_precondition is None:
-                if call_analysis.verification_status is not None:
-                    # We escaped all the preconditions on this try:
-                    failing_precondition = None
-            elif (
+        cur_precondition = call_analysis.failing_precondition
+        if failing_precondition is not None and cur_precondition is not None:
+            if (
                 cur_precondition.line == failing_precondition.line
                 and call_analysis.failing_precondition_reason
             ):
@@ -1872,8 +1876,14 @@ def attempt_call(
     original_args: BoundArguments,
     short_circuit: ShortCircuitingContext,
     enforced_conditions: EnforcedConditions,
+    on_preconditions_met: Callable[[], None],
 ) -> CallAnalysis:
-    """Check the function's contract on the given arguments."""
+    """
+    Check the function's contract on the given arguments.
+
+    Calls `on_preconditions_met` once the arguments satisfy every precondition,
+    before running the function body.
+    """
     assert not is_tracing()
     fn = conditions.fn
     space = context_statespace()
@@ -1887,11 +1897,10 @@ def attempt_call(
     # This lets people write class invariants using `__old__` to, for example,
     # demonstrate immutability.
     lcls = {"__old__": AttributeHolder(lcls), **lcls}
-    expected_exceptions = conditions.raises
     for precondition in conditions.pre:
         if not precondition.evaluate:
             continue
-        with ExceptionFilter(expected_exceptions) as efilter:
+        with ExceptionFilter() as efilter:
             with enforced_conditions.enabled_enforcement(), short_circuit:
                 with ResumedTracing():
                     precondition_ok = precondition.evaluate(lcls)
@@ -1918,7 +1927,9 @@ def attempt_call(
                 failing_precondition=precondition,
                 failing_precondition_reason=f'it raised "{repr(user_exc)} at {formatted_tb[-1]}"',
             )
+    on_preconditions_met()
 
+    expected_exceptions = conditions.raises
     with ExceptionFilter(expected_exceptions) as efilter:
         unenforced_fn = NoEnforce(fn)
         bargs, bkwargs = bound_args.args, bound_args.kwargs
