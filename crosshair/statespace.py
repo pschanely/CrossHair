@@ -1374,9 +1374,13 @@ class StateSpace:
         """
         Record `status` as the result of this path.
 
+        `status` may also be an object with a `verification_status` attribute,
+        such as a `crosshair.core.CallAnalysis`; that attribute is recorded.
+
         Returns the resulting status of the whole tree, and whether the tree is
         exhausted.
         """
+        status = getattr(status, "verification_status", status)
         if self.is_approximate and status in (None, VerificationStatus.CONFIRMED):
             status = VerificationStatus.UNKNOWN
         # In some cases, we might ignore an attempt while not at a leaf.
