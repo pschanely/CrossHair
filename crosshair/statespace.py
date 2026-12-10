@@ -148,14 +148,6 @@ class VerificationStatus(enum.Enum):
         return NotImplemented
 
 
-@dataclass
-class CallAnalysis:
-    verification_status: Optional[VerificationStatus] = None  # None means "ignore"
-    messages: Sequence[AnalysisMessage] = ()
-    failing_precondition: Optional[ConditionExpr] = None
-    failing_precondition_reason: str = ""
-
-
 HeapRef = smt.declare_sort("HeapRef")
 
 
@@ -224,9 +216,9 @@ def force_true(v: Any) -> None:
             with ResumedTracing():
                 v = v.__bool__()
             if not (hasattr(v, "var")):
-                raise CrossHairInternal(
-                    "Attempted to call assert_true on a non-symbolic"
-                )
+                if not v:
+                    raise IgnoreAttempt
+                return
         space = context_statespace()
         # TODO: we can improve this by making a new kind of (unary) assertion node
         # that would not create these useless forks when the space is near exhaustion.
@@ -316,11 +308,11 @@ class NodeLike:
     def is_exhausted(self) -> bool:
         return False
 
-    def get_result(self) -> CallAnalysis:
+    def get_status(self) -> Optional[VerificationStatus]:
         """
-        Get the result from the call.
+        Get the worst status of the paths below this node; None if all were ignored.
 
-        post: implies(_.verification_status == VerificationStatus.CONFIRMED, self.is_exhausted())
+        post: implies(_ == VerificationStatus.CONFIRMED, self.is_exhausted())
         """
         raise NotImplementedError
 
@@ -342,7 +334,7 @@ class SearchTreeNode(NodeLike):
     """A node in the execution path tree."""
 
     stacktail: Tuple[str, ...] = ()
-    result: CallAnalysis = CallAnalysis()
+    status: Optional[VerificationStatus] = None
     exhausted: bool = False
     iteration: Optional[int] = None
 
@@ -354,18 +346,20 @@ class SearchTreeNode(NodeLike):
     def is_exhausted(self) -> bool:
         return self.exhausted
 
-    def get_result(self) -> CallAnalysis:
-        return self.result
+    def get_status(self) -> Optional[VerificationStatus]:
+        return self.status
 
-    def update_result(self, leaf_analysis: CallAnalysis) -> bool:
+    def update_status(self, leaf_status: Optional[VerificationStatus]) -> bool:
         if not self.exhausted:
-            next_result, next_exhausted = self.compute_result(leaf_analysis)
-            if next_exhausted != self.exhausted or next_result != self.result:
-                self.result, self.exhausted = next_result, next_exhausted
+            next_status, next_exhausted = self.compute_status(leaf_status)
+            if next_exhausted != self.exhausted or next_status != self.status:
+                self.status, self.exhausted = next_status, next_exhausted
                 return True
         return False
 
-    def compute_result(self, leaf_analysis: CallAnalysis) -> Tuple[CallAnalysis, bool]:
+    def compute_status(
+        self, leaf_status: Optional[VerificationStatus]
+    ) -> Tuple[Optional[VerificationStatus], bool]:
         raise NotImplementedError
 
 
@@ -377,8 +371,8 @@ class NodeStem(NodeLike):
     def is_exhausted(self) -> bool:
         return False
 
-    def get_result(self) -> CallAnalysis:
-        return CallAnalysis(VerificationStatus.UNKNOWN)
+    def get_status(self) -> Optional[VerificationStatus]:
+        return VerificationStatus.UNKNOWN
 
     def stats(self) -> StateSpaceCounter:
         return StateSpaceCounter()
@@ -387,31 +381,21 @@ class NodeStem(NodeLike):
         return "NodeStem()"
 
 
-def node_result(node: Optional[NodeLike]) -> Optional[CallAnalysis]:
-    if node is None:
-        return None
-    return node.get_result()
-
-
 def node_status(node: Optional[NodeLike]) -> Optional[VerificationStatus]:
-    result = node_result(node)
-    if result is not None:
-        return result.verification_status
-    else:
-        return None
+    return None if node is None else node.get_status()
 
 
 class SearchLeaf(SearchTreeNode):
-    def __init__(self, result: CallAnalysis):
-        self.result = result
+    def __init__(self, status: Optional[VerificationStatus]):
+        self.status = status
         self.exhausted = True
-        self._stats = StateSpaceCounter({result.verification_status: 1})
+        self._stats = StateSpaceCounter({status: 1})
 
     def stats(self) -> StateSpaceCounter:
         return self._stats
 
     def __str__(self) -> str:
-        return f"{self.__class__.__name__}({self.result.verification_status})"
+        return f"{self.__class__.__name__}({self.status})"
 
 
 class SinglePathNode(SearchTreeNode):
@@ -429,9 +413,11 @@ class SinglePathNode(SearchTreeNode):
     ) -> Tuple[bool, float, NodeLike]:
         return (self.decision, 1.0, self.child)
 
-    def compute_result(self, leaf_analysis: CallAnalysis) -> Tuple[CallAnalysis, bool]:
+    def compute_status(
+        self, leaf_status: Optional[VerificationStatus]
+    ) -> Tuple[Optional[VerificationStatus], bool]:
         assert isinstance(self.child, SearchTreeNode)
-        return (self.child.get_result(), self.child.is_exhausted())
+        return (self.child.get_status(), self.child.is_exhausted())
 
     def stats(self) -> StateSpaceCounter:
         return self.child.stats()
@@ -470,8 +456,10 @@ class DetachedPathNode(SinglePathNode):
         self.exhausted = False
         self._stats = None
 
-    def compute_result(self, leaf_analysis: CallAnalysis) -> Tuple[CallAnalysis, bool]:
-        return (leaf_analysis, True)
+    def compute_status(
+        self, leaf_status: Optional[VerificationStatus]
+    ) -> Tuple[Optional[VerificationStatus], bool]:
+        return (leaf_status, True)
 
     def stats(self) -> StateSpaceCounter:
         if self._stats is None:
@@ -545,20 +533,22 @@ class ParallelNode(RandomizedBinaryPathNode):
     def __repr__(self):
         return f"ParallelNode(false_pct={self._false_probability}, {self._desc})"
 
-    def compute_result(self, leaf_analysis: CallAnalysis) -> Tuple[CallAnalysis, bool]:
+    def compute_status(
+        self, leaf_status: Optional[VerificationStatus]
+    ) -> Tuple[Optional[VerificationStatus], bool]:
         positive, negative = self.positive, self.negative
         pos_exhausted = positive.is_exhausted()
         neg_exhausted = negative.is_exhausted()
         if pos_exhausted and not node_status(positive) == VerificationStatus.UNKNOWN:
             self._stats = positive.stats()
-            return (positive.get_result(), True)
+            return (positive.get_status(), True)
         if neg_exhausted and not node_status(negative) == VerificationStatus.UNKNOWN:
             self._stats = negative.stats()
-            return (negative.get_result(), True)
+            return (negative.get_status(), True)
         # it's unclear whether we want to just add stats here:
         self._stats = StateSpaceCounter(positive.stats() + negative.stats())
-        return merge_node_results(
-            positive.get_result(),
+        return merge_node_statuses(
+            positive.get_status(),
             pos_exhausted and neg_exhausted,
             negative,
         )
@@ -574,35 +564,23 @@ class ParallelNode(RandomizedBinaryPathNode):
             return 1.0 - self._false_probability
 
 
-def merge_node_results(
-    left: CallAnalysis, exhausted: bool, node: NodeLike
-) -> Tuple[CallAnalysis, bool]:
+def merge_node_statuses(
+    left: Optional[VerificationStatus], exhausted: bool, node: NodeLike
+) -> Tuple[Optional[VerificationStatus], bool]:
     """
-    Merge analysis from different branches of code.
+    Merge the status of one branch with the status of `node`.
 
-    Combines messages, take the worst verification status of the two, etc.
+    Takes the worse of the two statuses, ignoring a None status.
+    The result is exhausted only if `exhausted` is true and `node` is exhausted.
     """
-    right = node.get_result()
+    right = node.get_status()
     if not node.is_exhausted():
         exhausted = False
-    if left.verification_status is None:
+    if left is None:
         return (right, exhausted)
-    if right.verification_status is None:
+    if right is None:
         return (left, exhausted)
-    if left.failing_precondition and right.failing_precondition:
-        lc, rc = left.failing_precondition, right.failing_precondition
-        precond_side = left if lc.line > rc.line else right
-    else:
-        precond_side = left if left.failing_precondition else right
-    return (
-        CallAnalysis(
-            min(left.verification_status, right.verification_status),
-            list(left.messages) + list(right.messages),
-            precond_side.failing_precondition,
-            precond_side.failing_precondition_reason,
-        ),
-        exhausted,
-    )
+    return (min(left, right), exhausted)
 
 
 _RE_WHITESPACE_SUB = re.compile(r"\s+").sub
@@ -655,22 +633,24 @@ class WorstResultNode(RandomizedBinaryPathNode):
             root, self, engine_probability=requested_probability
         )
 
-    def compute_result(self, leaf_analysis: CallAnalysis) -> Tuple[CallAnalysis, bool]:
+    def compute_status(
+        self, leaf_status: Optional[VerificationStatus]
+    ) -> Tuple[Optional[VerificationStatus], bool]:
         positive, negative = self.positive, self.negative
         exhausted = self._is_exhausted()
         if node_status(positive) == VerificationStatus.REFUTED or (
             self.forced_path is True
         ):
             self._stats = positive.stats()
-            return (positive.get_result(), exhausted)
+            return (positive.get_status(), exhausted)
         if node_status(negative) == VerificationStatus.REFUTED or (
             self.forced_path is False
         ):
             self._stats = negative.stats()
-            return (negative.get_result(), exhausted)
+            return (negative.get_status(), exhausted)
         self._stats = StateSpaceCounter(positive.stats() + negative.stats())
-        return merge_node_results(
-            positive.get_result(), positive.is_exhausted(), negative
+        return merge_node_statuses(
+            positive.get_status(), positive.is_exhausted(), negative
         )
 
 
@@ -690,13 +670,15 @@ class ModelValueNode(WorstResultNode):
         )
         WorstResultNode.__init__(self, rand, smt.eq(expr, condition_value), forced_path)
 
-    def compute_result(self, leaf_analysis: CallAnalysis) -> Tuple[CallAnalysis, bool]:
+    def compute_status(
+        self, leaf_status: Optional[VerificationStatus]
+    ) -> Tuple[Optional[VerificationStatus], bool]:
         stats_key = self._stats_key
         old_realizations = self._stats[stats_key]
-        analysis, is_exhausted = super().compute_result(leaf_analysis)
+        status, is_exhausted = super().compute_status(leaf_status)
         if stats_key:
             self._stats[stats_key] = old_realizations + 1
-        return (analysis, is_exhausted)
+        return (status, is_exhausted)
 
 
 def debug_path_tree(node, highlights, prefix="") -> List[str]:
@@ -1387,25 +1369,32 @@ class StateSpace:
         self.is_approximate = True
 
     def bubble_status(
-        self, analysis: CallAnalysis
-    ) -> Tuple[Optional[CallAnalysis], bool]:
-        if self.is_approximate and analysis.verification_status in (
-            None,
-            VerificationStatus.CONFIRMED,
-        ):
-            analysis = replace(analysis, verification_status=VerificationStatus.UNKNOWN)
+        self, status: Optional[VerificationStatus]
+    ) -> Tuple[Optional[VerificationStatus], bool]:
+        """
+        Record `status` as the result of this path.
+
+        `status` may also be an object with a `verification_status` attribute,
+        such as a `crosshair.core.CallAnalysis`; that attribute is recorded.
+
+        Returns the resulting status of the whole tree, and whether the tree is
+        exhausted.
+        """
+        status = getattr(status, "verification_status", status)
+        if self.is_approximate and status in (None, VerificationStatus.CONFIRMED):
+            status = VerificationStatus.UNKNOWN
         # In some cases, we might ignore an attempt while not at a leaf.
         if isinstance(self._search_position, NodeStem):
-            self._search_position = self.grow_into(SearchLeaf(analysis))
+            self._search_position = self.grow_into(SearchLeaf(status))
         else:
             assert isinstance(self._search_position, SearchTreeNode)
             self._search_position.exhausted = True
-            self._search_position.result = analysis
+            self._search_position.status = status
         self._root.pathing_oracle.post_path_hook(self.choices_made)
         if not self.choices_made:
-            return (analysis, True)
+            return (status, True)
         for node in reversed(self.choices_made):
-            node.update_result(analysis)
+            node.update_status(status)
         if False:  # this is more noise than it's worth (usually)
             if in_debug():
                 for line in debug_path_tree(
@@ -1414,7 +1403,7 @@ class StateSpace:
                     debug(line)
         # debug('Path summary:', self.choices_made)
         first = self.choices_made[0]
-        return (first.get_result(), first.is_exhausted())
+        return (first.get_status(), first.is_exhausted())
 
 
 class SimpleStateSpace(StateSpace):

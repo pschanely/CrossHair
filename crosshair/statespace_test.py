@@ -5,9 +5,8 @@ import time
 import pytest
 
 from crosshair import smt
-from crosshair.core import Patched, proxy_for_type
+from crosshair.core import CallAnalysis, Patched, proxy_for_type
 from crosshair.statespace import (
-    CallAnalysis,
     HeapRef,
     RootNode,
     SimpleStateSpace,
@@ -177,13 +176,25 @@ def test_approximate_path_prevents_confirmation() -> None:
             space.choose_possible(x)
             if num_paths == 0:
                 space.mark_approximate()
-            top, exhausted = space.bubble_status(
-                CallAnalysis(VerificationStatus.CONFIRMED)
-            )
+            top, exhausted = space.bubble_status(VerificationStatus.CONFIRMED)
         num_paths += 1
     assert num_paths == 2
-    assert top is not None
-    assert top.verification_status == VerificationStatus.UNKNOWN
+    assert top == VerificationStatus.UNKNOWN
+
+
+def test_bubble_status_accepts_call_analysis() -> None:
+    # hypothesis-crosshair passes a CallAnalysis here.
+    root = RootNode()
+    x = smt.const("x", smt.bool_sort)
+    exhausted = False
+    while not exhausted:
+        space = StateSpace(time.process_time() + 60, 10, root)
+        with StateSpaceContext(space):
+            space.choose_possible(x)
+            top, exhausted = space.bubble_status(
+                CallAnalysis(VerificationStatus.CONFIRMED)  # type: ignore[arg-type]
+            )
+    assert top == VerificationStatus.CONFIRMED
 
 
 def test_prefer_true_on_concrete_values_without_bool() -> None:

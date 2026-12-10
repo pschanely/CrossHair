@@ -310,7 +310,7 @@ class SideEffectStashingHashable:
         return 0
 
 
-class DeoptimizedPercentFormattingStr:
+class DeoptimizedPercentFormatting:
     def __init__(self, value):
         self.value = value
 
@@ -594,12 +594,12 @@ class ModuloInterceptor(TracingModule):
         left = frame_stack_read(frame, -2)
         from crosshair.util import debug
 
-        if isinstance(left, str):
+        if isinstance(left, (str, bytes, bytearray)):
             if codenum == BINARY_OP:
                 oparg = frame_op_arg(frame)
                 if oparg != 6:  # modulo operator, NB_REMAINDER
                     return
-            frame_stack_write(frame, -2, DeoptimizedPercentFormattingStr(left))
+            frame_stack_write(frame, -2, DeoptimizedPercentFormatting(left))
 
 
 def make_registrations():

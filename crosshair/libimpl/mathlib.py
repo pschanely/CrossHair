@@ -1,6 +1,7 @@
 import math
 import sys
 from numbers import Real
+from typing import Callable
 
 from crosshair import NoTracing, register_patch, smt
 from crosshair.core import deep_realize, with_realized_args
@@ -8,6 +9,7 @@ from crosshair.libimpl.builtinslib import (
     PreciseIeeeSymbolicFloat,
     RealBasedSymbolicFloat,
     SymbolicBool,
+    SymbolicFloat,
     SymbolicIntable,
     SymbolicValue,
     smt_xor,
@@ -52,6 +54,22 @@ def _copysign(x, y):
 
 def _sumprod(p, q):
     return math.sumprod(map(deep_realize, p), map(deep_realize, q))
+
+
+def _dunder_dispatching_patch(fn: Callable, dunder: str) -> Callable:
+    """
+    Make a patch for ``fn`` that calls ``dunder`` on symbolic numbers.
+
+    Other arguments are deeply realized and passed to ``fn``.
+    """
+
+    def patch(x):
+        with NoTracing():
+            if not isinstance(x, (SymbolicIntable, SymbolicFloat)):
+                return fn(deep_realize(x))
+        return getattr(x, dunder)()
+
+    return patch
 
 
 def _gcd(a=0, b=0):
@@ -101,7 +119,6 @@ _FUNCTIONS_WITH_REALIZATION = [
     "atan",
     "atan2",
     "atanh",
-    "ceil",
     "comb",
     "cos",
     "cosh",
@@ -113,7 +130,6 @@ _FUNCTIONS_WITH_REALIZATION = [
     "expm1",
     "fabs",
     "factorial",
-    "floor",
     "fmod",
     "frexp",
     "fsum",
@@ -138,7 +154,6 @@ _FUNCTIONS_WITH_REALIZATION = [
     "sqrt",
     "tan",
     "tanh",
-    "trunc",
     "lcm",
     "nextafter",
     "ulp",
@@ -156,6 +171,9 @@ if sys.version_info >= (3, 11):
 def make_registrations():
     register_patch(math.copysign, _copysign)
     register_patch(math.gcd, _gcd)
+    register_patch(math.floor, _dunder_dispatching_patch(math.floor, "__floor__"))
+    register_patch(math.ceil, _dunder_dispatching_patch(math.ceil, "__ceil__"))
+    register_patch(math.trunc, _dunder_dispatching_patch(math.trunc, "__trunc__"))
     register_patch(math.isfinite, _isfinite)
     register_patch(math.isnan, _isnan)
     register_patch(math.isinf, _isinf)

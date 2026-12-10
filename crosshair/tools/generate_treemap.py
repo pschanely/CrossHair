@@ -34,7 +34,7 @@ re-measure.  A full DATA refresh is steps 1-4:
     #    generated render-input snapshot (.gitattributes marks it generated + -diff);
     #    regenerate it WITH the SVG.  Wedged ops may need a scoped re-measure (below).
     python -m crosshair.tools.measure_support measure --jobs 8 \\
-        --weights doc/source/usage_prior.json --min-weight 1 \\
+        --weights doc/source/usage_prior.json --min-weight 10 \\
         --json doc/source/measured.json
 
     # 3. (occasional) re-mine the usage prior from the corpus.  Keyed to the shared
@@ -46,12 +46,12 @@ re-measure.  A full DATA refresh is steps 1-4:
     # 4. render the shipped SVG: area-weighted by package usage.  The committed map
     #    uses the DEFAULTS below -- do not pass --metric/--scale/--min-weight unless
     #    you intend to change what ships.  (measured.json is prefiltered at
-    #    --min-weight 1, so LOWERING min-weight here needs a re-measure first.)
+    #    --min-weight 10, so LOWERING min-weight here needs a re-measure first.)
     python -m crosshair.tools.generate_treemap --measured doc/source/measured.json \\
         --weights doc/source/usage_prior.json --out doc/source/support_treemap.svg
 
 The committed map is the area-weighted treemap with ``--metric packages
---scale sqrt --min-weight 1.0`` (the defaults): each cell's area scales with how
+--scale sqrt --min-weight 10.0``: each cell's area scales with how
 many packages use the op (``sqrt`` compresses the busy head so the long tail stays
 legible), and ops used by fewer than one package are dropped.  Omit ``--weights``
 entirely for the fixed-size grid instead of the treemap.

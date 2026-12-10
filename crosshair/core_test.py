@@ -48,7 +48,13 @@ from crosshair.statespace import (
 )
 from crosshair.test_util import check_exec_err, check_messages, check_states
 from crosshair.tracers import NoTracing, ResumedTracing, is_tracing
-from crosshair.util import CrossHairInternal, set_debug
+from crosshair.util import (
+    CrossHairInternal,
+    CrosshairUnsupported,
+    IgnoreAttempt,
+    PathTimeout,
+    set_debug,
+)
 
 try:
     import icontract
@@ -1210,6 +1216,38 @@ def test_exception_with_symbolic_arg_in_precondition() -> None:
     assert 'possibly because it raised "ValueError(' in messages[0].message
 
 
+def test_expected_exception_in_precondition_fails_precondition() -> None:
+    def f(x: int):
+        """
+        pre: raise_value_error(x)
+        raises: ValueError
+        post: True
+        """
+
+    messages = run_checkables(analyze_function(f))
+    assert [m.state for m in messages] == [MessageType.PRE_UNSAT]
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        CrosshairUnsupported(),
+        PathTimeout(),
+        IgnoreAttempt(),
+        TypeError("expected string or bytes-like object"),  # proxy intolerance
+    ],
+)
+def test_aborted_path_after_precondition_is_not_pre_unsat(exc) -> None:
+    def f(x: int) -> int:
+        """
+        pre: x > 0
+        post: True
+        """
+        raise exc
+
+    check_states(f, CANNOT_CONFIRM)
+
+
 def test_unicode_decode_error_on_symbolic_bytes() -> None:
     def f(b: bytes) -> str:
         """post: True"""
@@ -1287,12 +1325,12 @@ def test_recursive_fn_ok() -> None:
 
 
 def test_spurious_recursion_error_is_not_reported() -> None:
-    def f(a: List[int]) -> int:
-        """
-        pre: len(a) == 3
-        post: _ == 2100
-        """
-        return len(a * 700)
+    def f(x: int) -> int:
+        """post: True"""
+        with NoTracing():
+            if isinstance(x, SymbolicInt):
+                raise RecursionError
+        return x
 
     check_states(f, CANNOT_CONFIRM)
 
