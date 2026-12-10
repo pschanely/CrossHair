@@ -58,7 +58,6 @@ from crosshair.libimpl.builtinslib import (
     SymbolicFloat,
 )
 from crosshair.statespace import (
-    CallAnalysis,
     IgnoreAttempt,
     RootNode,
     StateSpace,
@@ -774,7 +773,7 @@ def run_symbolic_pinned(
                 return SkipReason.UNSUPPORTED
             except BaseException:
                 return SkipReason.ERRORED
-            _analysis, exhausted = space.bubble_status(CallAnalysis())
+            _analysis, exhausted = space.bubble_status(None)
             if exhausted:
                 return SkipReason.UNPINNED
     return SkipReason.UNPINNED
