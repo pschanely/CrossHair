@@ -572,15 +572,16 @@ def get_constructor_signature(cls: Type) -> Optional[inspect.Signature]:
                 return_annotation=object
             )  # make return types compatible (& use __new__'s return)
             applicable_sigs.append(sig)
+    # strip first argument ("self" or "cls")
+    applicable_sigs = [
+        sig.replace(parameters=list(sig.parameters.values())[1:])
+        for sig in applicable_sigs
+    ]
     if len(applicable_sigs) == 0:
         return inspect.Signature([])
     if len(applicable_sigs) == 2:
-        sig = dynamic_typing.intersect_signatures(*applicable_sigs)
-    else:
-        sig = applicable_sigs[0]
-    # strip first argument ("self" or "cls")
-    newparams = list(sig.parameters.values())[1:]
-    return sig.replace(parameters=newparams)
+        return dynamic_typing.intersect_signatures(*applicable_sigs)
+    return applicable_sigs[0]
 
 
 def proxy_for_class(typ: Type[_T], varname: str) -> _T:

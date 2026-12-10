@@ -16,11 +16,13 @@ Layers exposed here:
     argument tuples for an arbitrary builtin/stdlib callable.
 """
 
+import abc
 import ast as _ast
 import contextlib
 import copy
 import functools
 import importlib
+import inspect
 import io
 import multiprocessing
 import sys
@@ -28,6 +30,7 @@ import typing
 from dataclasses import dataclass
 from typing import (
     Any,
+    AsyncIterator,
     Callable,
     Dict,
     FrozenSet,
@@ -497,7 +500,10 @@ def _arg_strategy(spec: Any, n: int) -> "st.SearchStrategy[Any]":
     ("smallint",) -- a small index/key, biased to land in range for size-<=5 inputs;
     ("roundtrip", enc_module, enc_func, base_kind) -- generate a valid encoded
         input by running the inverse encoder on fuzzed base data;
+    ``object`` -- a value from :func:`_object_pool`;
     a plain type -- the default size-based fuzz."""
+    if spec is object:
+        return st.sampled_from(_object_pool())
     tag = spec[0] if isinstance(spec, tuple) and spec else None
     if tag == "sampled":
         return st.sampled_from(list(spec[1]))
@@ -531,6 +537,100 @@ def _arg_strategy(spec: Any, n: int) -> "st.SearchStrategy[Any]":
 # object/Any parameter, an unbound element TypeVar, or a generic container's element
 # type.
 GENERIC = "int"  # TODO: Something like "Union[int, float, str]" (requires speeding up pinning)
+
+
+# Free functions that test what KIND of object they get (a class? a function? a
+# dataclass?).  Their bare object/Any parameters are annotated ``object`` and
+# fuzzed from :func:`_object_pool` rather than resolved to GENERIC: an int is the
+# same kind of object every time, so it can't exercise them.
+KIND_TESTS = frozenset(
+    {
+        *(("inspect", name) for name in dir(inspect) if name.startswith("is")),
+        ("builtins", "callable"),
+        ("dataclasses", "is_dataclass"),
+        ("typing", "get_args"),
+    }
+)
+
+
+class _PoolStateless:
+    """Copies to itself, so copies (and methods bound to copies) compare equal."""
+
+    def __copy__(self) -> "_PoolStateless":
+        return self
+
+    def __deepcopy__(self, memo: Dict[int, Any]) -> "_PoolStateless":
+        return self
+
+
+class _PoolClass(_PoolStateless):
+    def method(self) -> int:
+        return 0
+
+
+@dataclass
+class _PoolDataclass:
+    x: int = 0
+
+
+class _PoolAwaitable(_PoolStateless):
+    def __await__(self) -> Iterator[None]:
+        return iter(())
+
+
+class _PoolAbstractClass(abc.ABC):
+    @abc.abstractmethod
+    def method(self) -> int: ...
+
+
+def _pool_function(x: int) -> int:
+    return x
+
+
+def _pool_generator_function() -> Iterator[int]:
+    yield 0
+
+
+async def _pool_coroutine_function() -> int:
+    return 0
+
+
+async def _pool_async_generator_function() -> AsyncIterator[int]:
+    yield 0
+
+
+def _object_pool() -> List[Any]:
+    """Objects of many kinds: plain values, classes, callables of each flavor,
+    code objects, descriptors, dataclasses, awaitables and generic aliases.  All
+    survive ``copy.deepcopy`` (so no modules, frames, generators, ...)."""
+    return [
+        0,
+        "a",
+        [0],
+        {"a": 0},
+        int,
+        str,
+        _PoolClass,
+        _PoolClass(),
+        _PoolClass().method,
+        _PoolDataclass,
+        _PoolDataclass(),
+        _PoolAbstractClass,
+        len,
+        str.upper,
+        _pool_function,
+        lambda x: x,
+        _pool_generator_function,
+        _pool_coroutine_function,
+        _pool_async_generator_function,
+        _pool_function.__code__,
+        property(_pool_function),
+        _PoolAwaitable(),
+        typing.List[int],
+        typing.Dict[str, int],
+        typing.Optional[int],
+        list[int],
+    ]
 
 
 # receiver annotation + TypeVar bindings.  Bind all of typeshed's element TypeVar
@@ -1245,6 +1345,27 @@ def _aliased_pair(specs: List[Any], n: int) -> "st.SearchStrategy[tuple]":
     return vals.map(lambda x: (x, x))
 
 
+def _truthy_output(
+    module: str, func: str
+) -> Callable[[List[Any], int], "st.SearchStrategy[tuple]"]:
+    """A strategy builder for a kind-of-object test (``inspect.isclass``, ...):
+    only argument tuples on which ``module.func`` returns a truthy value.  The
+    falsy answer is what nearly every input gives, so it's no test of inversion."""
+
+    def build(specs: List[Any], n: int) -> "st.SearchStrategy[tuple]":
+        fn = getattr(importlib.import_module(module), func)
+
+        def is_truthy(t: tuple) -> bool:
+            try:
+                return bool(fn(*t))
+            except Exception:
+                return False
+
+        return st.tuples(*[_arg_strategy(s, n) for s in specs]).filter(is_truthy)
+
+    return build
+
+
 # correlated vs plain draws in the blend below: ~80% correlated, ~20% plain
 _CORRELATION_WEIGHT = 4
 
@@ -1361,6 +1482,9 @@ CUSTOM_INPUTS: Dict[str, Callable[[List[Any], int], "st.SearchStrategy[tuple]"]]
     "bz2.decompress": _roundtrip("bz2", "compress", "bytes"),
 }
 
+for _module, _func in KIND_TESTS:
+    CUSTOM_INPUTS[f"{_module}.{_func}"] = _truthy_output(_module, _func)
+
 # register each method group's strategy across all three receiver types
 for _receiver_type in ("str", "bytes", "bytearray"):
     for _method in _NEEDLE_METHODS:
@@ -1415,7 +1539,10 @@ def _module_funcs(module: str) -> Dict[str, List[Any]]:
 @functools.lru_cache(maxsize=None)
 def _func_candidate_sigs(module: str, func: str) -> List[Shape]:
     """The call shapes of module.func, one per distinct call form (see :func:`_shapes`)."""
-    return _shapes(_module_funcs(module).get(func, []), {}, module, False)
+    binds = (
+        {"object": "object", "Any": "object"} if (module, func) in KIND_TESTS else {}
+    )
+    return _shapes(_module_funcs(module).get(func, []), binds, module, False)
 
 
 def _module_classes(module: str) -> List[type]:
