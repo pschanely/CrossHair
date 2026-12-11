@@ -8,7 +8,7 @@ import pytest
 from crosshair.copyext import CopyMode, copy_failures, deepcopyext
 from crosshair.core_and_libs import proxy_for_type, standalone_statespace
 from crosshair.libimpl.builtinslib import SymbolicInt
-from crosshair.tracers import NoTracing
+from crosshair.tracers import NoTracing, ResumedTracing
 
 
 def test_deepcopyext_best_effort():
@@ -144,6 +144,39 @@ def test_deepcopyext_realize_runs_reduction_hooks_traced(cls, space):
     x = SymbolicInt("x")
     output = deepcopyext(cls(x), CopyMode.REALIZE, {})
     assert type(output.x) is int
+
+
+class ReducesToCheckingConstructor:
+    def __init__(self, s):
+        if not isinstance(s, str):
+            raise TypeError
+        self.s = s
+
+    def __reduce__(self):
+        return (ReducesToCheckingConstructor, (self.s,))
+
+
+class RestoresWithCheckingSetstate:
+    def __init__(self, s):
+        self.s = s
+
+    def __setstate__(self, state):
+        if not isinstance(state["s"], str):
+            raise TypeError
+        self.__dict__.update(state)
+
+
+@pytest.mark.parametrize(
+    "cls", [ReducesToCheckingConstructor, RestoresWithCheckingSetstate]
+)
+def test_deepcopyext_best_effort_reconstructs_traced(cls, space):
+    s = proxy_for_type(str, "s")
+    with ResumedTracing():
+        original = cls(s)
+    memo = {}
+    output = deepcopyext(original, CopyMode.BEST_EFFORT, memo)
+    assert copy_failures(memo) == []
+    assert output is not original
 
 
 @pytest.mark.skipif(
