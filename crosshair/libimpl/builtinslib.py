@@ -5511,10 +5511,10 @@ def _getattr(obj: object, name: str, default=_MISSING) -> object:
         if isinstance(name, AnySymbolicStr):
             fork_on_useful_attr_names(obj, name)  # type: ignore
             name = realize(name)
-        if default is _MISSING:
-            return getattr(obj, name)
-        else:
-            return getattr(obj, name, default)
+    if default is _MISSING:
+        return getattr(obj, name)
+    else:
+        return getattr(obj, name, default)
 
 
 def _hasattr(obj: object, name: str) -> bool:
@@ -5522,7 +5522,7 @@ def _hasattr(obj: object, name: str) -> bool:
         if isinstance(name, AnySymbolicStr):
             fork_on_useful_attr_names(obj, name)  # type: ignore
             name = realize(name)
-        return hasattr(obj, name)
+    return hasattr(obj, name)
 
 
 def _hash(obj: Hashable) -> int:
@@ -5884,6 +5884,15 @@ def _str(*a) -> Union[str, AnySymbolicStr]:
     return str(*a)
 
 
+def _sys_intern(string: str) -> str:
+    with NoTracing():
+        if isinstance(string, AnySymbolicStr):
+            # TODO: Revisit once IS_OP is intercepted for symbolic strings; this
+            # result is not identical to other interned strings of equal value.
+            return string
+    return sys.intern(string)
+
+
 def _str_join(self, itr) -> str:
     return _join(self, itr, self_type=str, item_type=str)
 
@@ -5902,7 +5911,13 @@ def _make_percent_format(typ: type) -> Callable:
                 f"descriptor '__mod__' requires a '{typ.__name__}' object but "
                 f"received a '{name_of_type(type(self))}'"
             )
-        return self.__mod__(deep_realize(other))
+        other = deep_realize(other)
+        with NoTracing():
+            if type(self) is typ:
+                # Formatting natively calls __repr__ and __str__ hooks, which
+                # may return symbolic strings if run with tracing.
+                return self.__mod__(other)
+        return self.__mod__(other)
 
     return percent_format
 
@@ -6157,6 +6172,7 @@ def make_registrations():
             register_patch(bytes_orig_impl, with_realized_args(bytes_orig_impl))
 
     register_patch(str, _str)
+    register_patch(sys.intern, _sys_intern)
     register_patch(str.encode, with_realized_args(str.encode))
     register_patch(str.format, _str_format)
     register_patch(str.format_map, _str_format_map)

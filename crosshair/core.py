@@ -2102,8 +2102,9 @@ def _mutability_testing_hash(o: object) -> int:
     typ = type(o)
     if not hasattr(typ, "__hash__"):  # TODO: test for __hash__ = None (list has this)
         raise TypeError
-    # We err on the side of mutability if this object is using the default hash:
-    if typ.__hash__ is object.__hash__:
+    # We err on the side of mutability if this object is using the default hash,
+    # or if hashing would run Python code (which may also cache the result):
+    if typ.__hash__ is object.__hash__ or isinstance(typ.__hash__, types.FunctionType):
         raise TypeError
     return typ.__hash__(o)
 

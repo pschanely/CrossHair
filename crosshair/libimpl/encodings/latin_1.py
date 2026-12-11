@@ -9,6 +9,10 @@ class Latin1StemEncoder(StemEncoder):
     encoding_name = "iso8859-1"
 
     @classmethod
+    def exception_encoding_name(cls) -> str:
+        return "latin-1"
+
+    @classmethod
     def _encode_chunk(
         cls, string: str, start: int
     ) -> Tuple[Union[bytes, SymbolicBytes], int, Optional[ChunkError]]:
@@ -19,10 +23,13 @@ class Latin1StemEncoder(StemEncoder):
             if cp < 256:
                 byte_ints.append(cp)
             else:
+                end = idx + 1
+                while end < len(string) and ord(string[end]) >= 256:
+                    end += 1
                 return (
                     SymbolicBytes(byte_ints),
                     idx,
-                    MidChunkError("bytes must be in range(0, 256)"),
+                    MidChunkError("ordinal not in range(256)", end - idx),
                 )
         return (SymbolicBytes(byte_ints), len(string), None)
 

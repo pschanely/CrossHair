@@ -11,7 +11,7 @@ from crosshair.enforce import (
     PreconditionFailed,
     manual_constructor,
 )
-from crosshair.tracers import COMPOSITE_TRACER
+from crosshair.tracers import COMPOSITE_TRACER, is_tracing
 from crosshair.util import set_debug
 
 
@@ -82,6 +82,16 @@ class TestCore:
         with Enforcement():
             with pytest.raises(AttributeError):
                 same_thing(not_copyable)
+
+    def test_enforce_copies_old_values_with_tracing(self) -> None:
+        class CopyableWhileTracing:
+            def __copy__(self):
+                if not is_tracing():
+                    raise TypeError("copied without tracing")
+                return self
+
+        with Enforcement():
+            same_thing(CopyableWhileTracing())
 
 
 class BaseFooable:
