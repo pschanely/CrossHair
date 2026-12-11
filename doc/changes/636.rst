@@ -1,4 +1,0 @@
-* ``math.floor()``, ``math.ceil()``, and ``math.trunc()`` now keep symbolic
-  ``int``, ``float``, and ``bool`` arguments symbolic. Under the IEEE float
-  model, ``__floor__``, ``__ceil__``, and ``__trunc__`` now return an ``int``.
-  (`see #636 <https://github.com/pschanely/CrossHair/issues/636>`__)

@@ -1,3 +1,0 @@
-* Fixed ``bytes`` and ``bytearray`` ``%`` formatting raising ``TypeError`` for
-  symbolic ``int``, ``float``, and ``bool`` arguments.
-  (`see #638 <https://github.com/pschanely/CrossHair/issues/638>`__)

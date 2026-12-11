@@ -9,6 +9,82 @@ Next Version
 .. unreleased-changes
 
 
+Version 0.0.118
+---------------
+
+* Fixed key ordering of mutated symbolic dicts: overwritten keys keep their
+  position, and deleted-then-re-added keys move to the end.
+  (`see #632 <https://github.com/pschanely/CrossHair/issues/632>`__)
+* Fixed ``other | d`` taking values from the wrong operand when ``d`` is a
+  symbolic dict, and ``d |= other`` creating a new dict instead of updating
+  ``d`` in place.
+  (`see #632 <https://github.com/pschanely/CrossHair/issues/632>`__)
+* Fixed ``len()`` of a copy of a mutated symbolic dict, and the key order of
+  ``dict()`` built from pairs with duplicate keys.
+  (`see #632 <https://github.com/pschanely/CrossHair/issues/632>`__)
+* ``diffbehavior`` now reports dicts that differ only in key order as different.
+  (`see #632 <https://github.com/pschanely/CrossHair/issues/632>`__)
+* ``math.floor()``, ``math.ceil()``, and ``math.trunc()`` now keep symbolic
+  ``int``, ``float``, and ``bool`` arguments symbolic. Under the IEEE float
+  model, ``__floor__``, ``__ceil__``, and ``__trunc__`` now return an ``int``.
+  (`see #636 <https://github.com/pschanely/CrossHair/issues/636>`__)
+* Symbolic values now report their emulated type's ``__doc__``, ``__class__``,
+  and ``dir()``, where they used to report CrossHair's internal proxy class.
+  For example, ``inspect.getdoc()`` on a symbolic ``int`` now returns
+  ``int``'s docstring.
+  (`see #637 <https://github.com/pschanely/CrossHair/issues/637>`__)
+* Fixed ``bytes`` and ``bytearray`` ``%`` formatting raising ``TypeError`` for
+  symbolic ``int``, ``float``, and ``bool`` arguments.
+  (`see #638 <https://github.com/pschanely/CrossHair/issues/638>`__)
+* The support map now measures kind-of-object tests (``inspect.isclass()``,
+  ``callable()``, ``dataclasses.is_dataclass()``, ``typing.get_args()``, ...)
+  on classes, functions, dataclasses and generic aliases, rather than only on
+  ``int``.
+  (`see #639 <https://github.com/pschanely/CrossHair/issues/639>`__)
+* Fixed a ``ValueError`` when generating instances of classes whose ``__new__``
+  and ``__init__`` signatures combine ``*args`` with keyword arguments.
+* Support ``typing.Literal`` parameters, including inside containers. Numeric
+  literal values are modeled as a single symbolic value.
+  (`see #646 <https://github.com/pschanely/CrossHair/issues/646>`__)
+* Choose among enum members with a balanced search rather than a linear chain of
+  decisions.
+* Fixed a search slowdown on functions that use floats: CrossHair realized
+  other arguments prematurely, exploring several times more paths before
+  finding a counterexample.
+* Published prebuilt wheels for Linux on aarch64 (ARM), so installing on
+  ARM Linux (including Docker on Apple silicon) no longer builds from source.
+* ``os.path.splitroot()`` and ``os.path.normpath()`` (and so ``pathlib`` path
+  parsing) now keep symbolic strings symbolic instead of raising ``TypeError``
+  or realizing them, on Python versions where these are C functions.
+  ``sys.intern()`` now passes symbolic strings through unchanged.
+  (`see #650 <https://github.com/pschanely/CrossHair/issues/650>`__)
+* ``pathlib`` parameters (``PurePath``, ``PurePosixPath``, ``PureWindowsPath``,
+  ``Path`` and the host's concrete ``Path`` class) are now generated from a
+  symbolic string, so CrossHair can find counterexamples involving their
+  contents. This also fixes a ``TypeError`` for ``Path`` parameters on
+  Python 3.15.
+  (`see #650 <https://github.com/pschanely/CrossHair/issues/650>`__ and
+  `#652 <https://github.com/pschanely/CrossHair/issues/652>`__)
+* Fixed objects that cache their own hash (like ``pathlib`` paths) sometimes
+  caching a wrong hash during analysis.
+* CrossHair no longer reports "Unable to meet precondition" when the
+  preconditions were met but every path was then abandoned (for example,
+  because of a path timeout or an unsupported operation).
+* A precondition that raises an exception listed in ``raises`` now counts as a
+  failed precondition rather than a confirmed path.
+* A ``RecursionError`` or ``MemoryError`` raised during symbolic execution is
+  now reported only if it also occurs when the inputs are replayed
+  concretely. Previously, CrossHair's own stack and memory use could produce
+  bogus reports, such as a ``RecursionError`` from ``len(xs * 700)``.
+* Fixed ``could not copy`` reports for arguments whose ``__reduce__`` passes
+  symbolic values to a constructor or ``__setstate__`` that checks their types
+  (for example, a ``pathlib.PurePath`` built from a symbolic ``str``).
+  (`see #650 <https://github.com/pschanely/CrossHair/issues/650>`__)
+* Fixed occasional crashes (segmentation faults or heap corruption) when another
+  Python thread, such as a test runner's or a language server's, runs garbage
+  collection while CrossHair is solving.
+
+
 Version 0.0.117
 ---------------
 
