@@ -18,7 +18,7 @@ from enum import Enum
 from types import MappingProxyType
 from typing import Any, Callable, Dict, List, NamedTuple, Optional, Tuple
 
-from crosshair.tracers import ResumedTracing
+from crosshair.tracers import NoTracing, ResumedTracing
 from crosshair.util import (
     CrossHairInternal,
     IdKeyedDict,
@@ -235,4 +235,12 @@ def _deepconstruct(obj: object, mode: CopyMode, memo: Dict):
             reduct = to_call(*call_args)
     if isinstance(reduct, str):
         return obj
-    return _reconstruct(obj, memo, *reduct, deepcopy=subdeepcopy)
+    if mode == CopyMode.REALIZE:
+        return _reconstruct(obj, memo, *reduct, deepcopy=subdeepcopy)
+
+    def untraced_subdeepcopy(obj: object, memo: Dict):
+        with NoTracing():
+            return subdeepcopy(obj, memo)
+
+    with ResumedTracing():
+        return _reconstruct(obj, memo, *reduct, deepcopy=untraced_subdeepcopy)
