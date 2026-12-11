@@ -256,6 +256,14 @@ class AbstractPathingOracle:
     ) -> float:
         raise NotImplementedError
 
+    def preferred_constraints(self) -> Sequence[smt.ExprRef]:
+        """
+        Return expressions that realized values should satisfy.
+
+        The expressions are satisfiable together on the current path.
+        """
+        return ()
+
 
 # NOTE: CrossHair's monkey-patched getattr calls this function, so we
 # force ourselves to use the builtin getattr, avoiding an infinite loop.
@@ -663,6 +671,7 @@ class ModelValueNode(WorstResultNode):
         condition_value: smt.ExprRef,
         forced_path: Optional[bool],
     ):
+        self.realized_expr = expr
         self.condition_value = condition_value
         self._stats_key = (
             f"realize_{expr}" if smt.is_uninterpreted_const(expr) else None
@@ -787,7 +796,7 @@ class StateSpace:
                     f"Expression '{expr}' was already added to the solver"
                 )
 
-    def _known_model(self) -> Optional[smt.Model]:
+    def known_model(self) -> Optional[smt.Model]:
         """Return a model of the solver's current assertions, if one is on hand."""
         if self._model_version != self.solver.assertion_version:
             self._model = None
@@ -803,7 +812,7 @@ class StateSpace:
 
         Returns None when they are unsatisfiable.
         """
-        model = self._known_model()
+        model = self.known_model()
         if model is not None and all(smt.model_satisfies(model, e) for e in exprs):
             return model
         if not self.solver.is_sat(*exprs):
@@ -814,7 +823,7 @@ class StateSpace:
 
     def _assert(self, expr: smt.ExprRef, witness: Optional[smt.Model] = None) -> None:
         if witness is None:
-            model = self._known_model()
+            model = self.known_model()
             if model is not None and smt.model_satisfies(model, expr):
                 witness = model
         self.solver.assert_(expr)
@@ -830,7 +839,7 @@ class StateSpace:
         model for the positive side and for the negative side, when one is on hand.
         """
         notexpr = smt.not_(expr)
-        model = self._known_model()
+        model = self.known_model()
         if model is not None:
             value = smt.model_eval(model, expr)
             if smt.is_true(value):
@@ -916,7 +925,7 @@ class StateSpace:
             if isinstance(expr, bool):
                 return expr
             debug("is possible?", expr)
-            model = self._known_model()
+            model = self.known_model()
             if model is not None and smt.model_satisfies(model, expr):
                 return True
         return self.solver.is_sat(expr)
@@ -1101,7 +1110,9 @@ class StateSpace:
             while True:
                 pos_model = neg_model = None
                 if isinstance(self._search_position, NodeStem):
-                    model = self.witness()
+                    model = self.witness(
+                        *self._root.pathing_oracle.preferred_constraints()
+                    )
                     if model is None:
                         self._raise_unexpected_realization_unsat(expr, None)
                     value = smt.model_eval(model, expr)
@@ -1133,7 +1144,7 @@ class StateSpace:
                 )
                 self.choices_made.append(node)
                 self._search_position = next_node
-                constraint = smt.eq(expr, node.condition_value)
+                constraint = node.expr
                 if not chosen:
                     constraint = smt.not_(constraint)
                 self._assert(constraint, pos_model if chosen else neg_model)
