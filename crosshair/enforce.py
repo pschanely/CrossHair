@@ -15,7 +15,7 @@ from crosshair.condition_parser import (
 from crosshair.fnutil import FunctionInfo
 from crosshair.statespace import prefer_true
 from crosshair.tracers import COMPOSITE_TRACER, NoTracing, ResumedTracing, TracingModule
-from crosshair.util import AttributeHolder
+from crosshair.util import AttributeHolder, CrossHairValue
 
 # [Pre|Post]conditionFailed exceptions extend BaseException just to reduce the
 # possibility that end-user code accidentally handles them.
@@ -88,8 +88,11 @@ def EnforcementWrapper(
                 for argname, argval in bound_args.arguments.items():
                     try:
                         # TODO: reduce the type realizations when argval is a SymbolicObject
-                        with ResumedTracing():
+                        if isinstance(argval, CrossHairValue):
                             old[argname] = copy.copy(argval)
+                        else:
+                            with ResumedTracing():
+                                old[argname] = copy.copy(argval)
                     except TypeError as exc:  # for uncopyables
                         pass
                     if argname in mutable_args_remaining:
