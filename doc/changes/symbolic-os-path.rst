@@ -16,3 +16,7 @@
   caching a wrong hash during analysis.
 * Fixed ``__old__`` snapshots and ``%`` formatting failing on some objects
   whose methods operate on symbolic values.
+* Encoding a symbolic string with UTF-8 now rejects surrogate characters
+  (honoring error handlers such as ``surrogateescape``), and encoding errors
+  from the ASCII, Latin-1 and UTF-8 codecs now report the same span and
+  message as CPython.

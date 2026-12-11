@@ -18,6 +18,28 @@ def test_encode_strict(space):
             codecs.encode("Â", "ascii")
 
 
+@pytest.mark.parametrize(
+    "encoding,text",
+    [
+        ("ascii", "a\u00c2\u00c3b"),
+        ("latin-1", "a\u0100\u0101b"),
+        ("utf-8", "a\ud800\udc00b"),
+    ],
+)
+def test_encode_error_matches_native(encoding, text, space):
+    with pytest.raises(UnicodeEncodeError) as native:
+        text.encode(encoding)
+    symbolic_text = LazyIntSymbolicStr([ord(c) for c in text])
+    with ResumedTracing():
+        with pytest.raises(UnicodeEncodeError) as symbolic:
+            symbolic_text.encode(encoding)
+    assert (symbolic.value.start, symbolic.value.end) == (
+        native.value.start,
+        native.value.end,
+    )
+    assert str(symbolic.value) == str(native.value)
+
+
 def test_encode_utf8_literal(space):
     with ResumedTracing():
         assert codecs.encode("Â", "utf-8") == b"\xc3\x82"
