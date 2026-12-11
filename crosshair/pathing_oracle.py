@@ -241,12 +241,19 @@ class ConstrainedOracle(AbstractPathingOracle):
         default_probability = self.inner_oracle.decide(root, node, engine_probability)
         if not self.exprs:
             return default_probability
-        if not self.space.is_possible(smt.and_(*[node.expr, *self.exprs])):
-            return 0.0
-        elif not self.space.is_possible(smt.and_(*[smt.not_(node.expr), *self.exprs])):
-            return 1.0
-        else:
+        model = self.space.witness(*self.exprs)
+        if model is None:
             return default_probability
+        if smt.model_satisfies(model, node.expr):
+            other_branch, preferred_probability = smt.not_(node.expr), 1.0
+        else:
+            other_branch, preferred_probability = node.expr, 0.0
+        if self.space.is_possible(smt.and_(other_branch, *self.exprs)):
+            return default_probability
+        return preferred_probability
+
+    def preferred_constraints(self) -> Sequence[smt.ExprRef]:
+        return self.exprs
 
 
 class RotatingOracle(AbstractPathingOracle):
@@ -268,3 +275,6 @@ class RotatingOracle(AbstractPathingOracle):
         self, root, node: "WorstResultNode", engine_probability: Optional[float]
     ) -> float:
         return self.oracles[self.index].decide(root, node, engine_probability)
+
+    def preferred_constraints(self) -> Sequence[smt.ExprRef]:
+        return self.oracles[self.index].preferred_constraints()

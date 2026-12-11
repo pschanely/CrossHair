@@ -256,6 +256,10 @@ class AbstractPathingOracle:
     ) -> float:
         raise NotImplementedError
 
+    def preferred_constraints(self) -> Sequence[smt.ExprRef]:
+        """Return expressions that realized values should satisfy when possible."""
+        return ()
+
 
 # NOTE: CrossHair's monkey-patched getattr calls this function, so we
 # force ourselves to use the builtin getattr, avoiding an infinite loop.
@@ -820,6 +824,20 @@ class StateSpace:
         self.solver.assert_(expr)
         self._remember_model(witness)
 
+    def preferred_witness(self) -> Optional[smt.Model]:
+        """
+        Find a model of the current assertions, satisfying the pathing oracle's
+        preferred constraints when they are satisfiable.
+
+        Returns None when the current assertions are unsatisfiable.
+        """
+        preferences = self._root.pathing_oracle.preferred_constraints()
+        if preferences:
+            model = self.witness(*preferences)
+            if model is not None:
+                return model
+        return self.witness()
+
     def _fork_witnesses(
         self, expr: smt.ExprRef
     ) -> Tuple[Optional[bool], Optional[smt.Model], Optional[smt.Model]]:
@@ -1101,7 +1119,7 @@ class StateSpace:
             while True:
                 pos_model = neg_model = None
                 if isinstance(self._search_position, NodeStem):
-                    model = self.witness()
+                    model = self.preferred_witness()
                     if model is None:
                         self._raise_unexpected_realization_unsat(expr, None)
                     value = smt.model_eval(model, expr)
