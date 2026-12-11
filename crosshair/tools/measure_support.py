@@ -29,7 +29,7 @@ The catalog is huge (~22k ops) but a weighted treemap only draws the few hundred
 whose usage clears its ``--min-weight``.  Pass the same usage JSON to skip the
 long tail up front and measure only what will be shown:
     python -m crosshair.tools.measure_support measure \\
-        --weights usage.json --min-weight 10 --json out.json
+        --weights usage.json --json out.json
 """
 
 import argparse
@@ -1315,10 +1315,10 @@ def main() -> None:
     m.add_argument(
         "--min-weight",
         type=float,
-        default=1.0,
+        default=10.0,
         dest="min_weight",
-        help="with --weights, drop ops whose usage is below this (default 1.0 = "
-        "<1 package); must match generate_treemap's --min-weight",
+        help="with --weights, drop ops whose usage is below this (default 10.0); "
+        "must match generate_treemap's --min-weight",
     )
     m.add_argument("--json", dest="json_path")
     m.add_argument(
