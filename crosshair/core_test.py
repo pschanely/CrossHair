@@ -1,5 +1,6 @@
 import abc
 import dataclasses
+import enum
 import functools
 import importlib
 import inspect
@@ -953,19 +954,65 @@ def test_newtype() -> None:
     assert isinstance(x, SymbolicInt)
 
 
-def test_literal_parameter_generates_each_allowed_value() -> None:
-    def f(value: Literal["a", "b"]) -> str:
+class Color(enum.Enum):
+    RED = 1
+    GREEN = 2
+    BLUE = 3
+
+
+class IntColor(enum.IntEnum):
+    RED = 1
+    GREEN = 2
+    BLUE = 3
+
+
+class Permission(enum.Flag):
+    READ = 1
+    WRITE = 2
+    EXECUTE = 4
+
+
+@pytest.mark.parametrize("enum_type", [Color, IntColor, Permission])
+def test_enum_parameter_reaches_first_and_last_members(enum_type):
+    def first(value: enum_type) -> object:
         """
-        post: _ == "a"
+        post: _ is not list(type(_))[0]
+        """
+        return value
+
+    def last(value: enum_type) -> object:
+        """
+        post: _ is not list(type(_))[-1]
+        """
+        return value
+
+    check_states(first, POST_FAIL)
+    check_states(last, POST_FAIL)
+
+
+def test_literal_parameter_reaches_each_value():
+    def f(value: Literal["a", "b", 3]) -> object:
+        """
+        post: _ != "b"
         """
         return value
 
     check_states(f, POST_FAIL)
 
 
-def test_unparameterized_literal_is_unsupported() -> None:
+def test_literal_in_container():
+    def f(values: List[Optional[Literal[1, 2]]]) -> Sequence[Optional[int]]:
+        """
+        post: 2 not in _
+        """
+        return values
+
+    check_states(f, POST_FAIL)
+
+
+def test_unparameterized_literal_is_unsupported():
     with standalone_statespace:
-        with pytest.raises(IgnoreAttempt):
+        with pytest.raises(CrosshairUnsupported):
             proxy_for_type(Literal, "value")
 
 

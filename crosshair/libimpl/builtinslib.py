@@ -51,6 +51,7 @@ from typing import (
     get_type_hints,
 )
 
+import typing_extensions
 import typing_inspect  # type: ignore
 
 from crosshair import smt
@@ -61,6 +62,7 @@ from crosshair.core import (
     deep_realize,
     iter_types,
     normalize_pytype,
+    proxy_for_one_of,
     proxy_for_type,
     python_type,
     realize,
@@ -5215,12 +5217,8 @@ def make_union_choice(creator: SymbolicFactory, *pytypes):
 
 def make_literal_choice(creator: SymbolicFactory, *values: object) -> object:
     if not values:
-        raise IgnoreAttempt("Literal has no values")
-    for value, probability_true in with_uniform_probabilities(values)[:-1]:
-        description = f"{creator.varname}_is_{value!r}"
-        if creator.space.smt_fork(probability_true=probability_true, desc=description):
-            return value
-    return values[-1]
+        raise CrosshairUnsupported("Literal without values")
+    return proxy_for_one_of(values, creator.varname)
 
 
 def make_concrete_or_symbolic(typ: type):
@@ -5991,6 +5989,8 @@ def _tuple_repr(self):
 def make_registrations():
 
     register_type(typing.Literal, make_literal_choice)
+    if typing_extensions.Literal is not typing.Literal:
+        register_type(typing_extensions.Literal, make_literal_choice)
     register_type(Union, make_union_choice)
 
     register_type(Final, lambda p, t: p(t))

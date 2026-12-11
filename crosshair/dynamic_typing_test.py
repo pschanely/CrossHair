@@ -189,6 +189,18 @@ class Pair(Generic[_U, _T]):
         self.t = t
 
 
+@pytest.mark.parametrize("literal", [typing.Literal, typing_extensions.Literal])
+def test_literals(literal):
+    assert unify(literal[1, 2], literal[2, 1, 3])
+    assert not unify(literal[1, 4], literal[1, 2])
+    assert not unify(literal[True], literal[1])
+    assert unify(literal[1, 2], int)
+    assert unify(literal[1, "a"], Union[int, str])
+    assert not unify(literal[1, "a"], int)
+    assert not unify(int, literal[1])
+    assert unify(Optional[literal[1]], Optional[int])
+
+
 def test_bindings_from_type_arguments():
     var_mapping = get_bindings_from_type_arguments(Pair[int, str])
     assert var_mapping == {_U: int, _T: str}

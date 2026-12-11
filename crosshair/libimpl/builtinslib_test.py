@@ -40,7 +40,7 @@ from typing import (
     Union,
     get_type_hints,
 )
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 import pytest
 import typing_extensions
@@ -77,7 +77,6 @@ from crosshair.libimpl.builtinslib import (
     SymbolicRange,
     SymbolicType,
     crosshair_types_for_python_type,
-    make_literal_choice,
     smt_not,
 )
 from crosshair.options import AnalysisOptionSet
@@ -4146,24 +4145,28 @@ def test_dict_wrong_key_type() -> None:
     check_states(f, CANNOT_CONFIRM)
 
 
-def test_make_literal_choice_returns_selected_value() -> None:
-    creator = Mock()
-    creator.varname = "value"
-    creator.space.smt_fork.return_value = True
-
-    assert make_literal_choice(creator, "a", "b") == "a"
-    creator.space.smt_fork.assert_called_once_with(
-        probability_true=0.5,
-        desc="value_is_'a'",
-    )
+@pytest.mark.parametrize("literal", [Literal, typing_extensions.Literal])
+def test_literal_ints_are_one_symbolic(space, literal):
+    x = proxy_for_type(literal[1, 2, 3], "x")
+    assert isinstance(x, SymbolicInt)
+    with ResumedTracing():
+        for value in (1, 2, 3):
+            assert space.is_possible(x == value)
+        assert not space.is_possible((x < 1) | (x > 3))
 
 
-def test_make_literal_choice_uses_only_value_without_fork() -> None:
-    creator = Mock()
-    creator.varname = "value"
+def test_literal_strs_reach_only_declared_values():
+    def f(value: Literal["ab", "c"]) -> str:
+        """
+        post: _ in ("ab", "c")
+        """
+        return value
 
-    assert make_literal_choice(creator, "only") == "only"
-    creator.space.smt_fork.assert_not_called()
+    check_states(f, CONFIRMED)
+
+
+def test_literal_with_one_value_is_concrete(space):
+    assert proxy_for_type(Literal["only"], "x") == "only"
 
 
 def test_dict_key_type_union() -> None:

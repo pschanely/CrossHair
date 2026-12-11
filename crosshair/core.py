@@ -817,10 +817,7 @@ def proxy_for_type(
             enum_values = list(typ)  # type: ignore
             if not enum_values:
                 raise IgnoreAttempt("No values for enum")
-            for enum_value in enum_values[:-1]:
-                if space.smt_fork(desc="choose_enum_" + str(enum_value)):
-                    return enum_value
-            return enum_values[-1]
+            return proxy_for_one_of(enum_values, varname)
         if not _SIMPLE_PROXIES:
             from crosshair.core_and_libs import _make_registrations
 
@@ -836,6 +833,25 @@ def proxy_for_type(
             if typ is None:  # (happens if typ and all subtypes are abstract)
                 raise IgnoreAttempt
         return proxy_for_class(typ, varname)
+
+
+@assert_tracing(False)
+def proxy_for_one_of(values: Sequence[object], varname: str) -> object:
+    """
+    Choose one of the given concrete values.
+
+    Values of a type with an atomic symbolic representation (int, bool, float)
+    yield one symbolic value; other values (str, enum members, ...) are chosen
+    by forking.
+    """
+    if len(values) == 1:
+        return values[0]
+    space = context_statespace()
+    index = proxy_for_type(int, varname + "_index")
+    with ResumedTracing():
+        space.add(index >= 0)
+        space.add(index < len(values))
+        return list(values)[index]
 
 
 _ARG_GENERATION_RENAMES: Dict[str, Callable] = {}
