@@ -5884,6 +5884,15 @@ def _str(*a) -> Union[str, AnySymbolicStr]:
     return str(*a)
 
 
+def _sys_intern(string: str) -> str:
+    with NoTracing():
+        if isinstance(string, AnySymbolicStr):
+            # TODO: Revisit once IS_OP is intercepted for symbolic strings; this
+            # result is not identical to other interned strings of equal value.
+            return string
+    return sys.intern(string)
+
+
 def _str_join(self, itr) -> str:
     return _join(self, itr, self_type=str, item_type=str)
 
@@ -6157,6 +6166,7 @@ def make_registrations():
             register_patch(bytes_orig_impl, with_realized_args(bytes_orig_impl))
 
     register_patch(str, _str)
+    register_patch(sys.intern, _sys_intern)
     register_patch(str.encode, with_realized_args(str.encode))
     register_patch(str.format, _str_format)
     register_patch(str.format_map, _str_format_map)
