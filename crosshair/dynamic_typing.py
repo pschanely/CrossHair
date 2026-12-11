@@ -19,6 +19,16 @@ import typing_inspect  # type: ignore
 
 from crosshair.util import IdKeyedDict, debug  # type: ignore
 
+_LITERAL_FORMS = (typing.Literal, typing_extensions.Literal)
+
+
+def literal_values(typ: object) -> Optional[Tuple[object, ...]]:
+    """The values of a ``Literal[...]`` annotation, or None for any other type."""
+    if typing_inspect.get_origin(typ) in _LITERAL_FORMS:
+        return typing_inspect.get_args(typ)
+    return None
+
+
 _TYPE_HINTS: MutableMapping[object, Dict[str, Type]] = IdKeyedDict()
 
 
@@ -137,6 +147,18 @@ def unify(
             # Right now, we just discard the bindings here.
             # In theory, we could save bindings that are unifyable across all iterations.
         return True
+
+    # Literals
+    value_literals = literal_values(value_type)
+    recv_literals = literal_values(recv_type)
+    if value_literals is not None:
+        if recv_literals is None:
+            return all(unify(type(v), recv_type, bindings) for v in value_literals)
+        recv_keys = {(type(v), v) for v in recv_literals}
+        return all((type(v), v) in recv_keys for v in value_literals)
+    if recv_literals is not None:
+        return False
+
     if typing_inspect.is_union_type(recv_type):
         for recv_subtype in typing_inspect.get_args(recv_type):
             writes = {}

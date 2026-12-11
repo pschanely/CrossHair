@@ -1,2 +1,5 @@
-* Support ``typing.Literal`` parameters by exploring each allowed value.
+* Support ``typing.Literal`` parameters, including inside containers. Numeric
+  literal values are modeled as a single symbolic value.
   (`see #646 <https://github.com/pschanely/CrossHair/issues/646>`__)
+* Choose among enum members with a balanced search rather than a linear chain of
+  decisions.
