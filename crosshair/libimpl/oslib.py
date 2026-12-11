@@ -1,8 +1,5 @@
-import ntpath
 import os
-import posixpath
 import sys
-from types import BuiltinFunctionType
 from typing import Any, Callable, List, Tuple
 
 from crosshair.core import register_patch, with_realized_args
@@ -146,17 +143,23 @@ def make_registrations():
         fn = getattr(os, name, None)
         if fn is not None:
             register_patch(fn, with_realized_args(fn))
-    python_impls = [
-        (posixpath, "splitroot", _posix_splitroot),
-        (posixpath, "normpath", _posix_normpath),
-    ]
-    if sys.version_info >= (3, 12):
-        # The Windows drive and UNC parsing here is the one introduced in 3.12.
-        python_impls += [
-            (ntpath, "splitroot", _nt_splitroot),
-            (ntpath, "normpath", _nt_normpath),
-        ]
-    for module, name, python_fn in python_impls:
-        native_fn = getattr(module, name, None)
-        if isinstance(native_fn, BuiltinFunctionType):
+    native_module = sys.modules[os.name]
+    if os.name == "nt":
+        python_fns = {
+            "_path_splitroot_ex": _nt_splitroot,
+            "_path_normpath": _nt_normpath,
+        }
+    else:
+        python_fns = {
+            "_path_splitroot_ex": _posix_splitroot,
+            "_path_normpath": _posix_normpath,
+        }
+    for name, python_fn in python_fns.items():
+        native_fn = getattr(native_module, name, None)
+        if native_fn is None:
+            continue
+        if os.name == "nt" and sys.version_info < (3, 12):
+            # The Windows drive and UNC parsing here is the one introduced in 3.12.
+            register_patch(native_fn, with_realized_args(native_fn))
+        else:
             register_patch(native_fn, _native_unless_symbolic(native_fn, python_fn))
