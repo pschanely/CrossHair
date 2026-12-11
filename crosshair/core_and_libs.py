@@ -43,6 +43,7 @@ from crosshair.libimpl import (
     lzmalib,
     mathlib,
     oslib,
+    pathliblib,
     picklelib,
     randomlib,
     relib,
@@ -107,6 +108,7 @@ def _make_registrations():
     itertoolslib.make_registrations()
     mathlib.make_registrations()
     oslib.make_registrations()
+    pathliblib.make_registrations()
     picklelib.make_registrations()
     randomlib.make_registrations()
     relib.make_registrations()

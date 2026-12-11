@@ -1894,6 +1894,19 @@ def test_is_not_deeply_immutable(o):
         assert not is_deeply_immutable(o)
 
 
+class CachesHash:
+    def __hash__(self):
+        self.cached_hash = 1
+        return 1
+
+
+def test_is_deeply_immutable_does_not_run_python_hash():
+    o = CachesHash()
+    with standalone_statespace:
+        assert not is_deeply_immutable(o)
+    assert not hasattr(o, "cached_hash")
+
+
 def test_crosshair_modules_can_be_reloaded():
     importlib.reload(core_and_libs)
 

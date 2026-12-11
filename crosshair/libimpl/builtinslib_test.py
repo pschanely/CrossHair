@@ -2362,6 +2362,18 @@ def test_percent_format_symbolic_arg(space, template_type, fmt, val):
             assert actual == expected
 
 
+def test_sys_intern_symbolic_str(space):
+    s = proxy_for_type(str, "s")
+    with ResumedTracing():
+        assert sys.intern(s) is s
+
+
+def test_sys_intern_concrete_str(space):
+    s = "".join(["not", "_yet_interned"])
+    with ResumedTracing():
+        assert sys.intern(s) is sys.intern("not_yet_interned")
+
+
 @pytest.mark.demo
 def test_str_join_method() -> None:
     def f(items: List[str]) -> str:
