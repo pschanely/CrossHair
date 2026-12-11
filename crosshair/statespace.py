@@ -467,10 +467,8 @@ class DetachedPathNode(SinglePathNode):
                 {
                     k: v
                     for k, v in self.child.stats().items()
-                    # We only propagate what a SearchLeaf records.
-                    if k is None
-                    or isinstance(k, VerificationStatus)
-                    or k == "approximate"
+                    # Drop realization counts; we should look like a SearchLeaf.
+                    if not (isinstance(k, str) and k.startswith("realize_"))
                 }
             )
         return self._stats
@@ -1365,8 +1363,7 @@ class StateSpace:
         Record that this path models some values inexactly.
 
         A confirmation, or a path without a verification status, is bubbled as
-        UNKNOWN. The path's stats keep its original status and count it as
-        "approximate".
+        UNKNOWN. The path's stats keep its original status.
         """
         self.is_approximate = True
 
@@ -1384,10 +1381,8 @@ class StateSpace:
         """
         status = getattr(status, "verification_status", status)
         leaf_stats = StateSpaceCounter({status: 1})
-        if self.is_approximate:
-            leaf_stats["approximate"] = 1
-            if status in (None, VerificationStatus.CONFIRMED):
-                status = VerificationStatus.UNKNOWN
+        if self.is_approximate and status in (None, VerificationStatus.CONFIRMED):
+            status = VerificationStatus.UNKNOWN
         # In some cases, we might ignore an attempt while not at a leaf.
         if isinstance(self._search_position, NodeStem):
             self._search_position = self.grow_into(SearchLeaf(status, leaf_stats))
