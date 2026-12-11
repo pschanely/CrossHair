@@ -90,7 +90,7 @@ from crosshair.statespace import (
     StateSpace,
 )
 from crosshair.test_util import check_exec_err, check_messages, check_states
-from crosshair.tracers import NoTracing, ResumedTracing
+from crosshair.tracers import NoTracing, ResumedTracing, is_tracing
 from crosshair.util import (
     CrossHairInternal,
     CrosshairUnsupported,
@@ -2360,6 +2360,35 @@ def test_percent_format_symbolic_arg(space, template_type, fmt, val):
         else:
             assert type(actual) is template_type
             assert actual == expected
+
+
+class HasSymbolicProperty:
+    def __init__(self, x):
+        self.x = x
+
+    @property
+    def doubled(self):
+        return self.x * 2
+
+
+def test_getattr_runs_properties_with_tracing(space):
+    x = proxy_for_type(int, "x")
+    with ResumedTracing():
+        obj = HasSymbolicProperty(x)
+        assert space.is_possible(getattr(obj, "doubled") == 4)
+        assert hasattr(obj, "doubled")
+
+
+def test_percent_format_calls_repr_hooks_natively(space):
+    s = proxy_for_type(str, "s")
+
+    class ReprsSymbolicWhileTracing:
+        def __repr__(self):
+            return s if is_tracing() else "concrete"
+
+    template = "<%r>"
+    with ResumedTracing():
+        assert template % (ReprsSymbolicWhileTracing(),) == "<concrete>"
 
 
 def test_sys_intern_symbolic_str(space):
