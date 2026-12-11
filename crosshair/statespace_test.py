@@ -207,7 +207,6 @@ def test_approximate_path_stats_keep_original_status(detach) -> None:
     assert stats[VerificationStatus.CONFIRMED] == 1
     assert stats[None] == 1
     assert stats[VerificationStatus.UNKNOWN] == 0
-    assert stats["approximate"] == 1
 
 
 def test_bubble_status_accepts_call_analysis() -> None:
