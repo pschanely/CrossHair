@@ -117,9 +117,9 @@
     "verdict": "only the trivial case"
   },
   "base64.b64encode": {
-    "color": "yellow",
-    "example": "import base64\nfrom typing import *\n\ndef f(s: bytes):\n    \"\"\"\n    post: _ != b'IjE='\n    \"\"\"\n    return base64.b64encode(s)",
-    "verdict": "slows down past size 2"
+    "color": "red",
+    "example": "import base64\nfrom typing import *\n\ndef f(s: bytes):\n    \"\"\"\n    CrossHair can solve this small case, but struggles as the inputs grow.\n    \n    post: _ != b'Kg=='\n    \"\"\"\n    return base64.b64encode(s)",
+    "verdict": "only the trivial case"
   },
   "base64.urlsafe_b64decode": {
     "color": "red",
@@ -220,9 +220,9 @@
     "verdict": "handled at every size"
   },
   "builtins.bytes___mod___method": {
-    "color": "black",
-    "example": "from typing import *\n\ndef f(a: bytes, value: int):\n    \"\"\"\n    pre: a == b'\\xed\\x8b\\xad%E'\n    post: _ != b'\\xed\\x8b\\xad1.872000E+03'\n    \"\"\"\n    return a % value",
-    "verdict": "unsound: confirms no input yields an output that one does"
+    "color": "red",
+    "example": "from typing import *\n\ndef f(a: bytes, value: int):\n    \"\"\"\n    CrossHair is unlikely to find a solution to this within its time budget.\n    \n    pre: a == b'\\xed\\x8b\\xad%E'\n    post: _ != b'\\xed\\x8b\\xad1.872000E+03'\n    \"\"\"\n    return a % value",
+    "verdict": "only the trivial case"
   },
   "builtins.bytes___mul___method": {
     "color": "green",
@@ -270,9 +270,9 @@
     "verdict": "handled at every size"
   },
   "builtins.callable": {
-    "color": "green",
-    "example": "import builtins\nfrom typing import *\n\ndef f(obj: int):\n    \"\"\"\n    post: _ != False\n    \"\"\"\n    return builtins.callable(obj)",
-    "verdict": "handled at every size"
+    "color": "red",
+    "example": "import builtins\nfrom typing import *\n\ndef f(obj: object):\n    \"\"\"\n    CrossHair is unlikely to find a solution to this within its time budget.\n    \n    post: _ != True\n    \"\"\"\n    return builtins.callable(obj)",
+    "verdict": "only the trivial case"
   },
   "builtins.chr": {
     "color": "green",
@@ -346,8 +346,8 @@
     "verdict": "only the trivial case"
   },
   "builtins.dict_keys_method": {
-    "color": "yellow",
-    "verdict": "slows down past size 2"
+    "color": "red",
+    "verdict": "only the trivial case"
   },
   "builtins.dict_pop_method": {
     "color": "green",
@@ -466,14 +466,14 @@
     "verdict": "handled at every size"
   },
   "builtins.frozenset___contains___method": {
-    "color": "red",
-    "example": "from typing import *\n\ndef f(a: FrozenSet[int], o: int):\n    \"\"\"\n    CrossHair is unlikely to find a solution to this within its time budget.\n    \n    pre: o == 0\n    post: _ != True\n    \"\"\"\n    return o in a",
-    "verdict": "only the trivial case"
+    "color": "green",
+    "example": "from typing import *\n\ndef f(a: FrozenSet[int], o: int):\n    \"\"\"\n    pre: a == frozenset({0, 1, 2, 3, 9})\n    post: _ != True\n    \"\"\"\n    return o in a",
+    "verdict": "handled at every size"
   },
   "builtins.frozenset___or___method": {
     "color": "green",
-    "example": "from typing import *\n\ndef f(a: FrozenSet[int], value: Set[int]):\n    \"\"\"\n    pre: a == frozenset({0, 1, 2, 3, 4})\n    post: _ != frozenset({0, 1, 2, 3, 4})\n    \"\"\"\n    return a | value",
-    "verdict": "handled at every size [echo]"
+    "example": "from typing import *\n\ndef f(a: FrozenSet[int], value: Set[int]):\n    \"\"\"\n    pre: a == frozenset({0, 1, 2, 3, -8})\n    post: _ != frozenset({0, 1, 2, 3, 4, -8})\n    \"\"\"\n    return a | value",
+    "verdict": "handled at every size"
   },
   "builtins.frozenset___sub___method": {
     "color": "red",
@@ -506,7 +506,7 @@
   },
   "builtins.id": {
     "color": "black",
-    "example": "import builtins\nfrom typing import *\n\ndef f(obj: int):\n    \"\"\"\n    post: _ != 281473383988664\n    \"\"\"\n    return builtins.id(obj)",
+    "example": "import builtins\nfrom typing import *\n\ndef f(obj: int):\n    \"\"\"\n    post: _ != 281473209728440\n    \"\"\"\n    return builtins.id(obj)",
     "verdict": "unsound: confirms no input yields an output that one does"
   },
   "builtins.input": {
@@ -822,9 +822,9 @@
     "verdict": "handled at every size"
   },
   "builtins.set___contains___method": {
-    "color": "green",
-    "example": "from typing import *\n\ndef f(a: Set[int], o: int):\n    \"\"\"\n    pre: a == {0, 1, 2, 3, 4}\n    post: _ != True\n    \"\"\"\n    return o in a",
-    "verdict": "handled at every size"
+    "color": "yellow",
+    "example": "from typing import *\n\ndef f(a: Set[int], o: int):\n    \"\"\"\n    pre: o == 0\n    post: _ != True\n    \"\"\"\n    return o in a",
+    "verdict": "slows down past size 4"
   },
   "builtins.set___eq___method": {
     "color": "green",
@@ -891,9 +891,9 @@
     "verdict": "handled at every size"
   },
   "builtins.set_pop_method": {
-    "color": "yellow",
-    "example": "from typing import *\n\ndef f(a: Set[int]):\n    \"\"\"\n    post: _ != 9\n    \"\"\"\n    return a.pop()",
-    "verdict": "slows down past size 3"
+    "color": "red",
+    "example": "from typing import *\n\ndef f(a: Set[int]):\n    \"\"\"\n    CrossHair is unlikely to find a solution to this within its time budget.\n    \n    post: _ != 0\n    \"\"\"\n    return a.pop()",
+    "verdict": "only the trivial case"
   },
   "builtins.set_remove_method": {
     "color": "green",
@@ -978,13 +978,13 @@
     "verdict": "handled at every size"
   },
   "builtins.str_capitalize_method": {
-    "color": "green",
-    "example": "from typing import *\n\ndef f(a: str):\n    \"\"\"\n    post: _ != '00000'\n    \"\"\"\n    return a.capitalize()",
-    "verdict": "handled at every size [echo]"
+    "color": "yellow",
+    "example": "from typing import *\n\ndef f(a: str):\n    \"\"\"\n    post: _ != 'Y0\\x1bm'\n    \"\"\"\n    return a.capitalize()",
+    "verdict": "slows down past size 4"
   },
   "builtins.str_casefold_method": {
     "color": "green",
-    "example": "from typing import *\n\ndef f(a: str):\n    \"\"\"\n    post: _ != 'xo\\x10c\\x1a'\n    \"\"\"\n    return a.casefold()",
+    "example": "from typing import *\n\ndef f(a: str):\n    \"\"\"\n    post: _ != 'i2c\\n!'\n    \"\"\"\n    return a.casefold()",
     "verdict": "handled at every size"
   },
   "builtins.str_count_method": {
@@ -1103,9 +1103,9 @@
     "verdict": "handled at every size"
   },
   "builtins.str_replace_method": {
-    "color": "green",
+    "color": "yellow",
     "example": "from typing import *\n\ndef f(a: str) -> str:\n    \"\"\"\n    Can this function return a changed string?\n\n    post: _ == a\n    \"\"\"\n    return a.replace(\"abc\", \"x\", 1)",
-    "verdict": "handled at every size"
+    "verdict": "slows down past size 2"
   },
   "builtins.str_rfind_method": {
     "color": "green",
@@ -1154,8 +1154,8 @@
   },
   "builtins.str_title_method": {
     "color": "yellow",
-    "example": "from typing import *\n\ndef f(a: str):\n    \"\"\"\n    post: _ != 'G\\xa0'\n    \"\"\"\n    return a.title()",
-    "verdict": "slows down past size 2"
+    "example": "from typing import *\n\ndef f(a: str):\n    \"\"\"\n    post: _ != '00'\n    \"\"\"\n    return a.title()",
+    "verdict": "slows down past size 2 [echo]"
   },
   "builtins.str_translate_method": {
     "color": "?",
@@ -1415,9 +1415,9 @@
     "verdict": "no drivable signature"
   },
   "dataclasses.is_dataclass": {
-    "color": "green",
-    "example": "import dataclasses\nfrom typing import *\n\ndef f(obj: int):\n    \"\"\"\n    post: _ != False\n    \"\"\"\n    return dataclasses.is_dataclass(obj)",
-    "verdict": "handled at every size"
+    "color": "red",
+    "example": "import dataclasses\nfrom typing import *\n\ndef f(obj: object):\n    \"\"\"\n    CrossHair is unlikely to find a solution to this within its time budget.\n    \n    post: _ != True\n    \"\"\"\n    return dataclasses.is_dataclass(obj)",
+    "verdict": "only the trivial case"
   },
   "dataclasses.replace": {
     "color": "?",
@@ -1480,9 +1480,9 @@
     "verdict": "handled at every size"
   },
   "datetime.datetime_timestamp_method": {
-    "color": "red",
-    "example": "import datetime\nfrom typing import *\n\ndef f(a: datetime.datetime):\n    \"\"\"\n    CrossHair is unlikely to find a solution to this within its time budget.\n    \n    post: _ != 946684800.0\n    \"\"\"\n    return a.timestamp()",
-    "verdict": "only the trivial case"
+    "color": "yellow",
+    "example": "import datetime\nfrom typing import *\n\ndef f(a: datetime.datetime):\n    \"\"\"\n    post: _ != 946684800.0\n    \"\"\"\n    return a.timestamp()",
+    "verdict": "slows down past size 4"
   },
   "datetime.datetime_utcoffset_method": {
     "color": "?",
@@ -1645,9 +1645,9 @@
     "verdict": "no drivable signature"
   },
   "inspect.getdoc": {
-    "color": "black",
+    "color": "green",
     "example": "import inspect\nfrom typing import *\n\ndef f(object: int):\n    \"\"\"\n    post: _ != \"int([x]) -> integer\\nint(x, base=10) -> integer\\n\\nConvert a number or string to an integer, or return 0 if no arguments\\nare given.  If x is a number, return x.__int__().  For floating-point\\nnumbers, this truncates towards zero.\\n\\nIf x is not a number or if base is given, then x must be a string,\\nbytes, or bytearray instance representing an integer literal in the\\ngiven base.  The literal can be preceded by '+' or '-' and be surrounded\\nby whitespace.  The base defaults to 10.  Valid bases are 0 and 2-36.\\nBase 0 means to interpret the base from the string as an integer\\niteral.\\n>>> int('0b100', base=0)\\n4\"\n    \"\"\"\n    return inspect.getdoc(object)",
-    "verdict": "unsound: confirms no input yields an output that one does"
+    "verdict": "handled at every size"
   },
   "inspect.getfile": {
     "color": "?",
@@ -1662,34 +1662,34 @@
     "verdict": "no valid input found"
   },
   "inspect.isawaitable": {
-    "color": "green",
-    "example": "import inspect\nfrom typing import *\n\ndef f(object: int):\n    \"\"\"\n    post: _ != False\n    \"\"\"\n    return inspect.isawaitable(object)",
-    "verdict": "handled at every size"
+    "color": "red",
+    "example": "import inspect\nfrom typing import *\n\ndef f(object: object):\n    \"\"\"\n    CrossHair is unlikely to find a solution to this within its time budget.\n    \n    post: _ != True\n    \"\"\"\n    return inspect.isawaitable(object)",
+    "verdict": "only the trivial case"
   },
   "inspect.isclass": {
     "color": "green",
-    "example": "import inspect\nfrom typing import *\n\ndef f(object: int):\n    \"\"\"\n    post: _ != False\n    \"\"\"\n    return inspect.isclass(object)",
+    "example": "import inspect\nfrom typing import *\n\ndef f(object: object):\n    \"\"\"\n    post: _ != True\n    \"\"\"\n    return inspect.isclass(object)",
     "verdict": "handled at every size"
   },
   "inspect.iscoroutinefunction": {
-    "color": "green",
-    "example": "import inspect\nfrom typing import *\n\ndef f(obj: int):\n    \"\"\"\n    post: _ != False\n    \"\"\"\n    return inspect.iscoroutinefunction(obj)",
-    "verdict": "handled at every size"
+    "color": "red",
+    "example": "import inspect\nfrom typing import *\n\ndef f(obj: object):\n    \"\"\"\n    CrossHair is unlikely to find a solution to this within its time budget.\n    \n    post: _ != True\n    \"\"\"\n    return inspect.iscoroutinefunction(obj)",
+    "verdict": "only the trivial case"
   },
   "inspect.isfunction": {
-    "color": "green",
-    "example": "import inspect\nfrom typing import *\n\ndef f(object: int):\n    \"\"\"\n    post: _ != False\n    \"\"\"\n    return inspect.isfunction(object)",
-    "verdict": "handled at every size"
+    "color": "red",
+    "example": "import inspect\nfrom typing import *\n\ndef f(object: object):\n    \"\"\"\n    CrossHair is unlikely to find a solution to this within its time budget.\n    \n    post: _ != True\n    \"\"\"\n    return inspect.isfunction(object)",
+    "verdict": "only the trivial case"
   },
   "inspect.isgeneratorfunction": {
-    "color": "green",
-    "example": "import inspect\nfrom typing import *\n\ndef f(obj: int):\n    \"\"\"\n    post: _ != False\n    \"\"\"\n    return inspect.isgeneratorfunction(obj)",
-    "verdict": "handled at every size"
+    "color": "red",
+    "example": "import inspect\nfrom typing import *\n\ndef f(obj: object):\n    \"\"\"\n    CrossHair is unlikely to find a solution to this within its time budget.\n    \n    post: _ != True\n    \"\"\"\n    return inspect.isgeneratorfunction(obj)",
+    "verdict": "only the trivial case"
   },
   "inspect.ismethod": {
-    "color": "green",
-    "example": "import inspect\nfrom typing import *\n\ndef f(object: int):\n    \"\"\"\n    post: _ != False\n    \"\"\"\n    return inspect.ismethod(object)",
-    "verdict": "handled at every size"
+    "color": "red",
+    "example": "import inspect\nfrom typing import *\n\ndef f(object: object):\n    \"\"\"\n    CrossHair is unlikely to find a solution to this within its time budget.\n    \n    post: _ != True\n    \"\"\"\n    return inspect.ismethod(object)",
+    "verdict": "only the trivial case"
   },
   "inspect.signature": {
     "color": "?",
@@ -1815,9 +1815,9 @@
     "verdict": "handled at every size"
   },
   "math.floor": {
-    "color": "yellow",
-    "example": "import math\nfrom typing import *\n\ndef f(x: float):\n    \"\"\"\n    post: _ != 0\n    \"\"\"\n    return math.floor(x)",
-    "verdict": "slows down past size 4"
+    "color": "green",
+    "example": "import math\nfrom typing import *\n\ndef f(x: float):\n    \"\"\"\n    post: _ != 1\n    \"\"\"\n    return math.floor(x)",
+    "verdict": "handled at every size"
   },
   "math.gcd": {
     "color": "green",
@@ -1889,7 +1889,7 @@
   },
   "os.fsdecode": {
     "color": "green",
-    "example": "import os\nfrom typing import *\n\ndef f(filename: str):\n    \"\"\"\n    post: _ != 'shlex'\n    \"\"\"\n    return os.fsdecode(filename)",
+    "example": "import os\nfrom typing import *\n\ndef f(filename: str):\n    \"\"\"\n    post: _ != 'sites'\n    \"\"\"\n    return os.fsdecode(filename)",
     "verdict": "handled at every size [echo]"
   },
   "os.fspath": {
@@ -1936,7 +1936,7 @@
   },
   "os.path.abspath": {
     "color": "red",
-    "example": "import os.path\nfrom typing import *\n\ndef f(path: str):\n    \"\"\"\n    CrossHair can't reason about a symbolic value in this position, so it can only try fixed guesses here.\n    \n    post: _ != '/workspaces/CrossHair/00000'\n    \"\"\"\n    return os.path.abspath(path)",
+    "example": "import os.path\nfrom typing import *\n\ndef f(path: str):\n    \"\"\"\n    CrossHair can't reason about a symbolic value in this position, so it can only try fixed guesses here.\n    \n    post: _ != '/tmp/claude-1000/-workspaces-CrossHair/6c61867d-b8fa-4d57-bfe2-9a4656e92c4c/scratchpad/run/00000'\n    \"\"\"\n    return os.path.abspath(path)",
     "verdict": "unsupported: can't accept a symbolic argument here"
   },
   "os.path.basename": {
@@ -1966,7 +1966,7 @@
   },
   "os.path.join": {
     "color": "green",
-    "example": "import os.path\nfrom typing import *\n\ndef f(a: str):\n    \"\"\"\n    post: _ != 'upper'\n    \"\"\"\n    return os.path.join(a)",
+    "example": "import os.path\nfrom typing import *\n\ndef f(a: str):\n    \"\"\"\n    post: _ != 'value'\n    \"\"\"\n    return os.path.join(a)",
     "verdict": "handled at every size [echo]"
   },
   "os.path.splitext": {
@@ -2752,7 +2752,6 @@
   },
   "typing.get_args": {
     "color": "green",
-    "example": "import typing\nfrom typing import *\n\ndef f(tp: int):\n    \"\"\"\n    post: _ != ()\n    \"\"\"\n    return typing.get_args(tp)",
     "verdict": "handled at every size"
   },
   "typing.get_origin": {

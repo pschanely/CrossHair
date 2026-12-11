@@ -27,15 +27,14 @@ re-measure.  A full DATA refresh is steps 1-4:
     python -m crosshair.tools.fetch_corpus --n 200 --out /tmp/pypi_corpus
 
     # 2. re-measure -> doc/source/measured.json.  Prefiltered by the usage prior to
-    #    the DRAWN set (usage >= --min-weight): ~2.5k ops instead of the full ~23k
+    #    the DRAWN set (usage >= --min-weight): ~650 ops instead of the full ~23k
     #    catalog, so it only measures what the map shows.  Each drivable op gets a z3
     #    solve, so keep --jobs at or below your core count; run from a SCRATCH dir
     #    (the fuzzer writes a .hypothesis/ cache into the cwd).  Checked in as a
     #    generated render-input snapshot (.gitattributes marks it generated + -diff);
     #    regenerate it WITH the SVG.  Wedged ops may need a scoped re-measure (below).
     python -m crosshair.tools.measure_support measure --jobs 8 \\
-        --weights doc/source/usage_prior.json --min-weight 10 \\
-        --json doc/source/measured.json
+        --weights doc/source/usage_prior.json --json doc/source/measured.json
 
     # 3. (occasional) re-mine the usage prior from the corpus.  Keyed to the shared
     #    operation catalog -- INDEPENDENT of measurement, so this can run before,
@@ -45,15 +44,15 @@ re-measure.  A full DATA refresh is steps 1-4:
 
     # 4. render the shipped SVG: area-weighted by package usage.  The committed map
     #    uses the DEFAULTS below -- do not pass --metric/--scale/--min-weight unless
-    #    you intend to change what ships.  (measured.json is prefiltered at
-    #    --min-weight 10, so LOWERING min-weight here needs a re-measure first.)
+    #    you intend to change what ships.  (measured.json is prefiltered at the same
+    #    default --min-weight, so LOWERING min-weight here needs a re-measure first.)
     python -m crosshair.tools.generate_treemap --measured doc/source/measured.json \\
         --weights doc/source/usage_prior.json --out doc/source/support_treemap.svg
 
 The committed map is the area-weighted treemap with ``--metric packages
 --scale sqrt --min-weight 10.0``: each cell's area scales with how
 many packages use the op (``sqrt`` compresses the busy head so the long tail stays
-legible), and ops used by fewer than one package are dropped.  Omit ``--weights``
+legible), and ops used by fewer than ten packages are dropped.  Omit ``--weights``
 entirely for the fixed-size grid instead of the treemap.
 
 Scoped re-measurement (step 2) -- for re-running one wedged module or a single
@@ -595,9 +594,9 @@ def main() -> None:
     ap.add_argument(
         "--min-weight",
         type=float,
-        default=1.0,
+        default=10.0,
         dest="min_weight",
-        help="drop ops whose weight is below this (default 1.0 = <1 package)",
+        help="drop ops whose weight is below this (default 10.0)",
     )
     ap.add_argument(
         "--scale",
