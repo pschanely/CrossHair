@@ -217,19 +217,31 @@ class ConstrainedOracle(AbstractPathingOracle):
     """
     A pathing oracle that prefers to take a path that satisfies
     explicitly provided constraints.
+
+    Once the path contradicts the constraints, they are all discarded for the rest
+    of the path, including those provided afterwards.
     """
 
     def __init__(self, inner_oracle: AbstractPathingOracle):
         self.inner_oracle = inner_oracle
         self.exprs: List[smt.ExprRef] = []
+        self.diverged = False
 
     def prefer(self, expr: smt.ExprRef):
+        if self.diverged:
+            return
         self.exprs.append(expr)
         self.space.forget_model()
+
+    def diverge(self) -> None:
+        debug("Discarding preferences that the path contradicts:", self.exprs)
+        self.exprs = []
+        self.diverged = True
 
     def pre_path_hook(self, space: StateSpace) -> None:
         self.space = space
         self.exprs = []
+        self.diverged = False
         self.inner_oracle.pre_path_hook(space)
 
     def post_path_hook(self, path: Sequence["SearchTreeNode"]) -> None:
@@ -246,14 +258,19 @@ class ConstrainedOracle(AbstractPathingOracle):
         pos_ok = self.space.is_possible(smt.and_(node.expr, *exprs))
         neg_ok = self.space.is_possible(smt.and_(smt.not_(node.expr), *exprs))
         if pos_ok == neg_ok:
+            if not pos_ok:
+                self.diverge()
             return default_probability
         return 1.0 if pos_ok else 0.0
 
     def generate_model(
         self, solver: smt.Solver, *exprs: smt.ExprRef
     ) -> Optional[smt.Model]:
-        if self.exprs and solver.is_sat(*exprs, *self.exprs):
-            return solver.model()
+        if self.exprs:
+            if solver.is_sat(*exprs, *self.exprs):
+                return solver.model()
+            if not exprs:
+                self.diverge()
         return self.inner_oracle.generate_model(solver, *exprs)
 
 
