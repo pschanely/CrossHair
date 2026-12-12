@@ -59,3 +59,31 @@ def test_constrained_oracle_ignores_unsatisfiable_preference():
         space.add(x < 10)
 
     assert _realize_with_preference(lambda x: x == 4242, setup) < 10
+
+
+def test_constrained_oracle_discards_preferences_contradicting_the_path():
+    oracle = ConstrainedOracle(PreferNegativeOracle())
+    x = smt.const("x", smt.int_sort)
+    root = RootNode()
+    space = SimpleStateSpace()
+    oracle.pre_path_hook(space)
+    oracle.prefer(x == 20)
+    space.add(x < 10)
+    rand = random.Random()
+    assert oracle.decide(root, WorstResultNode(rand, x < 2, None), None) == 0.25
+    assert oracle.diverged
+    oracle.prefer(x == 1)
+    assert oracle.decide(root, WorstResultNode(rand, x < 2, None), None) == 0.25
+
+
+def test_constrained_oracle_realization_discards_contradicted_preferences():
+    x = smt.const("x", smt.int_sort)
+    oracle = ConstrainedOracle(PreferNegativeOracle())
+    root = RootNode()
+    root.pathing_oracle = oracle
+    space = StateSpace(time.monotonic() + 1000, float("+inf"), root)
+    with Patched(), StateSpaceContext(space), COMPOSITE_TRACER, NoTracing():
+        space.add(x < 10)
+        oracle.prefer(x == 4242)
+        assert space.find_model_value(x) < 10
+    assert oracle.diverged
