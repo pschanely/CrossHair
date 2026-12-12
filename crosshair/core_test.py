@@ -45,6 +45,7 @@ from crosshair.statespace import (
     EXEC_ERR,
     POST_ERR,
     POST_FAIL,
+    StateSpaceCounter,
     optional_context_statespace,
 )
 from crosshair.test_util import check_exec_err, check_messages, check_states
@@ -339,6 +340,25 @@ def test_proxy_alone() -> None:
         pokeable.poke()
 
     check_states(f, CONFIRMED)
+
+
+@pytest.mark.parametrize("allow_premature_realization", [True, False])
+def test_proxy_for_type_premature_realization(space, allow_premature_realization):
+    def realization_heavy_stats():
+        names = [f"x{i}" for i in range(20)]
+        return StateSpaceCounter(), StateSpaceCounter(
+            {f"realize_{n}": 1000 for n in names}
+        )
+
+    space.stats_lookahead = realization_heavy_stats
+    proxies = [
+        proxy_for_type(
+            int, f"x{i}", allow_premature_realization=allow_premature_realization
+        )
+        for i in range(20)
+    ]
+    any_realized = any(type(p) is int for p in proxies)
+    assert any_realized == allow_premature_realization
 
 
 def test_proxy_in_list() -> None:

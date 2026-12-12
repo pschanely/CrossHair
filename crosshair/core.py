@@ -682,10 +682,17 @@ class SymbolicFactory:
     .. automethod:: __call__
     """
 
-    def __init__(self, space: StateSpace, pytype: object, varname: str):
+    def __init__(
+        self,
+        space: StateSpace,
+        pytype: object,
+        varname: str,
+        allow_premature_realization: bool = True,
+    ):
         self.space = space
         self.pytype: Any = pytype
         self.varname = varname
+        self.allow_premature_realization = allow_premature_realization
 
     def get_suffixed_varname(self, suffix: str):
         return self.varname + suffix + self.space.uniq()
@@ -786,6 +793,7 @@ def proxy_for_type(
     typ: Callable[..., _T],
     varname: str,
     allow_subtypes: bool = False,
+    allow_premature_realization: bool = True,
 ) -> _T: ...
 
 
@@ -794,6 +802,7 @@ def proxy_for_type(
     typ: Any,
     varname: str,
     allow_subtypes: bool = False,
+    allow_premature_realization: bool = True,
 ) -> Any: ...
 
 
@@ -801,7 +810,14 @@ def proxy_for_type(
     typ: Any,
     varname: str,
     allow_subtypes: bool = False,
+    allow_premature_realization: bool = True,
 ) -> Any:
+    """
+    Create a symbolic value of type ``typ``.
+
+    When ``allow_premature_realization`` is False, the value is not realized
+    during creation, unless the symbolic alternative has been fully explored.
+    """
     with NoTracing():
         space = context_statespace()
         typ = normalize_pytype(typ)
@@ -810,7 +826,9 @@ def proxy_for_type(
         while isinstance(origin, TypeAliasTypes):
             type_var_bindings = dict(zip(origin.__type_params__, type_args))
             unified = dynamic_typing.realize(origin.__value__, type_var_bindings)
-            return proxy_for_type(unified, varname, allow_subtypes)
+            return proxy_for_type(
+                unified, varname, allow_subtypes, allow_premature_realization
+            )
 
         # special cases
         if isinstance(typ, type) and issubclass(typ, enum.Enum):
@@ -824,10 +842,17 @@ def proxy_for_type(
             _make_registrations()
         proxy_factory = _SIMPLE_PROXIES.get(origin)
         if proxy_factory:
-            recursive_proxy_factory = SymbolicFactory(space, typ, varname)
+            recursive_proxy_factory = SymbolicFactory(
+                space, typ, varname, allow_premature_realization
+            )
             return proxy_factory(recursive_proxy_factory, *type_args)
         if hasattr(typ, "__supertype__") and typing_inspect.is_new_type(typ):
-            return proxy_for_type(typ.__supertype__, varname, allow_subtypes)  # type: ignore
+            return proxy_for_type(
+                typ.__supertype__,  # type: ignore
+                varname,
+                allow_subtypes,
+                allow_premature_realization,
+            )
         if allow_subtypes and typ is not object:
             typ = choose_type(space, typ, varname)
             if typ is None:  # (happens if typ and all subtypes are abstract)

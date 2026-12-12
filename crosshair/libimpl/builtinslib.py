@@ -5237,7 +5237,9 @@ def make_concrete_or_symbolic(typ: type):
             symbolic_stats[f"realize_{varname}"]
         )
         bad_pct = bad_iters / (symbolic_stats.iterations + 10)
-        symbolic_probability = 1.0 - (bad_pct * 0.8)
+        symbolic_probability = (
+            1.0 - (bad_pct * 0.8) if creator.allow_premature_realization else 1.0
+        )
         if space.fork_parallel(
             false_probability=symbolic_probability, desc=f"premature realize {varname}"
         ):
