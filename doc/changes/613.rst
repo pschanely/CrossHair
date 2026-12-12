@@ -3,3 +3,9 @@
   (`see #613 <https://github.com/pschanely/CrossHair/issues/613>`__)
 * Fixed ``Decimal.sqrt()``, ``exp()``, ``ln()``, ``log10()``, ``next_plus()``
   and ``next_minus()`` failing on symbolic decimals under the default context.
+* Symbolic ``Decimal`` formatting now accepts the format specifiers that
+  ``decimal`` does: precisions with leading zeros, and on Python 3.14+,
+  widths with leading zeros and fractional digit separators.
+* Fixed ``Match.groupdict()`` on symbolic regex matches returning spans and
+  omitting unmatched groups, and ``Match.groups()`` ignoring its ``default``
+  argument.

@@ -263,6 +263,19 @@ def test_handle_optional_named_groups():
     assert eval_regex("a(?P<foo>b)?c", 0, "ac", 0)["foo"] is None
 
 
+def test_symbolic_match_groupdict_and_groups_use_default():
+    pattern = re.compile("a(?P<foo>b)?(?P<bar>c)")
+    with standalone_statespace:
+        with NoTracing():
+            s = LazyIntSymbolicStr([ord(c) for c in "ac"])
+            match = _match_pattern(pattern, s, 0, None)
+        groupdict = match.groupdict("-")
+        groups = match.groups("-")
+        with NoTracing():
+            assert deep_realize(groupdict) == {"foo": "-", "bar": "c"}
+            assert deep_realize(groups) == ("-", "c")
+
+
 def test_handle_nested_groups():
     assert eval_regex("(a|b(xx))+(c)?", 0, "bxxc", 0) is not None
     assert eval_regex("(bxx)(c)?", 0, "bxxc", 0).groups() == ("bxx", "c")
