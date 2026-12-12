@@ -1,5 +1,5 @@
 from collections import defaultdict
-from typing import Counter, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Counter, Dict, List, Optional, Sequence, Tuple
 
 from crosshair import smt
 from crosshair.statespace import (
@@ -213,102 +213,6 @@ class PreferNegativeOracle(AbstractPathingOracle):
         return 0.25
 
 
-class ConstrainedOracle(AbstractPathingOracle):
-    """
-    A pathing oracle that prefers to take a path that satisfies
-    explicitly provided constraints.
-
-    A constraint that cannot hold together with the constraints provided before
-    it is discarded for the rest of the path.
-    """
-
-    def __init__(self, inner_oracle: AbstractPathingOracle):
-        self.inner_oracle = inner_oracle
-        self.exprs: List[smt.ExprRef] = []
-        self._pinned_exprs: Set[smt.ExprRef] = set()
-        self._unpinned_exprs: Set[smt.ExprRef] = set()
-        self._known_preferred: Tuple[Optional[smt.Model], int] = (None, 0)
-
-    def prefer(self, expr: smt.ExprRef):
-        self.exprs.append(expr)
-
-    def pre_path_hook(self, space: StateSpace) -> None:
-        self.space = space
-        self.exprs = []
-        self._pinned_exprs = set()
-        self._unpinned_exprs = set()
-        self._known_preferred = (None, 0)
-        self.inner_oracle.pre_path_hook(space)
-
-    def post_path_hook(self, path: Sequence["SearchTreeNode"]) -> None:
-        self.inner_oracle.post_path_hook(path)
-
-    def _preferred_model(self) -> Optional[smt.Model]:
-        """
-        Find a model of the current path that satisfies the preferred constraints.
-
-        Discards each constraint that is unsatisfiable alongside those before it.
-        Returns None when the current path is unsatisfiable.
-        """
-        space, exprs = self.space, self.exprs
-        model = space.known_model()
-        known_model, known_count = self._known_preferred
-        if model is not None and model is known_model and known_count == len(exprs):
-            return model
-        while True:
-            model = space.witness(*exprs)
-            if model is not None or not exprs:
-                self._known_preferred = (model, len(exprs))
-                return model
-            satisfiable_count, unsatisfiable_count = 0, len(exprs)
-            while unsatisfiable_count - satisfiable_count > 1:
-                count = (satisfiable_count + unsatisfiable_count) // 2
-                if space.witness(*exprs[:count]) is None:
-                    unsatisfiable_count = count
-                else:
-                    satisfiable_count = count
-            debug("Discarding unsatisfiable preference:", exprs[satisfiable_count])
-            del exprs[satisfiable_count]
-            self._pinned_exprs.clear()
-            self._unpinned_exprs.clear()
-
-    def decide(
-        self, root, node: "WorstResultNode", engine_probability: Optional[float]
-    ) -> float:
-        # We always run the inner oracle in case it's tracking something about the path.
-        default_probability = self.inner_oracle.decide(root, node, engine_probability)
-        if not self.exprs:
-            return default_probability
-        model = self._preferred_model()
-        exprs = self.exprs
-        if model is None or not exprs:
-            return default_probability
-        holds = smt.model_satisfies(model, node.expr)
-        preferred_probability = 1.0 if holds else 0.0
-        realized_expr = node.realized_expr if isinstance(node, ModelValueNode) else None
-        if realized_expr is not None and realized_expr in self._pinned_exprs:
-            return preferred_probability
-        other_branch = smt.not_(node.expr) if holds else node.expr
-        space = self.space
-        if space.is_possible(smt.and_(other_branch, *exprs)):
-            return default_probability
-        if realized_expr is not None:
-            if holds:
-                self._pinned_exprs.add(realized_expr)
-            elif realized_expr not in self._unpinned_exprs:
-                preferred_value = smt.model_eval(model, realized_expr)
-                other_values = smt.not_(smt.eq(realized_expr, preferred_value))
-                if space.is_possible(smt.and_(other_values, *exprs)):
-                    self._unpinned_exprs.add(realized_expr)
-                else:
-                    self._pinned_exprs.add(realized_expr)
-        return preferred_probability
-
-    def preferred_constraints(self) -> Sequence[smt.ExprRef]:
-        self._preferred_model()
-        return self.exprs
-
-
 class RotatingOracle(AbstractPathingOracle):
     def __init__(self, oracles: List[AbstractPathingOracle]):
         self.oracles = oracles
@@ -328,6 +232,3 @@ class RotatingOracle(AbstractPathingOracle):
         self, root, node: "WorstResultNode", engine_probability: Optional[float]
     ) -> float:
         return self.oracles[self.index].decide(root, node, engine_probability)
-
-    def preferred_constraints(self) -> Sequence[smt.ExprRef]:
-        return self.oracles[self.index].preferred_constraints()

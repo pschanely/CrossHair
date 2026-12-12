@@ -1,4 +1,5 @@
 import copy
+import random
 import re
 import time
 
@@ -6,6 +7,7 @@ import pytest
 
 from crosshair import smt
 from crosshair.core import CallAnalysis, Patched, proxy_for_type
+from crosshair.pathing_oracle import PreferNegativeOracle
 from crosshair.statespace import (
     HeapRef,
     RootNode,
@@ -14,6 +16,7 @@ from crosshair.statespace import (
     StateSpaceContext,
     SymbolicHeap,
     VerificationStatus,
+    WorstResultNode,
     prefer_true,
 )
 from crosshair.tracers import COMPOSITE_TRACER, NoTracing
@@ -227,3 +230,87 @@ def test_bubble_status_accepts_call_analysis() -> None:
 def test_prefer_true_on_concrete_values_without_bool() -> None:
     assert prefer_true(re.match("a", "a")) is True
     assert prefer_true([]) is False
+
+
+def _space_preferring_negative():
+    space = SimpleStateSpace()
+    space._root.pathing_oracle = PreferNegativeOracle()
+    return space
+
+
+def test_preferences_force_branch_decisions():
+    space = _space_preferring_negative()
+    x = smt.const("x", smt.int_sort)
+    space.prefer(x >= 7)
+    rand = random.Random()
+    assert space.branch_probability(WorstResultNode(rand, x < 7, None), None) == 0.0
+    assert space.branch_probability(WorstResultNode(rand, x >= 3, None), None) == 1.0
+    assert space.branch_probability(WorstResultNode(rand, x == 7, None), None) == 0.25
+
+
+def test_unsatisfiable_preference_is_ignored_for_branch_decisions():
+    space = _space_preferring_negative()
+    x = smt.const("x", smt.int_sort)
+    space.prefer(x < x)
+    node = WorstResultNode(random.Random(), x < 7, None)
+    assert space.branch_probability(node, None) == 0.25
+
+
+def test_preferences_contradicting_the_path_are_discarded():
+    space = _space_preferring_negative()
+    x = smt.const("x", smt.int_sort)
+    space.prefer(x >= 3)
+    space.prefer(x == 20)
+    space.add(x < 10)
+    node = WorstResultNode(random.Random(), x < 2, None)
+    assert space.branch_probability(node, None) == 0.0
+    assert space._preferences == [x >= 3]
+
+
+def test_realization_tries_preferred_value_first():
+    space = SimpleStateSpace()
+    x = smt.const("x", smt.int_sort)
+    space.prefer(x == 123456789)
+    with StateSpaceContext(space):
+        assert space.find_model_value(x) == 123456789
+    assert len(space.choices_made) == 1
+
+
+def test_realization_ignores_unsatisfiable_preferences():
+    space = SimpleStateSpace()
+    x = smt.const("x", smt.int_sort)
+    space.add(x > 10)
+    space.prefer(x == 5)
+    with StateSpaceContext(space):
+        assert space.find_model_value(x) > 10
+
+
+def test_realization_discards_only_unsatisfiable_preferences():
+    space = SimpleStateSpace()
+    x = smt.const("x", smt.int_sort)
+    y = smt.const("y", smt.int_sort)
+    for preference in (x == 5, x == 6, y == 7, y < x, y > x):
+        space.prefer(preference)
+    with StateSpaceContext(space):
+        assert space.find_model_value(x) == 5
+        assert space.find_model_value(y) == 7
+    assert space._preferences == [x == 5, y == 7, y > x]
+
+
+def test_solver_calls_do_not_grow_with_previously_realized_values():
+    root = RootNode()
+    solver_call_counts = []
+    for iteration in range(12):
+        space = StateSpace(10**9, 10**9, root)
+        space.mark_all_parent_frames()
+        solver_calls = []
+        is_sat = space.solver.is_sat
+        space.solver.is_sat = lambda *a: solver_calls.append(a) or is_sat(*a)
+        x = smt.const("x", smt.int_sort)
+        space.prefer(x == iteration * 1000)
+        with StateSpaceContext(space):
+            assert space.find_model_value(x) == iteration * 1000
+        assert len(space.choices_made) == iteration + 1
+        solver_call_counts.append(len(solver_calls))
+        space.bubble_status(VerificationStatus.CONFIRMED)
+    assert solver_call_counts[-1] == solver_call_counts[2]

@@ -1,11 +1,10 @@
-* Realizing a value while a ``ConstrainedOracle`` holds preferred constraints
-  now tries a value satisfying them first, rather than rejecting the solver's
-  arbitrary candidates one at a time. Warm-started ``hypothesis-crosshair``
-  iterations previously could take minutes to realize a single input.
-* ``ConstrainedOracle`` now discards a preferred constraint that cannot hold
-  alongside the constraints preferred before it, and keeps honoring the rest.
-  Previously, one unsatisfiable preference biased every branch towards
-  ``False``.
-* ``ConstrainedOracle`` needs fewer solver calls per decision; in particular,
-  revisiting values realized on earlier iterations no longer costs a solver
-  call each when the preferred constraints determine the value.
+* ``StateSpace.prefer(expr)`` registers a soft preference that realized values
+  and branch decisions try to satisfy. It replaces ``ConstrainedOracle``, which
+  is removed. A preference that cannot hold alongside the path and the
+  preferences before it is discarded.
+* Realizing a value now tries a value satisfying the preferences first, rather
+  than rejecting the solver's arbitrary candidates one at a time. Warm-started
+  ``hypothesis-crosshair`` iterations previously could take minutes to realize a
+  single input.
+* Revisiting values realized on earlier iterations no longer costs a solver call
+  each when the preferences determine the value.

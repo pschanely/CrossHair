@@ -256,14 +256,6 @@ class AbstractPathingOracle:
     ) -> float:
         raise NotImplementedError
 
-    def preferred_constraints(self) -> Sequence[smt.ExprRef]:
-        """
-        Return expressions that realized values should satisfy.
-
-        The expressions are satisfiable together on the current path.
-        """
-        return ()
-
 
 # NOTE: CrossHair's monkey-patched getattr calls this function, so we
 # force ourselves to use the builtin getattr, avoiding an infinite loop.
@@ -635,10 +627,7 @@ class WorstResultNode(RandomizedBinaryPathNode):
     def probability_true(
         self, space: "StateSpace", requested_probability: Optional[float] = None
     ) -> float:
-        root = space._root
-        return root.pathing_oracle.decide(
-            root, self, engine_probability=requested_probability
-        )
+        return space.branch_probability(self, requested_probability)
 
     def compute_status(
         self, leaf_status: Optional[VerificationStatus]
@@ -763,6 +752,9 @@ class StateSpace:
         self._exprs_known: Dict[smt.ExprRef, bool] = {}
         self._model: Optional[smt.Model] = None
         self._model_version = -1
+        self._preferences: List[smt.ExprRef] = []
+        self._preferred_model_cache: Tuple[Optional[smt.Model], int] = (None, 0)
+        self._determined_by_preferences: Set[smt.ExprRef] = set()
 
         self.execution_deadline = execution_deadline
         self._root = search_root
@@ -820,6 +812,76 @@ class StateSpace:
         model = self.solver.model()
         self._remember_model(model)
         return model
+
+    def prefer(self, expr: smt.ExprRef) -> None:
+        """
+        Prefer that realized values and branch decisions satisfy ``expr``.
+
+        Preferences are soft: one that cannot hold alongside the path and the
+        preferences added before it is discarded.
+        """
+        self._preferences.append(expr)
+
+    def preferred_model(self) -> Optional[smt.Model]:
+        """
+        Find a model of the current path that satisfies the preferences.
+
+        Discards each preference that is unsatisfiable alongside the path and
+        the preferences before it. Returns None when the path is unsatisfiable.
+        """
+        preferences = self._preferences
+        model = self.known_model()
+        cached_model, cached_count = self._preferred_model_cache
+        if (
+            model is not None
+            and model is cached_model
+            and cached_count == len(preferences)
+        ):
+            return model
+        while True:
+            model = self.witness(*preferences)
+            if model is not None or not preferences:
+                self._preferred_model_cache = (model, len(preferences))
+                return model
+            satisfiable_count, unsatisfiable_count = 0, len(preferences)
+            while unsatisfiable_count - satisfiable_count > 1:
+                count = (satisfiable_count + unsatisfiable_count) // 2
+                if self.witness(*preferences[:count]) is None:
+                    unsatisfiable_count = count
+                else:
+                    satisfiable_count = count
+            debug(
+                "Discarding unsatisfiable preference:", preferences[satisfiable_count]
+            )
+            del preferences[satisfiable_count]
+            self._determined_by_preferences.clear()
+
+    def branch_probability(
+        self, node: "WorstResultNode", engine_probability: Optional[float]
+    ) -> float:
+        """Decide how likely we are to take the positive side of ``node``."""
+        root = self._root
+        # We always run the oracle; it may be tracking something about the path.
+        default = root.pathing_oracle.decide(root, node, engine_probability)
+        preferences = self._preferences
+        if not preferences:
+            return default
+        model = self.preferred_model()
+        if model is None or not preferences:
+            return default
+        holds = smt.model_satisfies(model, node.expr)
+        preferred = 1.0 if holds else 0.0
+        realized = node.realized_expr if isinstance(node, ModelValueNode) else None
+        if realized is not None and realized in self._determined_by_preferences:
+            return preferred
+        other_side = smt.not_(node.expr) if holds else node.expr
+        if self.is_possible(smt.and_(other_side, *preferences)):
+            return default
+        if realized is not None:
+            other_values = smt.not_(smt.eq(realized, smt.model_eval(model, realized)))
+            if not self.is_possible(smt.and_(other_values, *preferences)):
+                self._determined_by_preferences.add(realized)
+        return preferred
 
     def _assert(self, expr: smt.ExprRef, witness: Optional[smt.Model] = None) -> None:
         if witness is None:
@@ -1110,9 +1172,7 @@ class StateSpace:
             while True:
                 pos_model = neg_model = None
                 if isinstance(self._search_position, NodeStem):
-                    model = self.witness(
-                        *self._root.pathing_oracle.preferred_constraints()
-                    )
+                    model = self.preferred_model()
                     if model is None:
                         self._raise_unexpected_realization_unsat(expr, None)
                     value = smt.model_eval(model, expr)
