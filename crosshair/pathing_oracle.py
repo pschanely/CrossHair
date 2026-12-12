@@ -218,13 +218,14 @@ class ConstrainedOracle(AbstractPathingOracle):
     A pathing oracle that prefers to take a path that satisfies
     explicitly provided constraints.
 
-    A constraint that cannot hold together with the constraints provided before
-    it is discarded for the rest of the path.
+    Once the path contradicts the constraints, they are all discarded for the rest
+    of the path, including those provided afterwards.
     """
 
     def __init__(self, inner_oracle: AbstractPathingOracle):
         self.inner_oracle = inner_oracle
         self.exprs: List[smt.ExprRef] = []
+        self._diverged = False
         self._pinned_exprs: Set[smt.ExprRef] = set()
         self._unpinned_exprs: Set[smt.ExprRef] = set()
         self._known_preferred: Tuple[Optional[smt.Model], int] = (None, 0)
@@ -235,6 +236,7 @@ class ConstrainedOracle(AbstractPathingOracle):
     def pre_path_hook(self, space: StateSpace) -> None:
         self.space = space
         self.exprs = []
+        self._diverged = False
         self._pinned_exprs = set()
         self._unpinned_exprs = set()
         self._known_preferred = (None, 0)
@@ -247,42 +249,33 @@ class ConstrainedOracle(AbstractPathingOracle):
         """
         Find a model of the current path that satisfies the preferred constraints.
 
-        Discards each constraint that is unsatisfiable alongside those before it.
-        Returns None when the current path is unsatisfiable.
+        Returns None when there are no preferred constraints, or when they cannot
+        hold on the current path (which discards them).
         """
-        space, exprs = self.space, self.exprs
-        model = space.known_model()
+        if self._diverged or not self.exprs:
+            return None
+        exprs = self.exprs
+        model = self.space.known_model()
         known_model, known_count = self._known_preferred
         if model is not None and model is known_model and known_count == len(exprs):
             return model
-        while True:
-            model = space.witness(*exprs)
-            if model is not None or not exprs:
-                self._known_preferred = (model, len(exprs))
-                return model
-            satisfiable_count, unsatisfiable_count = 0, len(exprs)
-            while unsatisfiable_count - satisfiable_count > 1:
-                count = (satisfiable_count + unsatisfiable_count) // 2
-                if space.witness(*exprs[:count]) is None:
-                    unsatisfiable_count = count
-                else:
-                    satisfiable_count = count
-            debug("Discarding unsatisfiable preference:", exprs[satisfiable_count])
-            del exprs[satisfiable_count]
-            self._pinned_exprs.clear()
-            self._unpinned_exprs.clear()
+        model = self.space.witness(*exprs)
+        if model is None:
+            debug("Discarding preferences that the path contradicts:", exprs)
+            self._diverged = True
+            return None
+        self._known_preferred = (model, len(exprs))
+        return model
 
     def decide(
         self, root, node: "WorstResultNode", engine_probability: Optional[float]
     ) -> float:
         # We always run the inner oracle in case it's tracking something about the path.
         default_probability = self.inner_oracle.decide(root, node, engine_probability)
-        if not self.exprs:
-            return default_probability
         model = self._preferred_model()
-        exprs = self.exprs
-        if model is None or not exprs:
+        if model is None:
             return default_probability
+        exprs = self.exprs
         holds = smt.model_satisfies(model, node.expr)
         preferred_probability = 1.0 if holds else 0.0
         realized_expr = node.realized_expr if isinstance(node, ModelValueNode) else None
@@ -305,8 +298,7 @@ class ConstrainedOracle(AbstractPathingOracle):
         return preferred_probability
 
     def preferred_constraints(self) -> Sequence[smt.ExprRef]:
-        self._preferred_model()
-        return self.exprs
+        return () if self._preferred_model() is None else self.exprs
 
 
 class RotatingOracle(AbstractPathingOracle):

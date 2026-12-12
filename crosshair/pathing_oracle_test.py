@@ -52,18 +52,6 @@ def test_realization_tries_preferred_value_first():
     assert len(space.choices_made) == 1
 
 
-def test_realization_ignores_unsatisfiable_preferences():
-    space = SimpleStateSpace()
-    oracle = ConstrainedOracle(space._root.pathing_oracle)
-    space._root.pathing_oracle = oracle
-    oracle.pre_path_hook(space)
-    x = smt.const("x", smt.int_sort)
-    space.add(x > 10)
-    oracle.prefer(x == 5)
-    with StateSpaceContext(space):
-        assert space.find_model_value(x) > 10
-
-
 def test_rotating_oracle_uses_preferences_of_active_oracle():
     constrained = ConstrainedOracle(PreferNegativeOracle())
     oracle = RotatingOracle([constrained, PreferNegativeOracle()])
@@ -76,22 +64,19 @@ def test_rotating_oracle_uses_preferences_of_active_oracle():
     assert list(oracle.preferred_constraints()) == []
 
 
-def test_realization_discards_only_unsatisfiable_preferences():
+def test_realization_ignores_preferences_after_the_path_contradicts_them():
     space = SimpleStateSpace()
     oracle = ConstrainedOracle(space._root.pathing_oracle)
     space._root.pathing_oracle = oracle
     oracle.pre_path_hook(space)
     x = smt.const("x", smt.int_sort)
     y = smt.const("y", smt.int_sort)
+    space.add(x > 10)
     oracle.prefer(x == 5)
-    oracle.prefer(x == 6)
-    oracle.prefer(y == 7)
-    oracle.prefer(y < x)
-    oracle.prefer(y > x)
     with StateSpaceContext(space):
-        assert space.find_model_value(x) == 5
-        assert space.find_model_value(y) == 7
-    assert oracle.exprs == [x == 5, y == 7, y > x]
+        assert space.find_model_value(x) > 10
+        oracle.prefer(y == 123456789)
+        assert list(oracle.preferred_constraints()) == []
 
 
 def test_constrained_oracle_discards_preferences_contradicting_the_path():
@@ -104,8 +89,8 @@ def test_constrained_oracle_discards_preferences_contradicting_the_path():
     oracle.prefer(x == 20)
     space.add(x < 10)
     rand = random.Random()
-    assert oracle.decide(root, WorstResultNode(rand, x < 2, None), None) == 0.0
-    assert oracle.exprs == [x >= 3]
+    assert oracle.decide(root, WorstResultNode(rand, x < 2, None), None) == 0.25
+    assert list(oracle.preferred_constraints()) == []
 
 
 def test_solver_calls_do_not_grow_with_previously_realized_values():
