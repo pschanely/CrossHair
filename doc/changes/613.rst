@@ -1,0 +1,5 @@
+* Symbolic ``Decimal`` values no longer fix the length and leading digit of
+  their coefficient when they are created.
+  (`see #613 <https://github.com/pschanely/CrossHair/issues/613>`__)
+* Fixed ``Decimal.sqrt()``, ``exp()``, ``ln()``, ``log10()``, ``next_plus()``
+  and ``next_minus()`` failing on symbolic decimals under the default context.

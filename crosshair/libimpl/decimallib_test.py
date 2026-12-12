@@ -2,13 +2,19 @@ from decimal import (
     Decimal,
     DivisionByZero,
     ExtendedContext,
+    Inexact,
     InvalidOperation,
     localcontext,
 )
 
 import pytest
 
-from crosshair.core import proxy_for_type, standalone_statespace
+from crosshair.core import (
+    deep_realize,
+    pin_to,
+    proxy_for_type,
+    standalone_statespace,
+)
 from crosshair.libimpl.decimallib import C_DECIMAL_IS_ACTIVE
 from crosshair.libimpl.decimallib import Decimal as PyDecimal
 from crosshair.statespace import POST_FAIL
@@ -89,6 +95,51 @@ def test_symbolic_decimal_is_not_pinned_to_zero():
         return a
 
     check_states(f, POST_FAIL)
+
+
+def test_symbolic_decimal_coefficient_stays_symbolic(space):
+    d = proxy_for_type(Decimal, "d")
+    with ResumedTracing():
+        coefficient = d._int
+        assert space.is_possible(coefficient == "0")
+        assert space.is_possible(coefficient == "7")
+        assert space.is_possible(coefficient == "12345")
+        assert not space.is_possible(coefficient == "")
+        assert not space.is_possible(coefficient == "012")
+
+
+@pytest.mark.parametrize("value", ["0", "-2", "1.5", "123.45", "-0.000", "1E+5"])
+def test_symbolic_decimal_pins_in_one_pass(value):
+    with standalone_statespace:
+        d = proxy_for_type(Decimal, "d")
+        pin_to(d, Decimal(value))
+        with NoTracing():
+            assert repr(d.__ch_realize__()) == repr(Decimal(value))
+
+
+@pytest.mark.parametrize("method", ["sqrt", "exp", "ln", "log10"])
+def test_rounding_methods_raise_flags_on_the_active_context(method):
+    with standalone_statespace:
+        d = proxy_for_type(Decimal, "d")
+        pin_to(d, Decimal("2"))
+        with localcontext() as ctx:
+            ctx.clear_flags()
+            result = getattr(d, method)()
+            with NoTracing():
+                result = deep_realize(result)
+            assert ctx.flags[Inexact]
+    assert repr(result) == repr(getattr(Decimal("2"), method)())
+
+
+@pytest.mark.parametrize("method", ["next_plus", "next_minus"])
+def test_next_methods_under_the_active_context(method):
+    with standalone_statespace:
+        d = proxy_for_type(Decimal, "d")
+        pin_to(d, Decimal("0.5"))
+        result = getattr(d, method)()
+        with NoTracing():
+            result = deep_realize(result)
+    assert repr(result) == repr(getattr(Decimal("0.5"), method)())
 
 
 def test_precision():

@@ -33,17 +33,20 @@ from decimal import (
     Underflow,
     getcontext,
 )
-from typing import Tuple
+from typing import Any, Tuple
 
+from crosshair import smt
 from crosshair.core import (
     SymbolicFactory,
     deep_realize,
     realize,
     register_patch,
     register_type,
+    smt_for_python_eq,
 )
 from crosshair.libimpl.arraylib import SymbolicArray
-from crosshair.libimpl.builtinslib import SymbolicBoundedIntTuple
+from crosshair.libimpl.builtinslib import LazyIntSymbolicStr, SymbolicBoundedIntTuple
+from crosshair.statespace import context_statespace
 from crosshair.tracers import NoTracing, ResumedTracing
 from crosshair.util import CrosshairUnsupported, CrossHairValue, IgnoreAttempt, debug
 
@@ -224,6 +227,22 @@ def _raise_error_in_ctx(ctx, condition, explanation=None, *args):
     # Errors should only be risked on copies of the context
     # self._ignored_flags = []
     raise error(explanation)
+
+
+def _fix_with_rounding(value, context, rounding):
+    """
+    Return `value` fit to `context`, but rounded with `rounding`.
+
+    Flags raised while fitting are also raised on `context`.
+    """
+    temp_context = context.copy()
+    temp_context.rounding = rounding
+    try:
+        return value._fix(temp_context)
+    finally:
+        for flag, is_raised in temp_context.flags.items():
+            if is_raised:
+                context.flags[flag] = True
 
 
 ##### Decimal class #######################################################
@@ -2628,10 +2647,7 @@ class Decimal(CrossHairValue):
         ans = _dec_from_triple(0, str(n), e)
 
         # round, and fit to current context
-        context = context._shallow_copy()
-        rounding = context._set_rounding(ROUND_HALF_EVEN)
-        ans = ans._fix(context)
-        context.rounding = rounding
+        ans = _fix_with_rounding(ans, context, ROUND_HALF_EVEN)
 
         return ans
 
@@ -2926,10 +2942,7 @@ class Decimal(CrossHairValue):
 
         # at this stage, ans should round correctly with *any*
         # rounding mode, not just with ROUND_HALF_EVEN
-        context = context._shallow_copy()
-        rounding = context._set_rounding(ROUND_HALF_EVEN)
-        ans = ans._fix(context)
-        context.rounding = rounding
+        ans = _fix_with_rounding(ans, context, ROUND_HALF_EVEN)
 
         return ans
 
@@ -3060,10 +3073,7 @@ class Decimal(CrossHairValue):
             places += 3
         ans = _dec_from_triple(int(coeff < 0), str(abs(coeff)), -places)
 
-        context = context._shallow_copy()
-        rounding = context._set_rounding(ROUND_HALF_EVEN)
-        ans = ans._fix(context)
-        context.rounding = rounding
+        ans = _fix_with_rounding(ans, context, ROUND_HALF_EVEN)
         return ans
 
     def _log10_exp_bound(self):
@@ -3142,10 +3152,7 @@ class Decimal(CrossHairValue):
                 places += 3
             ans = _dec_from_triple(int(coeff < 0), str(abs(coeff)), -places)
 
-        context = context._shallow_copy()
-        rounding = context._set_rounding(ROUND_HALF_EVEN)
-        ans = ans._fix(context)
-        context.rounding = rounding
+        ans = _fix_with_rounding(ans, context, ROUND_HALF_EVEN)
         return ans
 
     def logb(self, context=None):
@@ -3339,8 +3346,8 @@ class Decimal(CrossHairValue):
             return _dec_from_triple(0, "9" * context.prec, context.Etop())
 
         context = context.copy()
-        context._set_rounding(ROUND_FLOOR)
-        context._ignore_all_flags()
+        context.rounding = ROUND_FLOOR
+        context.clear_traps()
         new_self = self._fix(context)
         if new_self != self:
             return new_self
@@ -3361,8 +3368,8 @@ class Decimal(CrossHairValue):
             return _dec_from_triple(1, "9" * context.prec, context.Etop())
 
         context = context.copy()
-        context._set_rounding(ROUND_CEILING)
-        context._ignore_all_flags()
+        context.rounding = ROUND_CEILING
+        context.clear_traps()
         new_self = self._fix(context)
         if new_self != self:
             return new_self
@@ -3561,6 +3568,22 @@ class Decimal(CrossHairValue):
 
     def __ch_deep_realize__(self, memo):
         return self.__ch_realize__()
+
+    def _smt_for_unification(self, other_value):
+        """See :func:`~crosshair.core.smt_for_unification`"""
+        if not isinstance(other_value, real_decimal.Decimal):
+            return None
+        if self._is_special or not other_value.is_finite():
+            return None
+        sign, digits, exponent = other_value.as_tuple()
+        fields = [
+            smt_for_python_eq(self._sign, sign),
+            smt_for_python_eq(self._int, "".join(map(str, digits))),
+            smt_for_python_eq(self._exp, exponent),
+        ]
+        if any(field is None for field in fields):
+            return None
+        return smt.and_(*fields)
 
     def __ch_realize__(self):
         with ResumedTracing():
@@ -5206,17 +5229,26 @@ to_sci_string(x)
 
 def _make_decimal(factory: SymbolicFactory):
     # TODO: this won't generate nan, snan, or inf
-    decimal_tuple = (
-        factory(bool, "sign").__int__(),
-        # coefficient digit VALUES 0-9, not the codepoints of "0".."9"
-        SymbolicBoundedIntTuple([(0, 9)], factory.get_suffixed_varname("digits")),
-        factory(int, "exp"),
+    codepoints = SymbolicBoundedIntTuple(
+        [(ord("0"), ord("9"))], factory.get_suffixed_varname("digits")
     )
-    with ResumedTracing():
-        try:
-            return Decimal(decimal_tuple)
-        except ValueError as err:
-            raise IgnoreAttempt from err
+    num_digits = codepoints._len.var
+    first_digit = codepoints._get_smt_component_prefix(1)[0].var
+    context_statespace().add(
+        smt.and_(
+            smt.ge(num_digits, smt.int_val(1)),
+            smt.or_(
+                smt.eq(num_digits, smt.int_val(1)),
+                smt.not_(smt.eq(first_digit, smt.int_val(ord("0")))),
+            ),
+        )
+    )
+    symbolic: Any = object.__new__(Decimal)
+    symbolic._sign = factory(bool, "sign").__int__()
+    symbolic._int = LazyIntSymbolicStr(codepoints)
+    symbolic._exp = factory(int, "exp")
+    symbolic._is_special = False
+    return symbolic
 
 
 def _contains_symbolic(value: object) -> bool:
