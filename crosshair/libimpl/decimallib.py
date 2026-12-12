@@ -2250,9 +2250,9 @@ class Decimal(CrossHairValue):
         # usual case: inexact result, x**y computed directly as exp(y*log(x))
         if ans is None:
             p = context.prec
-            x = _WorkRep(self)
+            x = _realized_work_rep(self)
             xc, xe = x.int, x.exp
-            y = _WorkRep(other)
+            y = _realized_work_rep(other)
             yc, ye = y.int, y.exp
             if y.sign == 1:
                 yc = -yc
@@ -2923,7 +2923,7 @@ class Decimal(CrossHairValue):
             ans = _dec_from_triple(0, "9" * (p + 1), -p - 1)
         # general case
         else:
-            op = _WorkRep(self)
+            op = _realized_work_rep(self)
             c, e = op.int, op.exp
             if op.sign == 1:
                 c = -c
@@ -3058,7 +3058,7 @@ class Decimal(CrossHairValue):
             )
 
         # result is irrational, so necessarily inexact
-        op = _WorkRep(self)
+        op = _realized_work_rep(self)
         c, e = op.int, op.exp
         p = context.prec
 
@@ -3137,7 +3137,7 @@ class Decimal(CrossHairValue):
             ans = Decimal(self._exp + len(self._int) - 1)
         else:
             # result is irrational, so necessarily inexact
-            op = _WorkRep(self)
+            op = _realized_work_rep(self)
             c, e = op.int, op.exp
             p = context.prec
 
@@ -3573,8 +3573,12 @@ class Decimal(CrossHairValue):
         """See :func:`~crosshair.core.smt_for_unification`"""
         if not isinstance(other_value, real_decimal.Decimal):
             return None
-        if self._is_special or not other_value.is_finite():
+        if other_value.is_nan():
             return None
+        if self._is_special or other_value.is_infinite():
+            if not (self._is_special and other_value.is_infinite()):
+                return None
+            return smt_for_python_eq(self._sign, int(other_value.is_signed()))
         sign, digits, exponent = other_value.as_tuple()
         fields = [
             smt_for_python_eq(self._sign, sign),
@@ -4333,6 +4337,13 @@ class _WorkRep(object):
 
     def __repr__(self):
         return "(%r, %r, %r)" % (self.sign, self.int, self.exp)
+
+
+def _realized_work_rep(value: Decimal) -> _WorkRep:
+    """Return a `_WorkRep` of `value` whose fields are concrete."""
+    op = _WorkRep(value)
+    op.sign, op.int, op.exp = realize(op.sign), realize(op.int), realize(op.exp)
+    return op
 
 
 def _normalize(op1, op2, prec=0):
@@ -5228,7 +5239,14 @@ to_sci_string(x)
 
 
 def _make_decimal(factory: SymbolicFactory):
-    # TODO: this won't generate nan, snan, or inf
+    # TODO: this won't generate nan or snan
+    symbolic: Any = object.__new__(Decimal)
+    symbolic._sign = factory(bool, "sign").__int__()
+    if factory.space.smt_fork(desc="decimal_is_infinite", probability_true=0.1):
+        symbolic._int = "0"
+        symbolic._exp = "F"
+        symbolic._is_special = True
+        return symbolic
     codepoints = SymbolicBoundedIntTuple(
         [(ord("0"), ord("9"))], factory.get_suffixed_varname("digits")
     )
@@ -5243,8 +5261,6 @@ def _make_decimal(factory: SymbolicFactory):
             ),
         )
     )
-    symbolic: Any = object.__new__(Decimal)
-    symbolic._sign = factory(bool, "sign").__int__()
     symbolic._int = LazyIntSymbolicStr(codepoints)
     symbolic._exp = factory(int, "exp")
     symbolic._is_special = False
