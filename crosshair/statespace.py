@@ -660,7 +660,6 @@ class ModelValueNode(WorstResultNode):
         condition_value: smt.ExprRef,
         forced_path: Optional[bool],
     ):
-        self.realized_expr = expr
         self.condition_value = condition_value
         self._stats_key = (
             f"realize_{expr}" if smt.is_uninterpreted_const(expr) else None
@@ -754,7 +753,6 @@ class StateSpace:
         self._model_version = -1
         self._preferences: List[smt.ExprRef] = []
         self._preferred_model_cache: Tuple[Optional[smt.Model], int] = (None, 0)
-        self._determined_by_preferences: Set[smt.ExprRef] = set()
 
         self.execution_deadline = execution_deadline
         self._root = search_root
@@ -854,7 +852,6 @@ class StateSpace:
                 "Discarding unsatisfiable preference:", preferences[satisfiable_count]
             )
             del preferences[satisfiable_count]
-            self._determined_by_preferences.clear()
 
     def branch_probability(
         self, node: "WorstResultNode", engine_probability: Optional[float]
@@ -871,17 +868,26 @@ class StateSpace:
             return default
         holds = smt.model_satisfies(model, node.expr)
         preferred = 1.0 if holds else 0.0
-        realized = node.realized_expr if isinstance(node, ModelValueNode) else None
-        if realized is not None and realized in self._determined_by_preferences:
-            return preferred
         other_side = smt.not_(node.expr) if holds else node.expr
         if self.is_possible(smt.and_(other_side, *preferences)):
             return default
-        if realized is not None:
-            other_values = smt.not_(smt.eq(realized, smt.model_eval(model, realized)))
-            if not self.is_possible(smt.and_(other_values, *preferences)):
-                self._determined_by_preferences.add(realized)
         return preferred
+
+    def _preferences_determine(self, expr: smt.ExprRef) -> bool:
+        """Check whether the preferences leave ``expr`` with only one value."""
+        model = self.preferred_model()
+        preferences = self._preferences
+        if model is None or not preferences:
+            return False
+        other_values = smt.not_(smt.eq(expr, smt.model_eval(model, expr)))
+        return not self.is_possible(smt.and_(other_values, *preferences))
+
+    def _choose_determined_value(self, node: "ModelValueNode") -> Tuple[bool, NodeLike]:
+        positive_ok = not node.positive.is_exhausted()
+        negative_ok = not node.negative.is_exhausted()
+        if positive_ok and negative_ok:
+            positive_ok = smt.model_satisfies(self.preferred_model(), node.expr)
+        return (positive_ok, node.positive if positive_ok else node.negative)
 
     def _assert(self, expr: smt.ExprRef, witness: Optional[smt.Model] = None) -> None:
         if witness is None:
@@ -1169,6 +1175,7 @@ class StateSpace:
 
     def find_model_value(self, expr: smt.ExprRef, choice_conformity=1.0) -> Any:
         with NoTracing():
+            determined_by_preferences: Optional[bool] = None
             while True:
                 pos_model = neg_model = None
                 if isinstance(self._search_position, NodeStem):
@@ -1199,9 +1206,16 @@ class StateSpace:
                     debug("  Traceback: ", ch_stack())
                     debug(" *** End Not Deterministic Debug *** ")
                     raise NotDeterministic
-                chosen, _, next_node = node.choose(
-                    self, probability_true=choice_conformity
-                )
+                if determined_by_preferences is None:
+                    determined_by_preferences = bool(
+                        self._preferences
+                    ) and self._preferences_determine(expr)
+                if determined_by_preferences and node.forced_path is None:
+                    chosen, next_node = self._choose_determined_value(node)
+                else:
+                    chosen, _, next_node = node.choose(
+                        self, probability_true=choice_conformity
+                    )
                 self.choices_made.append(node)
                 self._search_position = next_node
                 constraint = node.expr
