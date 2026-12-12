@@ -752,6 +752,7 @@ class StateSpace:
         self._model: Optional[smt.Model] = None
         self._model_version = -1
         self._preferences: List[smt.ExprRef] = []
+        self._preferences_discarded = False
         self._preferred_model_cache: Tuple[Optional[smt.Model], int] = (None, 0)
 
         self.execution_deadline = execution_deadline
@@ -815,17 +816,18 @@ class StateSpace:
         """
         Prefer that realized values and branch decisions satisfy ``expr``.
 
-        Preferences are soft: one that cannot hold alongside the path and the
-        preferences added before it is discarded.
+        Preferences are soft: once the path contradicts them, all preferences
+        (including those added later) are discarded for the rest of the path.
         """
-        self._preferences.append(expr)
+        if not self._preferences_discarded:
+            self._preferences.append(expr)
 
     def preferred_model(self) -> Optional[smt.Model]:
         """
         Find a model of the current path that satisfies the preferences.
 
-        Discards each preference that is unsatisfiable alongside the path and
-        the preferences before it. Returns None when the path is unsatisfiable.
+        Discards the preferences when the path contradicts them.
+        Returns None when the path is unsatisfiable.
         """
         preferences = self._preferences
         model = self.known_model()
@@ -836,22 +838,14 @@ class StateSpace:
             and cached_count == len(preferences)
         ):
             return model
-        while True:
-            model = self.witness(*preferences)
-            if model is not None or not preferences:
-                self._preferred_model_cache = (model, len(preferences))
-                return model
-            satisfiable_count, unsatisfiable_count = 0, len(preferences)
-            while unsatisfiable_count - satisfiable_count > 1:
-                count = (satisfiable_count + unsatisfiable_count) // 2
-                if self.witness(*preferences[:count]) is None:
-                    unsatisfiable_count = count
-                else:
-                    satisfiable_count = count
-            debug(
-                "Discarding unsatisfiable preference:", preferences[satisfiable_count]
-            )
-            del preferences[satisfiable_count]
+        model = self.witness(*preferences)
+        if model is None and preferences:
+            debug("Discarding preferences that the path contradicts:", preferences)
+            self._preferences = []
+            self._preferences_discarded = True
+            model = self.witness()
+        self._preferred_model_cache = (model, len(self._preferences))
+        return model
 
     def branch_probability(
         self, node: "WorstResultNode", engine_probability: Optional[float]
@@ -864,6 +858,7 @@ class StateSpace:
         if not preferences:
             return default
         model = self.preferred_model()
+        preferences = self._preferences
         if model is None or not preferences:
             return default
         holds = smt.model_satisfies(model, node.expr)

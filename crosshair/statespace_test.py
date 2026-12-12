@@ -263,8 +263,8 @@ def test_preferences_contradicting_the_path_are_discarded():
     space.prefer(x == 20)
     space.add(x < 10)
     node = WorstResultNode(random.Random(), x < 2, None)
-    assert space.branch_probability(node, None) == 0.0
-    assert space._preferences == [x >= 3]
+    assert space.branch_probability(node, None) == 0.25
+    assert space._preferences == []
 
 
 def test_realization_tries_preferred_value_first():
@@ -285,16 +285,16 @@ def test_realization_ignores_unsatisfiable_preferences():
         assert space.find_model_value(x) > 10
 
 
-def test_realization_discards_only_unsatisfiable_preferences():
+def test_preferences_added_after_a_contradiction_are_ignored():
     space = SimpleStateSpace()
     x = smt.const("x", smt.int_sort)
     y = smt.const("y", smt.int_sort)
-    for preference in (x == 5, x == 6, y == 7, y < x, y > x):
-        space.prefer(preference)
+    space.add(x > 10)
+    space.prefer(x == 5)
     with StateSpaceContext(space):
-        assert space.find_model_value(x) == 5
-        assert space.find_model_value(y) == 7
-    assert space._preferences == [x == 5, y == 7, y > x]
+        assert space.find_model_value(x) > 10
+        space.prefer(y == 123456789)
+    assert space._preferences == []
 
 
 def test_solver_calls_do_not_grow_with_previously_realized_values():
