@@ -97,6 +97,22 @@ def test_symbolic_decimal_is_not_pinned_to_zero():
     check_states(f, POST_FAIL)
 
 
+def test_symbolic_decimal_can_be_positive_infinity():
+    def f(a: Decimal) -> Decimal:
+        """post: _ != Decimal("Infinity")"""
+        return a
+
+    check_states(f, POST_FAIL)
+
+
+def test_symbolic_decimal_can_be_negative_infinity():
+    def f(a: Decimal) -> Decimal:
+        """post: _ != Decimal("-Infinity")"""
+        return a
+
+    check_states(f, POST_FAIL)
+
+
 def test_symbolic_decimal_coefficient_stays_symbolic(space):
     d = proxy_for_type(Decimal, "d")
     with ResumedTracing():
