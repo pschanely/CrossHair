@@ -21,6 +21,13 @@ def _invoker(method_name):
     return invoke
 
 
+def _getter(attr_name):
+    def get(obj):
+        return getattr(obj, attr_name)
+
+    return get
+
+
 def check_str(p: AnyPurePath) -> ResultComparison:
     """post: _"""
     return compare_results(str, p)
@@ -28,37 +35,37 @@ def check_str(p: AnyPurePath) -> ResultComparison:
 
 def check_name(p: AnyPurePath) -> ResultComparison:
     """post: _"""
-    return compare_results(lambda p: p.name, p)
+    return compare_results(_getter("name"), p)
 
 
 def check_suffix(p: AnyPurePath) -> ResultComparison:
     """post: _"""
-    return compare_results(lambda p: p.suffix, p)
+    return compare_results(_getter("suffix"), p)
 
 
 def check_suffixes(p: AnyPurePath) -> ResultComparison:
     """post: _"""
-    return compare_results(lambda p: p.suffixes, p)
+    return compare_results(_getter("suffixes"), p)
 
 
 def check_stem(p: AnyPurePath) -> ResultComparison:
     """post: _"""
-    return compare_results(lambda p: p.stem, p)
+    return compare_results(_getter("stem"), p)
 
 
 def check_parts(p: AnyPurePath) -> ResultComparison:
     """post: _"""
-    return compare_results(lambda p: p.parts, p)
+    return compare_results(_getter("parts"), p)
 
 
 def check_anchor(p: AnyPurePath) -> ResultComparison:
     """post: _"""
-    return compare_results(lambda p: p.anchor, p)
+    return compare_results(_getter("anchor"), p)
 
 
 def check_parent(p: AnyPurePath) -> ResultComparison:
     """post: _"""
-    return compare_results(lambda p: p.parent, p)
+    return compare_results(_getter("parent"), p)
 
 
 def check_parents(p: AnyPurePath) -> ResultComparison:
@@ -126,25 +133,9 @@ def check_hash(p: AnyPurePath) -> ResultComparison:
     return compare_results(hash, p)
 
 
-_PERCENT_FORMATS_PATH_IN_ERRORS = (
-    "check_with_name",
-    "check_with_stem",
-    "check_with_suffix",
-)
-
-
-def _check_param(fn_name):
-    if sys.version_info < (3, 12) and fn_name in _PERCENT_FORMATS_PATH_IN_ERRORS:
-        reason = "%r of a symbolic path can produce a symbolic str (fails natively)"
-        return pytest.param(fn_name, marks=pytest.mark.xfail(reason=reason))
-    return fn_name
-
-
 # This is the only real test definition.
 # It runs crosshair on each of the "check" functions defined above.
-@pytest.mark.parametrize(
-    "fn_name", [_check_param(fn) for fn in dir() if fn.startswith("check_")]
-)
+@pytest.mark.parametrize("fn_name", [fn for fn in dir() if fn.startswith("check_")])
 def test_builtin(fn_name: str) -> None:
     fn = getattr(sys.modules[__name__], fn_name)
     assert_comparisons_hold(fn)
