@@ -256,6 +256,18 @@ class AbstractPathingOracle:
     ) -> float:
         raise NotImplementedError
 
+    def generate_model(
+        self, solver: smt.Solver, *exprs: smt.ExprRef
+    ) -> Optional[smt.Model]:
+        """
+        Find a model satisfying the solver's assertions together with ``exprs``.
+
+        Returns None when they are unsatisfiable.
+        """
+        if not solver.is_sat(*exprs):
+            return None
+        return solver.model()
+
 
 # NOTE: CrossHair's monkey-patched getattr calls this function, so we
 # force ourselves to use the builtin getattr, avoiding an infinite loop.
@@ -793,6 +805,9 @@ class StateSpace:
             self._model = None
         return self._model
 
+    def forget_model(self) -> None:
+        self._model = None
+
     def _remember_model(self, model: Optional[smt.Model]) -> None:
         self._model = model
         self._model_version = self.solver.assertion_version
@@ -806,9 +821,9 @@ class StateSpace:
         model = self._known_model()
         if model is not None and all(smt.model_satisfies(model, e) for e in exprs):
             return model
-        if not self.solver.is_sat(*exprs):
+        model = self._root.pathing_oracle.generate_model(self.solver, *exprs)
+        if model is None:
             return None
-        model = self.solver.model()
         self._remember_model(model)
         return model
 

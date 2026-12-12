@@ -225,6 +225,7 @@ class ConstrainedOracle(AbstractPathingOracle):
 
     def prefer(self, expr: smt.ExprRef):
         self.exprs.append(expr)
+        self.space.forget_model()
 
     def pre_path_hook(self, space: StateSpace) -> None:
         self.space = space
@@ -241,12 +242,19 @@ class ConstrainedOracle(AbstractPathingOracle):
         default_probability = self.inner_oracle.decide(root, node, engine_probability)
         if not self.exprs:
             return default_probability
-        if not self.space.is_possible(smt.and_(*[node.expr, *self.exprs])):
-            return 0.0
-        elif not self.space.is_possible(smt.and_(*[smt.not_(node.expr), *self.exprs])):
-            return 1.0
-        else:
+        exprs = self.exprs
+        pos_ok = self.space.is_possible(smt.and_(node.expr, *exprs))
+        neg_ok = self.space.is_possible(smt.and_(smt.not_(node.expr), *exprs))
+        if pos_ok == neg_ok:
             return default_probability
+        return 1.0 if pos_ok else 0.0
+
+    def generate_model(
+        self, solver: smt.Solver, *exprs: smt.ExprRef
+    ) -> Optional[smt.Model]:
+        if self.exprs and solver.is_sat(*exprs, *self.exprs):
+            return solver.model()
+        return self.inner_oracle.generate_model(solver, *exprs)
 
 
 class RotatingOracle(AbstractPathingOracle):
@@ -268,3 +276,8 @@ class RotatingOracle(AbstractPathingOracle):
         self, root, node: "WorstResultNode", engine_probability: Optional[float]
     ) -> float:
         return self.oracles[self.index].decide(root, node, engine_probability)
+
+    def generate_model(
+        self, solver: smt.Solver, *exprs: smt.ExprRef
+    ) -> Optional[smt.Model]:
+        return self.oracles[self.index].generate_model(solver, *exprs)
