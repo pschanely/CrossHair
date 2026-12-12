@@ -158,6 +158,23 @@ def test_next_methods_under_the_active_context(method):
     assert repr(result) == repr(getattr(Decimal("0.5"), method)())
 
 
+@pytest.mark.parametrize(
+    "spec", ["010", "000", ".03f", ".00f", ".3_f", ".,f", ",.4,f", ".f"]
+)
+@pytest.mark.parametrize("value", ["1.234567", "-0.5", "Infinity"])
+def test_format_matches_real_decimal(value, spec):
+    try:
+        expected = format(Decimal(value), spec)
+    except ValueError:
+        expected = ValueError
+    with standalone_statespace:
+        try:
+            actual = format(PyDecimal(value), spec)
+        except ValueError:
+            actual = ValueError
+    assert actual == expected
+
+
 def test_precision():
     """post: _"""
     d1, d2 = Decimal("3.4445"), Decimal("1.0023")

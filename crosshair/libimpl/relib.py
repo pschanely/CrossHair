@@ -395,21 +395,21 @@ class _Match(_MatchPart):
         else:
             return tuple(ret)
 
-    def groups(self):
-        indicies = range(1, len(self._groups))
-        if indicies:
-            return tuple(self.group(i) for i in indicies)
-        else:
-            return ()
+    def _group_or_default(self, idx: int, default: object) -> object:
+        if self._groups[idx] is None:
+            return default
+        return self.group(idx)
+
+    def groups(self, default=None):
+        return tuple(
+            self._group_or_default(idx, default) for idx in range(1, len(self._groups))
+        )
 
     def groupdict(self, default=None):
-        groups = self._groups
-        ret = {}
-        for name, idx in self.re.groupindex.items():
-            group_range = groups[idx]
-            if group_range is not None:
-                ret[name] = group_range
-        return ret
+        return {
+            name: self._group_or_default(idx, default)
+            for name, idx in self.re.groupindex.items()
+        }
 
 
 _REMOVE = object()
