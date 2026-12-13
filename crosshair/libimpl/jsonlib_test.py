@@ -38,17 +38,12 @@ def test_dumps():
 def test_loads():
     def f(s: str):
         """
-        Can we parse an empty JSON array out of a 3 character string?
+        Can a parser callback turn a JSON integer into its number of digits?
 
-        NOTE: Although this example is fast, most JSON deserialization
-        tasks require at least a few minutes of analysis, and many may
-        not be solvable in any reasonable time frame.
-
-        pre: len(s) == 3
-        raises: json.JSONDecodeError
-        post: _ != []
+        pre: s == "314"
+        post: _ != 3
         """
-        return json.loads(s)
+        return json.loads(s, parse_int=len)
 
     check_states(f, POST_FAIL)
 
