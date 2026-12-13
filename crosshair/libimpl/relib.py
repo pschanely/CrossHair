@@ -768,8 +768,9 @@ def _match_pattern(
     if subpattern is None:
         subpattern = cast(List, parse(compiled_regex.pattern, compiled_regex.flags))
     with ResumedTracing():
-        trimmed_str = orig_str if endpos is None else orig_str[:endpos]
+        has_endpos = endpos is not None
         pos, endpos = _clamp_bounds(pos, endpos, len(orig_str))
+        trimmed_str = orig_str[:endpos] if has_endpos else orig_str
         if start is None:
             start = pos
         if start > 0 and start > endpos:
