@@ -576,7 +576,7 @@ def get_constructor_signature(cls: Type) -> Optional[inspect.Signature]:
 
 def proxy_for_class(typ: Type[_T], varname: str) -> _T:
     cls = origin_of(typ)
-    if not isinstance(cls, type):
+    if not (isinstance(cls, type) or inspect.isroutine(cls)):
         raise CrosshairUnsupported(f"no symbolic support for {typ!r}")
     data_members = dynamic_typing.type_hints_of_class(cls)
 
