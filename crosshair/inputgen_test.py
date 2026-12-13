@@ -361,6 +361,64 @@ def test_func_call_builds_the_requested_shape(shape, expect_expr):
     assert call is not None and call.expr == expect_expr
 
 
+def test_required_callable_is_baked_into_reduce_call():
+    shapes = _func_candidate_sigs("functools", "reduce")
+    calls = [func_call("functools", "reduce", i) for i in range(len(shapes))]
+    call = next(
+        call
+        for call in calls
+        if call is not None
+        and call.arg_names == ("iterable",)
+        and "lambda left, right: left + right" in call.expr
+    )
+    assert call.expr == "_fn(lambda left, right: left + right, iterable)"
+    assert call.invoke(([1, 2, 3],)) == 6
+    assert inputs_for(call, k=3, seedkey="functools.reduce")
+    choice = shapes[0].variants[0][0].fixed_callable
+    assert choice is not None
+    assert eval(choice.source)(1, 2) == choice.function(1, 2)
+
+
+def test_optional_callable_is_baked_into_sorted_key_call():
+    shapes = _func_candidate_sigs("builtins", "sorted")
+    keyed_calls = []
+    for i in range(len(shapes)):
+        call = func_call("builtins", "sorted", i)
+        if (
+            call is not None
+            and call.arg_names == ("iterable", "reverse")
+            and "key=abs" in call.expr
+        ):
+            keyed_calls.append(call)
+    assert keyed_calls
+    call = keyed_calls[0]
+    assert call.invoke(([-3, 1, 2], False)) == [1, 2, -3]
+
+
+@pytest.mark.parametrize("func", ("nlargest", "nsmallest"))
+def test_heapq_callable_inputs_select_a_nonempty_prefix(func):
+    fn = getattr(importlib.import_module("heapq"), func)
+    tuples = valid_inputs(fn, k=8, seed=3, seedkey=f"heapq.{func}")
+    assert tuples
+    assert all(
+        n > 0 and len(values) > n and values[0] < 0 < values[1] for n, values in tuples
+    )
+    reverse = func == "nlargest"
+    assert all(
+        fn(n, values, key=abs) == sorted(values, key=abs, reverse=reverse)[:n]
+        for n, values in tuples
+    )
+    calls = [
+        func_call("heapq", func, i)
+        for i in range(len(_func_candidate_sigs("heapq", func)))
+    ]
+    call = next(
+        call for call in calls if call is not None and call.expr.endswith(", abs)")
+    )
+    inputs = inputs_for(call, k=4, seed=3, seedkey=f"heapq.{func}")
+    assert inputs and all(len(call.invoke(values)) == values[0] for values in inputs)
+
+
 def test_unknown_shape_is_not_drivable():
     assert func_call("builtins", "pow", 7) is None
 
@@ -393,6 +451,16 @@ def test_catalog_drives_every_call_shape():
     # only via the maximal shape -- the coverage this refactor adds.
     assert [c.expr for c in ops["re.Pattern_subn_method"].alt_calls] == [
         "a.subn(repl, string, count)"
+    ]
+
+
+def test_catalog_uses_one_callable_per_input_shape():
+    ops = {op.key: op for op in catalog(probe=False)}
+    calls = ops["builtins.sorted"].drives()
+    keyed = [call.expr for call in calls if "key=" in call.expr]
+    assert keyed == [
+        "_fn(iterable, key=abs)",
+        "_fn(iterable, key=abs, reverse=reverse)",
     ]
 
 

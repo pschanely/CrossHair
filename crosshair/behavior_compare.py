@@ -625,6 +625,10 @@ class CallSpec:
     # and 3-argument forms) or the optional/keyword-only tail filled in (subn's
     # ``count``).  ``inputs_for`` regenerates a shape's inputs from this index.
     shape: int
+    # A re-exported C function can have a runtime ``__module__`` that differs from
+    # its typeshed owner (for example, ``functools.reduce`` lives in ``_functools``).
+    signature_module: Optional[str] = None
+    signature_name: Optional[str] = None
 
     def accepts(self, values: Sequence[Any]) -> bool:
         """Whether an argument tuple fits this expression."""

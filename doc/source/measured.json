@@ -751,7 +751,7 @@
   },
   "builtins.list_sort_method": {
     "color": "green",
-    "example": "from typing import *\n\ndef f(a: List[int]):\n    \"\"\"\n    post[a]: a != [4, 4, 4, 6, 8]\n    \"\"\"\n    return a.sort()",
+    "example": "from typing import *\n\ndef f(a: List[int]):\n    \"\"\"\n    post[a]: a != [1, 6, 9, 9, 10]\n    \"\"\"\n    return a.sort(key=abs)",
     "verdict": "handled at every size [mut]"
   },
   "builtins.locals": {
@@ -760,7 +760,7 @@
   },
   "builtins.max": {
     "color": "green",
-    "example": "import builtins\nfrom typing import *\n\ndef f(arg1: int, arg2: int):\n    \"\"\"\n    pre: arg1 == 79\n    post: _ != 79\n    \"\"\"\n    return builtins.max(arg1, arg2)",
+    "example": "import builtins\nfrom typing import *\n\ndef f(arg1: int, arg2: int):\n    \"\"\"\n    pre: arg1 == 324\n    post: _ != 324\n    \"\"\"\n    return builtins.max(arg1, arg2, key=abs)",
     "verdict": "handled at every size"
   },
   "builtins.memoryview___getitem___method": {
@@ -773,7 +773,7 @@
   },
   "builtins.min": {
     "color": "green",
-    "example": "import builtins\nfrom typing import *\n\ndef f(arg1: int, arg2: int):\n    \"\"\"\n    pre: arg1 == 40\n    post: _ != 40\n    \"\"\"\n    return builtins.min(arg1, arg2)",
+    "example": "import builtins\nfrom typing import *\n\ndef f(arg1: int, arg2: int):\n    \"\"\"\n    pre: arg1 == 40\n    post: _ != 40\n    \"\"\"\n    return builtins.min(arg1, arg2, key=abs)",
     "verdict": "handled at every size"
   },
   "builtins.next": {
@@ -920,7 +920,7 @@
   },
   "builtins.sorted": {
     "color": "green",
-    "example": "from typing import *\n\ndef f(lst: List[int]) -> List[int]:\n    \"\"\"\n    Can sorting shift the number 4002 to the front?\n\n    pre: len(lst) >= 3\n    pre: lst[0] > 4002\n    post: _[0] != 4002\n    \"\"\"\n    return list(sorted(lst))",
+    "example": "from typing import *\n\ndef f(lst: List[int]) -> List[int]:\n    \"\"\"\n    Can sorting by absolute value put 1 first?\n\n    pre: len(lst) >= 2\n    pre: lst[0] < -1\n    post: _[0] != 1\n    \"\"\"\n    return list(sorted(lst, key=abs))",
     "verdict": "handled at every size"
   },
   "builtins.str___add___method": {
@@ -1531,8 +1531,9 @@
     "verdict": "no drivable signature"
   },
   "functools.reduce": {
-    "color": "?",
-    "verdict": "no drivable signature"
+    "color": "green",
+    "example": "import functools\nfrom typing import *\n\ndef f(iterable: List[int], initial: int):\n    \"\"\"\n    pre: iterable == [9, 0, 0, 0, 0]\n    post: _ != 9\n    \"\"\"\n    return functools.reduce(lambda left, right: left + right, iterable, initial)",
+    "verdict": "handled at every size"
   },
   "functools.update_wrapper": {
     "color": "?",
@@ -1729,9 +1730,9 @@
     "verdict": "no drivable signature"
   },
   "json.loads": {
-    "color": "red",
-    "example": "from typing import *\nimport json\nfrom json import *\n\ndef f(s: str):\n    \"\"\"\n    Can we parse an empty JSON array out of a 3 character string?\n\n    NOTE: Although this example is fast, most JSON deserialization\n    tasks require at least a few minutes of analysis, and many may\n    not be solvable in any reasonable time frame.\n\n    pre: len(s) == 3\n    raises: json.JSONDecodeError\n    post: _ != []\n    \"\"\"\n    return json.loads(s)",
-    "verdict": "only the trivial case"
+    "color": "green",
+    "example": "from typing import *\nimport json\nfrom json import *\n\ndef f(s: str):\n    \"\"\"\n    Can a parser callback turn a JSON integer into its number of digits?\n\n    pre: s == \"314\"\n    post: _ != 3\n    \"\"\"\n    return json.loads(s, parse_int=len)",
+    "verdict": "handled at every size"
   },
   "keyword.iskeyword": {
     "color": "?",
@@ -2565,7 +2566,7 @@
   },
   "textwrap.indent": {
     "color": "green",
-    "example": "import textwrap\nfrom typing import *\n\ndef f(text: str, prefix: str):\n    \"\"\"\n    pre: text == '00000'\n    post: _ != '0000000000'\n    \"\"\"\n    return textwrap.indent(text, prefix)",
+    "example": "import textwrap\nfrom typing import *\n\ndef f(text: str, prefix: str):\n    \"\"\"\n    pre: text == '00000'\n    post: _ != '0000000000'\n    \"\"\"\n    return textwrap.indent(text, prefix, len)",
     "verdict": "handled at every size"
   },
   "threading.Barrier_abort_method": {
