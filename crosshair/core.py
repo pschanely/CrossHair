@@ -1435,7 +1435,7 @@ def analyze_calltree(
     )
 
     created_any_args = False
-    arg_creation_failure: Optional[Exception] = None
+    arg_creation_failure: Optional[BaseException] = None
 
     def gen_call_args() -> BoundArguments:
         nonlocal created_any_args, arg_creation_failure
