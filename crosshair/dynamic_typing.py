@@ -107,7 +107,7 @@ def _resolve_outer_layer(annotation: Any) -> object:
         return typing.NoReturn
     if origin is type:
         args = typing_extensions.get_args(annotation)
-        if args == (Any,):
+        if args in ((), (Any,)):
             return type
         if args and typing_inspect.is_union_type(args[0]):
             members = typing_extensions.get_args(args[0])
@@ -128,8 +128,8 @@ def denoted_type(annotation: Any) -> Any:
     ``Required``, ``NotRequired``, ``ReadOnly``), expands aliases
     (``TypeAliasType``, ``NewType``), and replaces special forms with plain types
     (``LiteralString`` is ``str``, ``TypeGuard[...]`` is ``bool``, ``Never`` is
-    ``NoReturn``, ``type[A | B]`` is ``type[A] | type[B]``, and unpacked tuples
-    are flattened into their enclosing tuple).
+    ``NoReturn``, ``Type`` is ``type``, ``type[A | B]`` is ``type[A] | type[B]``,
+    and unpacked tuples are flattened into their enclosing tuple).
     Type arguments are not resolved.
     """
     seen: List[object] = []

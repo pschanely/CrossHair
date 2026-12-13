@@ -1169,7 +1169,7 @@ class _Shape(abc.ABC):
     def area(self) -> float: ...
 
 
-def test_unsupported_parameter_is_reported() -> None:
+def test_uncreatable_parameter_is_reported() -> None:
     def f(y: int, shape: _Shape) -> float:
         """
         post: True
@@ -1186,7 +1186,7 @@ def test_unsupported_parameter_is_reported() -> None:
     ]
 
 
-def test_unsupported_parameter_is_reported_instead_of_preconditions() -> None:
+def test_uncreatable_parameter_is_reported_instead_of_preconditions() -> None:
     def f(shape: _Shape) -> float:
         """
         pre: shape.area() > 0
@@ -1196,6 +1196,16 @@ def test_unsupported_parameter_is_reported_instead_of_preconditions() -> None:
 
     messages = run_checkables(analyze_function(f))
     assert [m.message[:24] for m in messages] == ["Unable to create inputs "]
+
+
+def test_uncreatable_branch_does_not_block_confirmation() -> None:
+    def f(shape: Optional[_Shape]) -> Optional[_Shape]:
+        """
+        post: _ is None
+        """
+        return shape
+
+    check_states(f, CONFIRMED)
 
 
 def test_container_typevar() -> None:
