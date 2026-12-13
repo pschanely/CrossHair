@@ -91,12 +91,12 @@ def _resolve_outer_layer(annotation: Any) -> object:
         return Any
     if isinstance(annotation, dataclasses.InitVar):
         return annotation.type
-    if isinstance(annotation, _TYPE_ALIAS_TYPES):
-        return annotation.__value__  # type: ignore
     if isinstance(origin, _TYPE_ALIAS_TYPES):
         type_params = origin.__type_params__  # type: ignore
         args = typing_extensions.get_args(annotation)
         return realize(origin.__value__, dict(zip(type_params, args)))  # type: ignore
+    if isinstance(annotation, _TYPE_ALIAS_TYPES):
+        return annotation.__value__  # type: ignore
     if typing_inspect.is_new_type(annotation):
         return annotation.__supertype__
     if _is_one_of(origin, _BOOL_FORMS):
