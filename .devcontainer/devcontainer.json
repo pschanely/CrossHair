@@ -6,7 +6,7 @@
   // Pin the folder VS Code opens inside the container. Without this the Dev
   // Containers extension can reopen whatever folder was last open (e.g. the
   // ~/.claude/.../memory dir), which then shows "no git repo" and breaks pyenv.
-  "workspaceFolder": "/workspaces/CrossHair",
+  "workspaceFolder": "/workspaces/${localWorkspaceFolderBasename}",
   "remoteEnv": {
     "PYTHONHASHSEED": "0",
     "CROSSHAIR_EXTRA_ASSERTS": "1",
@@ -58,9 +58,7 @@
   },
   // Named volumes (container-local, survive rebuilds) rather than host binds:
   // Claude state and shell history stay off the host's Docker Desktop FUSE
-  // bridge. post-create.sh seeds the fresh Claude volume with the gitignored
-  // auto-memory under .devcontainer/.claude-seed/ on first build; everything
-  // else (auth, plugins, transcripts) starts fresh.
+  // bridge. The names are fixed, so every clone shares them.
   "mounts": [
     "source=crosshair-claude,target=/home/vscode/.claude,type=volume",
     "source=crosshair-commandhistory,target=/home/vscode/.commandhistory,type=volume"
