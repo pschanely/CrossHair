@@ -1,20 +1,38 @@
 import re
 import sys
-from typing import Optional, Sequence
+from typing import Optional
 
 import pytest  # type: ignore
 
 from crosshair.behavior_compare import ResultComparison, compare_results
 from crosshair.test_util import assert_comparisons_hold
 
+_UNMATCHED = "<unmatched>"
 
-def groups(match: Optional[re.Match]) -> Optional[Sequence]:
+
+def summarize_match(match: Optional[re.Match]) -> Optional[dict]:
+    """Return everything observable about a match, by group number and name."""
     if match is None:
         return None
-    return [
-        (match.start(i), match.end(i), match.group(i))
-        for i in range(len(match.groups()) + 1)
-    ]
+    numbers = range(match.re.groups + 1)
+    names = sorted(match.re.groupindex)
+    return {
+        "by_number": [
+            (match.start(i), match.end(i), match.span(i), match.group(i), match[i])
+            for i in numbers
+        ],
+        "by_name": [
+            (match.start(n), match.end(n), match.span(n), match.group(n), match[n])
+            for n in names
+        ],
+        "groups": match.groups(_UNMATCHED),
+        "groupdict": match.groupdict(_UNMATCHED),
+        "lastindex": match.lastindex,
+        "lastgroup": match.lastgroup,
+        "pos": match.pos,
+        "endpos": match.endpos,
+        "string": match.string,
+    }
 
 
 def check_inverted_categories(text: str, flags: int) -> ResultComparison:
@@ -23,14 +41,14 @@ def check_inverted_categories(text: str, flags: int) -> ResultComparison:
     post: _
     """
     return compare_results(
-        lambda t, f: groups(re.fullmatch(r"\W\S\D", t, f)), text, flags
+        lambda t, f: summarize_match(re.fullmatch(r"\W\S\D", t, f)), text, flags
     )
 
 
 def check_nongreedy(text: str, flags: int) -> ResultComparison:
     """post: _"""
     return compare_results(
-        lambda t, f: groups(re.match("a+?(a*?)a", t, f)), text, flags
+        lambda t, f: summarize_match(re.match("a+?(a*?)a", t, f)), text, flags
     )
 
 
@@ -44,14 +62,16 @@ def check_match_repr(text: str) -> ResultComparison:
 
 def check_match_with_sliced_string(text: str) -> ResultComparison:
     """post: _"""
-    return compare_results(lambda t: groups(re.match(r"^[ab]{2}\Z", t)), text[1:])
+    return compare_results(
+        lambda t: summarize_match(re.match(r"^[ab]{2}\Z", t)), text[1:]
+    )
 
 
 def check_match_with_offsets(text: str, start: int, end: int) -> ResultComparison:
     """post: _"""
-    # return compare_results(lambda t: groups(re.compile(r"a").match(t, start, end)), text)
+    # return compare_results(lambda t: summarize_match(re.compile(r"a").match(t, start, end)), text)
     return compare_results(
-        lambda t: groups(re.compile(r"(a*)(a*)").match(t, start, end)), text
+        lambda t: summarize_match(re.compile(r"(a*)(a*)").match(t, start, end)), text
     )
 
 
@@ -73,7 +93,9 @@ def check_findall_with_empty_matches(text: str, flags: int) -> ResultComparison:
 def check_finditer(text: str, flags: int) -> ResultComparison:
     """post: _"""
     return compare_results(
-        lambda t, f: list(map(groups, re.finditer("(^|a?)", t, f))), text, flags
+        lambda t, f: list(map(summarize_match, re.finditer("(^|a?)", t, f))),
+        text,
+        flags,
     )
 
 
@@ -81,14 +103,14 @@ def check_finditer_with_bounds(text: str, pos: int) -> ResultComparison:
     """post: _"""
     regex = re.compile("a?")
     return compare_results(
-        lambda *a: list(map(groups, regex.finditer(*a))), text, pos, pos * 2
+        lambda *a: list(map(summarize_match, regex.finditer(*a))), text, pos, pos * 2
     )
 
 
 def check_finditer_with_sliced_string(text: str) -> ResultComparison:
     """post: _"""
     return compare_results(
-        lambda t: list(map(groups, re.finditer("(a|bb)", t))), text[1:]
+        lambda t: list(map(summarize_match, re.finditer("(a|bb)", t))), text[1:]
     )
 
 
@@ -118,29 +140,37 @@ def check_re_split_with_capture(text: str, maxsplit: int) -> ResultComparison:
 
 def check_search(text: str, flags: int) -> ResultComparison:
     """post: _"""
-    return compare_results(lambda t, f: groups(re.search("aa", t, f)), text, flags)
+    return compare_results(
+        lambda t, f: summarize_match(re.search("aa", t, f)), text, flags
+    )
 
 
 def check_search_with_offset(text: str, pos: int) -> ResultComparison:
     """post: _"""
-    return compare_results(lambda *a: groups(re.compile("a").search(*a)), text, pos)
+    return compare_results(
+        lambda *a: summarize_match(re.compile("a").search(*a)), text, pos
+    )
 
 
 def check_search_with_bounds(text: str, pos: int, endpos: int) -> ResultComparison:
     """post: _"""
     return compare_results(
-        lambda *a: groups(re.compile("a").search(*a)), text, pos, endpos
+        lambda *a: summarize_match(re.compile("a").search(*a)), text, pos, endpos
     )
 
 
 def check_search_anchored_begin(text: str, flags: int) -> ResultComparison:
     """post: _"""
-    return compare_results(lambda t, f: groups(re.search("^a", t, f)), text, flags)
+    return compare_results(
+        lambda t, f: summarize_match(re.search("^a", t, f)), text, flags
+    )
 
 
 def check_search_anchored_end(text: str, flags: int) -> ResultComparison:
     """post: _"""
-    return compare_results(lambda t, f: groups(re.search("a$", t, f)), text, flags)
+    return compare_results(
+        lambda t, f: summarize_match(re.search("a$", t, f)), text, flags
+    )
 
 
 def check_subn(text: str, flags: int) -> ResultComparison:
@@ -150,44 +180,89 @@ def check_subn(text: str, flags: int) -> ResultComparison:
 
 def check_lookahead(text: str) -> ResultComparison:
     """post: _"""
-    return compare_results(lambda t: groups(re.match("a(?=b)", t)), text)
+    return compare_results(lambda t: summarize_match(re.match("a(?=b)", t)), text)
 
 
 def check_lookbehind(text: str) -> ResultComparison:
     """post: _"""
-    return compare_results(lambda t: groups(re.search("(?<=a)b", t)), text)
+    return compare_results(lambda t: summarize_match(re.search("(?<=a)b", t)), text)
 
 
 def check_negative_lookahead(text: str) -> ResultComparison:
     """post: _"""
-    return compare_results(lambda t: groups(re.match("a(?!b)", t)), text)
+    return compare_results(lambda t: summarize_match(re.match("a(?!b)", t)), text)
 
 
 def check_negative_lookbehind(text: str) -> ResultComparison:
     """post: _"""
-    return compare_results(lambda t: groups(re.search(".(?<!b)", t)), text)
+    return compare_results(lambda t: summarize_match(re.search(".(?<!b)", t)), text)
 
 
 def check_backreference(text: str) -> ResultComparison:
     """post: _"""
-    return compare_results(lambda t: groups(re.fullmatch(r"(ab?)\1", t)), text)
+    return compare_results(lambda t: summarize_match(re.fullmatch(r"(ab?)\1", t)), text)
 
 
 def check_backreference_in_repeat(text: str) -> ResultComparison:
     """post: _"""
-    return compare_results(lambda t: groups(re.match(r"(?:(a)|b)+\1", t)), text)
+    return compare_results(
+        lambda t: summarize_match(re.match(r"(?:(a)|b)+\1", t)), text
+    )
 
 
 def check_backreference_ignorecase(text: str) -> ResultComparison:
     """post: _"""
     return compare_results(
-        lambda t: groups(re.fullmatch(r"(a)\1", t, re.IGNORECASE)), text
+        lambda t: summarize_match(re.fullmatch(r"(a)\1", t, re.IGNORECASE)), text
     )
 
 
 def check_lookahead_group(text: str) -> ResultComparison:
     """post: _"""
-    return compare_results(lambda t: groups(re.match(r"(?=(ab))", t)), text)
+    return compare_results(lambda t: summarize_match(re.match(r"(?=(ab))", t)), text)
+
+
+def check_optional_named_groups(text: str) -> ResultComparison:
+    """post: _"""
+    return compare_results(
+        lambda t: summarize_match(re.search("(?P<x>a)?(?P<y>b)", t)), text
+    )
+
+
+def check_alternation_groups(text: str) -> ResultComparison:
+    """post: _"""
+    return compare_results(
+        lambda t: summarize_match(re.search("(a)|(?P<b>b)", t)), text
+    )
+
+
+def check_group_in_repeat(text: str) -> ResultComparison:
+    """post: _"""
+    return compare_results(lambda t: summarize_match(re.match("(?:(a)|b)+", t)), text)
+
+
+def check_nested_groups(text: str) -> ResultComparison:
+    """post: _"""
+    return compare_results(
+        lambda t: summarize_match(re.search("(?P<outer>a(b)?)(c)?", t)), text
+    )
+
+
+def check_expand(text: str) -> ResultComparison:
+    """post: _"""
+    return compare_results(
+        lambda t: (lambda m: m and m.expand(r"[\2|\g<x>|\g<0>]"))(
+            re.search("(?P<x>a)?(b)", t)
+        ),
+        text,
+    )
+
+
+def check_sub_with_empty_matches(text: str, count: int) -> ResultComparison:
+    """post: _"""
+    return compare_results(
+        lambda t, c: re.subn("a*", r"[\g<0>]", t, count=c), text, count
+    )
 
 
 # Bytes-based regexes
@@ -205,7 +280,7 @@ def check_findall_bytes(text: bytes, flags: int) -> ResultComparison:
 
 def check_backreference_bytes(text: bytes) -> ResultComparison:
     """post: _"""
-    return compare_results(lambda t: groups(re.fullmatch(rb"(ab)\1", t)), text)
+    return compare_results(lambda t: summarize_match(re.fullmatch(rb"(ab)\1", t)), text)
 
 
 # This is the only real test definition.

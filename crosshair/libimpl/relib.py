@@ -240,8 +240,9 @@ def _traced_binop(a, op, b):
 
 
 class _MatchPart:
-    def __init__(self, groups: List[Optional[Span]]):
+    def __init__(self, groups: List[Optional[Span]], last_closed: Optional[int] = None):
         self._groups = groups
+        self._last_closed = last_closed
 
     def _fullspan(self) -> Span:
         span = self._groups[0]
@@ -282,7 +283,10 @@ class _MatchPart:
         my_start = self._fullspan()[0]
         suffix_end = suffix_match._fullspan()[1]
         groups[0] = (my_start, suffix_end)
-        return _MatchPart(groups)
+        last_closed = suffix_match._last_closed
+        if last_closed is None:
+            last_closed = self._last_closed
+        return _MatchPart(groups, last_closed)
 
     def start(self, group=0):
         return self._groups[group][0]
@@ -302,48 +306,38 @@ class _MatchPart:
         return captures
 
 
-_BACKREF_RE_SOURCE = rb"""
-    (?P<prefix> .*?)
-    \\
-    (?:
-        # Note that earlier matches are preferred in regex unions like this:
-            (?P<num>        [1-9][0-9]? )    |
-        g\< (?P<namednum>  \s*\+?\d+\s* ) \> |
-        g\< (?P<named>              \w+ ) \> |
-        g\< (?P<namedother>          .* ) \>
-    )
-    (?P<suffix> .*)
-"""
-_BACKREF_BYTES_RE = re.compile(_BACKREF_RE_SOURCE, re.VERBOSE | re.MULTILINE)
-_BACKREF_STR_RE = re.compile(
-    str(_BACKREF_RE_SOURCE, "ascii"), re.VERBOSE | re.MULTILINE
-)
+def _parse_template(
+    template: Union[str, bytes], pattern: re.Pattern
+) -> List[Union[str, bytes, int]]:
+    """Split an `expand()` template into literal parts and group numbers."""
+    parsed = re_parser.parse_template(template, pattern)
+    if isinstance(parsed, tuple):  # Python < 3.12
+        group_positions, parts = parsed
+        parts = list(parts)
+        for position, group_number in group_positions:
+            parts[position] = group_number
+        return [part for part in parts if part is not None]
+    return parsed
 
 
 class _Match(_MatchPart):
-    def __init__(self, groups, pos, endpos, regex, orig_str):
+    def __init__(self, groups, pos, endpos, regex, orig_str, last_closed):
         # fill None in unmatched groups:
         while len(groups) < regex.groups + 1:
             groups.append(None)
-        super().__init__(groups)
+        super().__init__(groups, last_closed)
         self.pos = pos
-        if endpos is None:
-            with ResumedTracing():
-                self.endpos = len(orig_str)
-        else:
-            self.endpos = endpos
+        self.endpos = endpos
         self.re = regex
         self.string = orig_str
+        self.lastindex = last_closed
+        self.lastgroup = None
+        for name, num in regex.groupindex.items():
+            if num == last_closed:
+                self.lastgroup = name
 
-        # Compute lastindex & lastgroup:
-        self.lastindex, self.lastgroup = None, None
-        _idx_to_name = {num: name for (name, num) in regex.groupindex.items()}
-        for idx, grp in enumerate(groups):
-            if grp is None:
-                continue
-            self.lastindex = idx
-            if idx in _idx_to_name:
-                self.lastgroup = _idx_to_name[idx]
+    def __ch_pytype__(self):
+        return re.Match
 
     def __ch_deep_realize__(self, memo):
         # We cannot manually create realistic Match instances.
@@ -354,26 +348,43 @@ class _Match(_MatchPart):
             realize(self.endpos),
             deep_realize(self.re, memo),
             realize(self.string),
+            self.lastindex,
         )
 
     def __getitem__(self, idx):
         return self.group(idx)
 
+    def _group_index(self, group: Union[int, str]) -> int:
+        group = realize(group)
+        if isinstance(group, str):
+            if group in self.re.groupindex:
+                return self.re.groupindex[group]
+        elif isinstance(group, int) and 0 <= group < len(self._groups):
+            return group
+        raise IndexError("no such group")
+
+    def span(self, group=0):
+        span = self._groups[self._group_index(group)]
+        return (-1, -1) if span is None else span
+
+    def start(self, group=0):
+        return self.span(group)[0]
+
+    def end(self, group=0):
+        return self.span(group)[1]
+
     def expand(self, template):
-        backref_re = _BACKREF_STR_RE if isinstance(template, str) else _BACKREF_BYTES_RE
         with NoTracing():
-            template = realize(template)  # Usually this is a literal string
-            match = backref_re.fullmatch(template)
-            if match is None:
-                return template
-            prefix, num, namednum, named, _, suffix = match.groups()
-        if num or namednum:
-            replacement = self.group(int(num or namednum))
-        elif named:
-            replacement = self.group(named)
-        else:
-            raise re.error
-        return prefix + replacement + self.expand(suffix)
+            parts = _parse_template(realize(template), self.re)
+        empty = template[:0]
+        pieces = []
+        for part in parts:
+            if isinstance(part, int):
+                value = self.group(part)
+                pieces.append(empty if value is None else value)
+            else:
+                pieces.append(part)
+        return empty.join(pieces)
 
     def group(
         self, *nums: Union[int, str]
@@ -382,9 +393,7 @@ class _Match(_MatchPart):
             nums = (0,)
         ret: List[Optional[str]] = []
         for num in nums:
-            if isinstance(num, str):
-                num = self.re.groupindex[num]
-            group = self._groups[num]
+            group = self._groups[self._group_index(num)]
             if group is None:
                 ret.append(None)
             else:
@@ -690,7 +699,9 @@ def _internal_match_patterns(
             return None
         if matched is None:
             return continue_matching(_MatchPart([(offset, offset)]), captures)
-        lookaround = _MatchPart([(offset, offset), *matched._groups[1:]])
+        lookaround = _MatchPart(
+            [(offset, offset), *matched._groups[1:]], matched._last_closed
+        )
         return continue_matching(lookaround, matched.captures_over(captures))
     elif op is SUBPATTERN:
         groupnum, _a, _b, subpatterns = arg
@@ -706,7 +717,7 @@ def _internal_match_patterns(
         )
     elif op is _END_GROUP_MARKER:
         group_num, begin = arg
-        group = _MatchPart([(offset, offset)] + [None] * group_num)
+        group = _MatchPart([(offset, offset)] + [None] * group_num, group_num)
         group._groups[group_num] = (begin, offset)
         return continue_matching(group, group.captures_over(captures))
     elif op is GROUPREF:
@@ -747,25 +758,27 @@ def _match_pattern(
     allow_empty=True,
     ord=ord,
     chr=chr,
+    start: Optional[int] = None,
 ) -> Optional[_Match]:
+    """
+    Match `compiled_regex` at `start` (default: `pos`) within `orig_str`.
+
+    `pos` and `endpos` are clamped like `re` does and reported on the match.
+    """
     if subpattern is None:
         subpattern = cast(List, parse(compiled_regex.pattern, compiled_regex.flags))
     with ResumedTracing():
-        if pos < 0:
-            pos = 0
-        if endpos is None:
-            trimmed_str = orig_str
-        else:
-            if endpos < 0:
-                endpos = 0
-            trimmed_str = orig_str[:endpos]
-            if pos > endpos and endpos < len(orig_str):
-                return None
+        trimmed_str = orig_str if endpos is None else orig_str[:endpos]
+        pos, endpos = _clamp_bounds(pos, endpos, len(orig_str))
+        if start is None:
+            start = pos
+        if start > 0 and start > endpos:
+            return None
     matchpart = _internal_match_patterns(
         subpattern,
         compiled_regex.flags,
         trimmed_str,
-        pos,
+        start,
         {},
         allow_empty,
         ord=ord,
@@ -778,7 +791,23 @@ def _match_pattern(
         with ResumedTracing():
             orig_len = len(orig_str)
         matchpart._clamp_all_spans(0, orig_len)
-    return _Match(matchpart._groups, pos, endpos, compiled_regex, orig_str)
+    return _Match(
+        matchpart._groups,
+        pos,
+        endpos,
+        compiled_regex,
+        orig_str,
+        matchpart._last_closed,
+    )
+
+
+def _clamp_bounds(pos: int, endpos: Optional[int], length: int) -> Tuple[int, int]:
+    """Clamp `pos` and `endpos` into ``[0, length]``, as `re` does."""
+    pos = max(pos, 0)
+    if pos > 0:
+        pos = min(pos, length)
+    endpos = length if endpos is None else min(max(endpos, 0), length)
+    return pos, endpos
 
 
 def _compile(*a):
@@ -808,17 +837,25 @@ def _finditer_symbolic(
     patt: re.Pattern, string: AnySymbolicStr, pos: int, endpos: int, chr=chr, ord=ord
 ) -> Iterable[_Match]:
     last_match_was_empty = False
+    start = pos
     while True:
         with NoTracing():
-            if pos > endpos:
+            if start > endpos:
                 break
             allow_empty = not last_match_was_empty
             match = _match_pattern(
-                patt, string, pos, endpos, allow_empty=allow_empty, chr=chr, ord=ord
+                patt,
+                string,
+                pos,
+                endpos,
+                allow_empty=allow_empty,
+                chr=chr,
+                ord=ord,
+                start=start,
             )
             last_match_was_empty = False
             if not match:
-                pos += 1
+                start += 1
                 continue
         yield match
         with NoTracing():
@@ -827,7 +864,7 @@ def _finditer_symbolic(
                     raise CrossHairInternal("Unexpected empty match")
                 last_match_was_empty = True
             else:
-                pos = match.end()
+                start = match.end()
 
 
 def _finditer(
@@ -845,7 +882,7 @@ def _finditer(
     strlen = len(string)
     with NoTracing():
         if isinstance(string, AnySymbolicStr):
-            pos, endpos, _ = slice(pos, endpos, 1).indices(realize(strlen))
+            pos, endpos = _clamp_bounds(pos, endpos, realize(strlen))
             with ResumedTracing():
                 try:
                     yield from _finditer_symbolic(
@@ -929,13 +966,14 @@ def _search(
     mylen = string.__len__()
     with NoTracing():
         if isinstance(string, (AnySymbolicStr, BytesLike)):
-            pos, endpos, _ = slice(pos, endpos, 1).indices(realize(mylen))
+            pos, endpos = _clamp_bounds(pos, endpos, realize(mylen))
             try:
-                while pos < endpos:
-                    match = _match_pattern(self, string, pos, endpos, chr=chr, ord=ord)
+                for start in range(pos, endpos + 1):
+                    match = _match_pattern(
+                        self, string, pos, endpos, chr=chr, ord=ord, start=start
+                    )
                     if match:
                         return match
-                    pos += 1
                 return None
             except ReUnhandled as e:
                 debug("Unsupported symbolic regex", self.pattern, e)
@@ -969,18 +1007,18 @@ def _subn(
     _check_str_or_bytes(self, string)
     if not isinstance(count, int):
         raise TypeError
-    match = self.search(string)
-    if match is None:
-        return (string, 0)
-    result_prefix = string[: match.start()] + replfn(match)
-    if count == 1:
-        return (result_prefix + string[match.end() :], 1)
-    if match.end() == match.start():
-        remaining = string[match.end() + 1 :]
-    else:
-        remaining = string[match.end() :]
-    result_suffix, suffix_replacements = _subn(self, repl, remaining, count - 1)
-    return (result_prefix + result_suffix, suffix_replacements + 1)
+    pieces = []
+    replacements = 0
+    unreplaced_start = 0
+    for match in self.finditer(string):
+        if count != 0 and replacements >= count:
+            break
+        pieces.append(string[unreplaced_start : match.start()])
+        pieces.append(replfn(match))
+        unreplaced_start = match.end()
+        replacements += 1
+    pieces.append(string[unreplaced_start:])
+    return (string[:0].join(pieces), replacements)
 
 
 # A few concrete patterns tried first (forked over) to curate the path tree
