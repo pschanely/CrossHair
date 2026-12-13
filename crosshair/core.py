@@ -323,8 +323,6 @@ def normalize_pytype(typ: Type) -> Type:
         return object
     if typ is Any:
         return object
-    if typ is Type:
-        return type
     return typ
 
 
@@ -835,7 +833,7 @@ def proxy_for_type(
         if allow_subtypes and typ is not object:
             chosen = choose_type(space, typ, varname)
             if chosen is None:
-                raise CrosshairUnsupported(f"no concrete subtype of {typ!r}")
+                raise IgnoreAttempt(f"no concrete subtype of {typ!r}")
             typ = chosen
         return proxy_for_class(typ, varname)
 
@@ -900,18 +898,8 @@ def gen_args(sig: inspect.Signature) -> inspect.BoundArguments:
         value: object
         try:
             value = proxy_maker(typ, smt_name, allow_subtypes)
-        except CrosshairUnsupported as exc:
-            raise CrosshairUnsupported(f'cannot create "{param.name}": {exc}') from exc
-        except NotDeterministic:
-            raise
-        except Exception as exc:
-            debug(
-                "Root-cause argument creation traceback:",
-                ch_stack(currently_handling=exc),
-            )
-            raise CrosshairUnsupported(
-                f'cannot create "{param.name}" as {typ!r}: {name_of_type(type(exc))}: {exc}'
-            ) from exc
+        except (CrosshairUnsupported, IgnoreAttempt) as exc:
+            raise type(exc)(f'cannot create "{param.name}": {exc}') from exc
         if param.kind == inspect.Parameter.VAR_KEYWORD:
             # Using ** on a dict requires concrete string keys:
             value = {k.__str__(): v for (k, v) in cast(dict, value).items()}
@@ -1447,14 +1435,14 @@ def analyze_calltree(
     )
 
     created_any_args = False
-    arg_creation_failure: Optional[CrosshairUnsupported] = None
+    arg_creation_failure: Optional[Exception] = None
 
     def gen_call_args() -> BoundArguments:
         nonlocal created_any_args, arg_creation_failure
         with enforced_conditions.enabled_enforcement():
             try:
                 args = gen_args(conditions.sig)
-            except CrosshairUnsupported as exc:
+            except (CrosshairUnsupported, IgnoreAttempt) as exc:
                 arg_creation_failure = exc
                 raise
         created_any_args = True
