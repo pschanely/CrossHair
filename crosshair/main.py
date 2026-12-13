@@ -613,7 +613,7 @@ def long_describe_message(
     elif state == MessageType.CANNOT_CONFIRM:
         intro = "I wasn't able to find a counterexample."
     elif message.state == MessageType.PRE_UNSAT:
-        intro = "I am having trouble finding any inputs that meet your preconditions."
+        intro = "I am having trouble finding any valid inputs."
     elif message.state == MessageType.POST_ERR:
         intro = "I got an error while checking your postcondition."
     elif message.state == MessageType.EXEC_ERR:

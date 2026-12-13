@@ -42,7 +42,7 @@ except ModuleNotFoundError:
     deal = None  # type: ignore
 
 from crosshair.auditwall import opened_auditwall
-from crosshair.fnutil import FunctionInfo, fn_globals, set_first_arg_type
+from crosshair.fnutil import FunctionInfo, bind_receiver, fn_globals
 from crosshair.options import AnalysisKind
 from crosshair.register_contract import get_contract
 from crosshair.tracers import NoTracing
@@ -493,11 +493,11 @@ class ConcreteConditionParser(ConditionParser):
                 if isinstance(descriptor, staticmethod):
                     revised_sig = super_method_conditions.sig
                 elif isinstance(descriptor, classmethod):
-                    revised_sig = set_first_arg_type(
-                        super_method_conditions.sig, Type[cls]
+                    revised_sig = bind_receiver(
+                        super_method_conditions.sig, Type[cls], cls
                     )
                 else:
-                    revised_sig = set_first_arg_type(super_method_conditions.sig, cls)
+                    revised_sig = bind_receiver(super_method_conditions.sig, cls, cls)
                 super_method_conditions = replace(
                     super_method_conditions, sig=revised_sig
                 )

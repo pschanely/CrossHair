@@ -30,6 +30,7 @@ from typing import (
     get_type_hints,
 )
 
+from crosshair.dynamic_typing import SELF_FORMS, realize
 from crosshair.util import (
     ErrorDuringImport,
     debug,
@@ -99,10 +100,21 @@ def resolve_signature(fn: Callable) -> Union[Signature, str]:
     return Signature(newparams, return_annotation=newreturn)
 
 
-def set_first_arg_type(sig: Signature, first_arg_type: object) -> Signature:
-    newparams = list(sig.parameters.values())
-    newparams[0] = newparams[0].replace(annotation=first_arg_type)
-    return Signature(newparams, return_annotation=sig.return_annotation)
+def bind_receiver(sig: Signature, receiver_type: object, self_type: type) -> Signature:
+    """
+    Annotate the first parameter as ``receiver_type``, and resolve ``Self`` in the
+    other annotations to ``self_type``.
+    """
+    bindings = {form: self_type for form in SELF_FORMS}
+    newparams = [
+        p.replace(annotation=realize(p.annotation, bindings))
+        for p in sig.parameters.values()
+    ]
+    if newparams:
+        newparams[0] = newparams[0].replace(annotation=receiver_type)
+    return Signature(
+        newparams, return_annotation=realize(sig.return_annotation, bindings)
+    )
 
 
 FUNCTIONINFO_DESCRIPTOR_TYPES = (FunctionType, staticmethod, classmethod, property)
@@ -159,7 +171,7 @@ class FunctionInfo:
             if isinstance(desc, FunctionType):
                 sig = self.get_sig(desc)
                 if sig:
-                    return (desc, set_first_arg_type(sig, ctx))
+                    return (desc, bind_receiver(sig, ctx, ctx))
             elif isinstance(desc, staticmethod):
                 sig = self.get_sig(desc.__func__)
                 if sig:
@@ -171,12 +183,12 @@ class FunctionInfo:
                         ctx_type = Type.__getitem__(ctx)
                     except TypeError:  # Raised by "Type[Generic]" etc
                         return None
-                    return (desc.__func__, set_first_arg_type(sig, ctx_type))
+                    return (desc.__func__, bind_receiver(sig, ctx_type, ctx))
             elif isinstance(desc, property):
                 if desc.fget and not desc.fset and not desc.fdel:
                     sig = self.get_sig(desc.fget)
                     if sig:
-                        return (desc.fget, set_first_arg_type(sig, ctx))
+                        return (desc.fget, bind_receiver(sig, ctx, ctx))
         # Cannot get a signature:
         return None
 

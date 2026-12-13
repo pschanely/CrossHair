@@ -649,7 +649,7 @@ def test_describe_message():
     opts = DEFAULT_OPTIONS.overlay(report_all=True, report_verbose=True)
     assert describe_message(msg, opts).split("\n") == [
         "traceback",
-        "\x1b[91mI am having trouble finding any inputs that meet your preconditions.\x1b[0m",
+        "\x1b[91mI am having trouble finding any valid inputs.\x1b[0m",
         "filename:1:",
         "",
         "unsat",
