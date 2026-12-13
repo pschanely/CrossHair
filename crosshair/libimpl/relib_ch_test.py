@@ -1,38 +1,10 @@
 import re
 import sys
-from typing import Optional
 
 import pytest  # type: ignore
 
 from crosshair.behavior_compare import ResultComparison, compare_results
-from crosshair.test_util import assert_comparisons_hold
-
-_UNMATCHED = "<unmatched>"
-
-
-def summarize_match(match: Optional[re.Match]) -> Optional[dict]:
-    """Return everything observable about a match, by group number and name."""
-    if match is None:
-        return None
-    numbers = range(match.re.groups + 1)
-    names = sorted(match.re.groupindex)
-    return {
-        "by_number": [
-            (match.start(i), match.end(i), match.span(i), match.group(i), match[i])
-            for i in numbers
-        ],
-        "by_name": [
-            (match.start(n), match.end(n), match.span(n), match.group(n), match[n])
-            for n in names
-        ],
-        "groups": match.groups(_UNMATCHED),
-        "groupdict": match.groupdict(_UNMATCHED),
-        "lastindex": match.lastindex,
-        "lastgroup": match.lastgroup,
-        "pos": match.pos,
-        "endpos": match.endpos,
-        "string": match.string,
-    }
+from crosshair.test_util import assert_comparisons_hold, summarize_match
 
 
 def check_inverted_categories(text: str, flags: int) -> ResultComparison:
