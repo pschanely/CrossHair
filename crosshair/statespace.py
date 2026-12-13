@@ -68,7 +68,8 @@ class MessageType(enum.Enum):
     # attempted.
 
     PRE_UNSAT = "pre_unsat"
-    # No attempted execution path got past the precondition checks.
+    # No attempted execution path got past input creation and the precondition
+    # checks.
 
     POST_ERR = "post_err"
     # The postcondition raised an exception for some input.

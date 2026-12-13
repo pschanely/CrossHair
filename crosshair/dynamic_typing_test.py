@@ -1,18 +1,26 @@
 import collections
+import collections.abc
+import dataclasses
 import sys
 import typing
 from inspect import Parameter, Signature, signature
 from typing import (
     Annotated,
+    Any,
     Callable,
+    ClassVar,
     Dict,
+    Final,
     Generic,
     Iterable,
     List,
     Mapping,
+    NewType,
+    NoReturn,
     Optional,
     Sequence,
     Tuple,
+    Type,
     TypeVar,
     Union,
 )
@@ -22,10 +30,12 @@ import typing_extensions
 from typing_extensions import NotRequired, ReadOnly, TypedDict
 
 from crosshair.dynamic_typing import (
+    denoted_type,
     get_bindings_from_type_arguments,
     intersect_signatures,
     realize,
     unify,
+    unpacked_type,
 )
 from crosshair.options import AnalysisOptionSet
 from crosshair.statespace import CANNOT_CONFIRM
@@ -299,3 +309,81 @@ def test_intersect_signature_with_crosshair():
             assert _sig_bindable(intersection)
 
     check_states(check_intersect_signatures, CANNOT_CONFIRM)
+
+
+_UserId = NewType("_UserId", int)
+
+
+@pytest.mark.parametrize(
+    "annotation,expected",
+    [
+        (Annotated[int, "meta"], int),
+        (Final[int], int),
+        (ClassVar[int], int),
+        (typing_extensions.Required[int], int),
+        (NotRequired[int], int),
+        (ReadOnly[int], int),
+        (Annotated[NotRequired[int], "meta"], int),
+        (dataclasses.InitVar[int], int),
+        (_UserId, int),
+        (typing_extensions.LiteralString, str),
+        (typing_extensions.TypeGuard[int], bool),
+        (typing_extensions.TypeIs[int], bool),
+        (typing_extensions.Never, NoReturn),
+        (Type[Any], type),
+        (Type[Union[int, str]], Union[Type[int], Type[str]]),
+        (
+            Tuple[int, typing_extensions.Unpack[Tuple[str, bool]]],
+            Tuple[int, str, bool],
+        ),
+        (Tuple[typing_extensions.Unpack[Tuple[int, ...]]], Tuple[int, ...]),
+        (typing_extensions.TypeAliasType("IntList", List[int]), List[int]),
+        (List[Annotated[int, "meta"]], List[Annotated[int, "meta"]]),
+        (int, int),
+    ],
+)
+def test_denoted_type(annotation, expected):
+    assert denoted_type(annotation) == expected
+
+
+def test_denoted_type_keeps_variadic_tuple_after_other_elements():
+    mixed = Tuple[int, typing_extensions.Unpack[Tuple[str, ...]]]
+    assert denoted_type(mixed) == mixed
+
+
+def test_denoted_type_of_parameterized_type_alias():
+    Pair = typing_extensions.TypeAliasType("Pair", Tuple[_T, _T], type_params=(_T,))
+    assert denoted_type(Pair[int]) == tuple[int, int]
+
+
+def test_unpacked_type():
+    Ts = typing_extensions.TypeVarTuple("Ts")
+    assert unpacked_type(typing_extensions.Unpack[Tuple[int, str]]) == Tuple[int, str]
+    assert unpacked_type(typing_extensions.Unpack[Ts]) == Tuple[Any, ...]
+    assert unpacked_type(Tuple[int, str]) is None
+
+
+@pytest.mark.skipif(sys.version_info < (3, 10), reason="X | Y unions are 3.10+")
+def test_realize_pep604_union():
+    assert realize(List[_T] | None, {_T: int}) == Optional[list[int]]
+
+
+def test_realize_callable_with_ellipsis():
+    assert realize(Callable[..., _T], {_T: int}) == collections.abc.Callable[..., int]
+
+
+def test_unify_nested_newtype():
+    assert unify(List[_UserId], List[int])
+    assert not unify(List[_UserId], List[str])
+
+
+def test_unify_unresolved_forward_ref():
+    assert not unify(List["Unknown"], List[int])  # type: ignore # noqa: F821
+
+
+def test_unify_recursive_type_alias():
+    Tree = typing_extensions.TypeAliasType(
+        "Tree",
+        Union[int, List["Tree"]],  # type: ignore # noqa: F821
+    )
+    assert unify(Tree, Tree)

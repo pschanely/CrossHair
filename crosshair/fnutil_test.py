@@ -2,16 +2,17 @@ import builtins
 import inspect
 import sys
 from dataclasses import dataclass
-from typing import Generic
+from typing import Generic, List, Optional
 
 import pytest
+from typing_extensions import Self
 
 from crosshair.fnutil import (
     FunctionInfo,
+    bind_receiver,
     fn_globals,
     load_function_at_line,
     resolve_signature,
-    set_first_arg_type,
 )
 from crosshair.util import set_debug
 
@@ -37,10 +38,24 @@ def test_resolve_signature_c_function() -> None:
     assert sig == "No signature available"
 
 
-def test_set_first_arg_type() -> None:
+def test_bind_receiver() -> None:
     sig = inspect.signature(with_invalid_type_annotation)
-    typed_sig = set_first_arg_type(sig, int)
+    typed_sig = bind_receiver(sig, int, int)
     assert typed_sig.parameters["x"].annotation == int
+
+
+def test_bind_receiver_resolves_self() -> None:
+    class Node:
+        def link(self, other: "Optional[Self]", rest: "List[Self]") -> "Self":
+            return self
+
+    sig = resolve_signature(Node.link)
+    assert isinstance(sig, inspect.Signature)
+    bound = bind_receiver(sig, Node, Node)
+    assert bound.parameters["self"].annotation is Node
+    assert bound.parameters["other"].annotation == Optional[Node]
+    assert bound.parameters["rest"].annotation == list[Node]
+    assert bound.return_annotation is Node
 
 
 def toplevelfn():

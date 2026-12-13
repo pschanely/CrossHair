@@ -11,6 +11,7 @@ import time
 from typing import *
 
 import pytest  # type: ignore
+import typing_extensions
 
 import crosshair
 from crosshair import core_and_libs, type_repo
@@ -36,6 +37,7 @@ from crosshair.libimpl.builtinslib import (
     LazyIntSymbolicStr,
     ModelingDirector,
     RealBasedSymbolicFloat,
+    SymbolicBool,
     SymbolicInt,
 )
 from crosshair.options import DEFAULT_OPTIONS, AnalysisOptionSet
@@ -1072,6 +1074,128 @@ def test_type_statement_of_annotated() -> None:
     with standalone_statespace:
         x = proxy_for_type(env["Positive"], "x")
     assert isinstance(x, SymbolicInt)
+
+
+@pytest.mark.parametrize(
+    "annotation,symbolic_type",
+    [
+        (typing_extensions.LiteralString, LazyIntSymbolicStr),
+        (typing_extensions.TypeGuard[str], SymbolicBool),
+        (dataclasses.InitVar[int], SymbolicInt),
+        (Final[int], SymbolicInt),
+    ],
+)
+def test_special_form_parameter(annotation, symbolic_type) -> None:
+    with standalone_statespace:
+        x = proxy_for_type(annotation, "x")
+    assert isinstance(x, symbolic_type)
+
+
+_UserId = NewType("_UserId", int)
+
+
+def test_newtype_in_container() -> None:
+    def f(ids: List[_UserId]) -> int:
+        """
+        post: _ != 7
+        """
+        return ids[-1] if ids else 0
+
+    check_states(f, POST_FAIL)
+
+
+class _Tally:
+    def __init__(self, count: int):
+        self.count = count
+
+    def plus(self, other: typing_extensions.Self) -> int:
+        """
+        post: _ != 7
+        """
+        return self.count + other.count
+
+
+def test_self_parameter() -> None:
+    actual, expected = check_messages(
+        analyze_class(_Tally), state=MessageType.POST_FAIL
+    )
+    assert actual == expected
+
+
+def test_dataclass_with_initvar() -> None:
+    @dataclasses.dataclass
+    class Scaled:
+        value: int
+        scale: dataclasses.InitVar[int]
+
+        def __post_init__(self, scale: int) -> None:
+            self.value *= scale
+
+    def f(s: Scaled) -> int:
+        """
+        post: _ != 6
+        """
+        return s.value
+
+    check_states(f, POST_FAIL)
+
+
+class _Options(TypedDict):
+    retries: int
+
+
+def test_unpacked_typeddict_kwargs() -> None:
+    def f(**kwargs: typing_extensions.Unpack[_Options]) -> int:
+        """
+        post: _ != 3
+        """
+        return kwargs["retries"]
+
+    check_states(f, POST_FAIL)
+
+
+def test_unpacked_tuple_varargs() -> None:
+    def f(*args: typing_extensions.Unpack[Tuple[int, str]]) -> int:
+        """
+        post: _ != 3
+        """
+        return args[0] + len(args[1])
+
+    check_states(f, POST_FAIL)
+
+
+class _Shape(abc.ABC):
+    @abc.abstractmethod
+    def area(self) -> float: ...
+
+
+def test_unsupported_parameter_is_reported() -> None:
+    def f(y: int, shape: _Shape) -> float:
+        """
+        post: True
+        """
+        return shape.area()
+
+    messages = run_checkables(analyze_function(f))
+    assert [(m.state, m.message) for m in messages] == [
+        (
+            MessageType.PRE_UNSAT,
+            'Unable to create inputs (cannot create "shape": no concrete subtype'
+            f" of {_Shape!r}).",
+        )
+    ]
+
+
+def test_unsupported_parameter_is_reported_instead_of_preconditions() -> None:
+    def f(shape: _Shape) -> float:
+        """
+        pre: shape.area() > 0
+        post: True
+        """
+        return shape.area()
+
+    messages = run_checkables(analyze_function(f))
+    assert [m.message[:24] for m in messages] == ["Unable to create inputs "]
 
 
 def test_container_typevar() -> None:

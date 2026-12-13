@@ -75,6 +75,7 @@ from crosshair.enforce import (
 )
 from crosshair.fnutil import (
     FunctionInfo,
+    bind_receiver,
     get_top_level_classes_and_functions,
     resolve_signature,
 )
@@ -135,14 +136,6 @@ from crosshair.util import (
     type_args_of,
     warn,
 )
-
-if sys.version_info >= (3, 12):
-    from typing import TypeAliasType
-
-    TypeAliasTypes = (TypeAliasType,)
-else:
-    TypeAliasTypes = ()
-
 
 _MISSING = object()
 
@@ -314,25 +307,24 @@ def deep_realize(value: _T, memo: Optional[Dict] = None) -> _T:
 
 
 def normalize_pytype(typ: Type) -> Type:
+    """
+    The type of the values that ``typ`` describes, with its outermost layer resolved.
+
+    Extends ``dynamic_typing.denoted_type``: a type variable becomes its bound (or
+    ``object``), and ``Any`` becomes ``object``.
+    """
+    typ = dynamic_typing.denoted_type(typ)
     if typing_inspect.is_typevar(typ):
-        # we treat type vars in the most general way possible (the bound, or as 'object')
         bound = typing_inspect.get_bound(typ)
         if bound is not None:
             return normalize_pytype(bound)
-        constraints = typing_inspect.get_constraints(typ)
-        if constraints:
-            raise CrosshairUnsupported
-            # TODO: not easy; interpreting as a Union allows the type to be
-            # instantiated differently in different places. So, this doesn't work:
-            # return Union.__getitem__(tuple(map(normalize_pytype, constraints)))
+        if typing_inspect.get_constraints(typ):
+            raise CrosshairUnsupported(f"constrained type variable {typ}")
         return object
     if typ is Any:
-        # The distinction between any and object is for type checking, crosshair treats them the same
         return object
     if typ is Type:
         return type
-    if typing.get_origin(typ) is typing.Annotated:
-        return normalize_pytype(typ.__origin__)
     return typ
 
 
@@ -570,7 +562,9 @@ def get_constructor_signature(cls: Type) -> Optional[inspect.Signature]:
             applicable_sigs.append(sig)
     # strip first argument ("self" or "cls")
     applicable_sigs = [
-        sig.replace(parameters=list(sig.parameters.values())[1:])
+        sig.replace(
+            parameters=list(bind_receiver(sig, cls, cls).parameters.values())[1:]
+        )
         for sig in applicable_sigs
     ]
     if len(applicable_sigs) == 0:
@@ -581,11 +575,9 @@ def get_constructor_signature(cls: Type) -> Optional[inspect.Signature]:
 
 
 def proxy_for_class(typ: Type[_T], varname: str) -> _T:
-    # Unwrap parameterized generics (e.g. Container[int] → Container) so that
-    # type_hints_of_class and inspect-based helpers receive a plain class.
     cls = origin_of(typ)
     if not isinstance(cls, type):
-        cls = typ
+        raise CrosshairUnsupported(f"no symbolic support for {typ!r}")
     data_members = dynamic_typing.type_hints_of_class(cls)
 
     if typing_extensions.is_typeddict(cls):
@@ -823,12 +815,6 @@ def proxy_for_type(
         typ = normalize_pytype(typ)
         origin = origin_of(typ)
         type_args = type_args_of(typ)
-        while isinstance(origin, TypeAliasTypes):
-            type_var_bindings = dict(zip(origin.__type_params__, type_args))
-            unified = dynamic_typing.realize(origin.__value__, type_var_bindings)
-            return proxy_for_type(
-                unified, varname, allow_subtypes, allow_premature_realization
-            )
 
         # special cases
         if isinstance(typ, type) and issubclass(typ, enum.Enum):
@@ -846,17 +832,11 @@ def proxy_for_type(
                 space, typ, varname, allow_premature_realization
             )
             return proxy_factory(recursive_proxy_factory, *type_args)
-        if hasattr(typ, "__supertype__") and typing_inspect.is_new_type(typ):
-            return proxy_for_type(
-                typ.__supertype__,  # type: ignore
-                varname,
-                allow_subtypes,
-                allow_premature_realization,
-            )
         if allow_subtypes and typ is not object:
-            typ = choose_type(space, typ, varname)
-            if typ is None:  # (happens if typ and all subtypes are abstract)
-                raise IgnoreAttempt
+            chosen = choose_type(space, typ, varname)
+            if chosen is None:
+                raise CrosshairUnsupported(f"no concrete subtype of {typ!r}")
+            typ = chosen
         return proxy_for_class(typ, varname)
 
 
@@ -882,6 +862,20 @@ def proxy_for_one_of(values: Sequence[object], varname: str) -> object:
 _ARG_GENERATION_RENAMES: Dict[str, Callable] = {}
 
 
+def type_to_generate_for(param: inspect.Parameter) -> object:
+    """The type of the value that binds to ``param`` in a call."""
+    annotation = (
+        Any if param.annotation is inspect.Parameter.empty else param.annotation
+    )
+    if param.kind == inspect.Parameter.VAR_POSITIONAL:
+        unpacked = dynamic_typing.unpacked_type(annotation)
+        return List[annotation] if unpacked is None else unpacked  # type: ignore
+    if param.kind == inspect.Parameter.VAR_KEYWORD:
+        unpacked = dynamic_typing.unpacked_type(annotation)
+        return Dict[str, annotation] if unpacked is None else unpacked  # type: ignore
+    return annotation
+
+
 def gen_args(sig: inspect.Signature) -> inspect.BoundArguments:
     if is_tracing():
         raise CrossHairInternal
@@ -889,7 +883,6 @@ def gen_args(sig: inspect.Signature) -> inspect.BoundArguments:
     space = context_statespace()
     for param in sig.parameters.values():
         smt_name = param.name + space.uniq()
-        allow_subtypes = True
 
         # For each argument, we call a special version of `proxy_for_type` that
         # includes the argument name in the function name.
@@ -900,32 +893,28 @@ def gen_args(sig: inspect.Signature) -> inspect.BoundArguments:
             proxy_maker = renamed_function(proxy_for_type, "proxy_arg_" + param.name)  # type: ignore
             _ARG_GENERATION_RENAMES[param.name] = proxy_maker
 
-        has_annotation = param.annotation != inspect.Parameter.empty
+        # Object parameters can be any valid subtype iff they are not the
+        # class under test ("self").
+        allow_subtypes = param.name != "self"
+        typ = type_to_generate_for(param)
         value: object
-        if param.kind == inspect.Parameter.VAR_POSITIONAL:
-            if has_annotation:
-                varargs_type = List[param.annotation]  # type: ignore
-                value = proxy_maker(varargs_type, smt_name, allow_subtypes)
-            else:
-                value = proxy_maker(List[Any], smt_name, allow_subtypes)
-        elif param.kind == inspect.Parameter.VAR_KEYWORD:
-            if has_annotation:
-                varargs_type = Dict[str, param.annotation]  # type: ignore
-                value = cast(dict, proxy_maker(varargs_type, smt_name, allow_subtypes))
-                # Using ** on a dict requires concrete string keys. Force
-                # instiantiation of keys here:
-                value = {k.__str__(): v for (k, v) in value.items()}
-            else:
-                value = proxy_maker(Dict[str, Any], smt_name, allow_subtypes)
-        else:
-            is_self = param.name == "self"
-            # Object parameters can be any valid subtype iff they are not the
-            # class under test ("self").
-            allow_subtypes = not is_self
-            if has_annotation:
-                value = proxy_maker(param.annotation, smt_name, allow_subtypes)
-            else:
-                value = proxy_maker(cast(type, Any), smt_name, allow_subtypes)
+        try:
+            value = proxy_maker(typ, smt_name, allow_subtypes)
+        except CrosshairUnsupported as exc:
+            raise CrosshairUnsupported(f'cannot create "{param.name}": {exc}') from exc
+        except NotDeterministic:
+            raise
+        except Exception as exc:
+            debug(
+                "Root-cause argument creation traceback:",
+                ch_stack(currently_handling=exc),
+            )
+            raise CrosshairUnsupported(
+                f'cannot create "{param.name}" as {typ!r}: {name_of_type(type(exc))}: {exc}'
+            ) from exc
+        if param.kind == inspect.Parameter.VAR_KEYWORD:
+            # Using ** on a dict requires concrete string keys:
+            value = {k.__str__(): v for (k, v) in cast(dict, value).items()}
         if in_debug():
             debug(
                 "created proxy for",
@@ -1457,9 +1446,19 @@ def analyze_calltree(
         interceptor=short_circuit.make_interceptor,
     )
 
+    created_any_args = False
+    arg_creation_failure: Optional[CrosshairUnsupported] = None
+
     def gen_call_args() -> BoundArguments:
+        nonlocal created_any_args, arg_creation_failure
         with enforced_conditions.enabled_enforcement():
-            return gen_args(conditions.sig)
+            try:
+                args = gen_args(conditions.sig)
+            except CrosshairUnsupported as exc:
+                arg_creation_failure = exc
+                raise
+        created_any_args = True
+        return args
 
     def report_nondeterminism(exc: NotDeterministic) -> PathOutcome[CallAnalysis]:
         # TODO: Improve nondeterminism helpfulness
@@ -1531,7 +1530,20 @@ def analyze_calltree(
         )
     if top_analysis.verification_status is None:
         top_analysis.verification_status = VerificationStatus.UNKNOWN
-    if failing_precondition:
+    if not created_any_args and arg_creation_failure is not None:
+        msg_gen = MessageGenerator(conditions.src_fn)
+        all_messages.append(
+            AnalysisMessage(
+                MessageType.PRE_UNSAT,
+                f"Unable to create inputs ({arg_creation_failure}).",
+                msg_gen.filename,
+                msg_gen.start_lineno,
+                0,
+                "",
+            )
+        )
+        top_analysis = CallAnalysis(VerificationStatus.REFUTED)
+    elif failing_precondition:
         assert num_confirmed_paths == 0
         message = f"Unable to meet precondition"
         if failing_precondition_reason:

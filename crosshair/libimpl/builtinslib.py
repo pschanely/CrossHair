@@ -25,7 +25,6 @@ from typing import (
     BinaryIO,
     Callable,
     Dict,
-    Final,
     FrozenSet,
     Hashable,
     Iterable,
@@ -6003,8 +6002,6 @@ def make_registrations():
     if typing_extensions.Literal is not typing.Literal:
         register_type(typing_extensions.Literal, make_literal_choice)
     register_type(Union, make_union_choice)
-
-    register_type(Final, lambda p, t: p(t))
 
     # Types modeled in the SMT solver:
 

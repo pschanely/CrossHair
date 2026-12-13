@@ -1,4 +1,5 @@
 import collections.abc
+import dataclasses
 import typing
 from inspect import Parameter, Signature
 from itertools import zip_longest
@@ -12,6 +13,7 @@ from typing import (
     Sequence,
     Tuple,
     Type,
+    Union,
 )
 
 import typing_extensions
@@ -19,7 +21,122 @@ import typing_inspect  # type: ignore
 
 from crosshair.util import IdKeyedDict, debug  # type: ignore
 
-_LITERAL_FORMS = (typing.Literal, typing_extensions.Literal)
+
+def _forms(*names: str) -> Tuple[Any, ...]:
+    found: List[Any] = []
+    for name in names:
+        for module in (typing, typing_extensions):
+            form = getattr(module, name, None)
+            if form is not None and not any(form is f for f in found):
+                found.append(form)
+    return tuple(found)
+
+
+def _is_one_of(obj: object, forms: Tuple[object, ...]) -> bool:
+    return any(obj is form for form in forms)
+
+
+_LITERAL_FORMS = _forms("Literal")
+_QUALIFIER_FORMS = _forms(
+    "Annotated", "Final", "ClassVar", "Required", "NotRequired", "ReadOnly"
+)
+_BOOL_FORMS = _forms("TypeGuard", "TypeIs")
+_LITERAL_STRING_FORMS = _forms("LiteralString")
+_NEVER_FORMS = _forms("Never")
+_UNPACK_FORMS = _forms("Unpack")
+_TYPE_ALIAS_TYPES = tuple(t for t in _forms("TypeAliasType") if isinstance(t, type))
+_TYPE_VAR_TUPLE_TYPES = tuple(t for t in _forms("TypeVarTuple") if isinstance(t, type))
+SELF_FORMS = _forms("Self")
+
+
+def unpacked_type(annotation: Any) -> Optional[Any]:
+    """
+    The tuple type that ``*X`` or ``Unpack[X]`` unpacks, or None for other annotations.
+
+    An unpacked ``TypeVarTuple`` unpacks ``Tuple[Any, ...]``.
+    """
+    if getattr(annotation, "__unpacked__", False):
+        return tuple[typing_extensions.get_args(annotation)]  # type: ignore
+    if not _is_one_of(typing_extensions.get_origin(annotation), _UNPACK_FORMS):
+        return None
+    (inner,) = typing_extensions.get_args(annotation)
+    if isinstance(inner, _TYPE_VAR_TUPLE_TYPES):
+        return Tuple[Any, ...]
+    return inner
+
+
+def _flatten_tuple_args(args: Tuple[object, ...]) -> Optional[Tuple[object, ...]]:
+    flat: List[object] = []
+    for arg in args:
+        inner = unpacked_type(arg)
+        if inner is None:
+            flat.append(arg)
+            continue
+        if origin_of(inner) is not tuple:
+            return None
+        inner_args = typing_extensions.get_args(inner)
+        if len(inner_args) == 2 and inner_args[1] is ...:
+            if len(args) != 1:
+                return None
+            return inner_args
+        flat.extend(inner_args)
+    return tuple(flat)
+
+
+def _resolve_outer_layer(annotation: Any) -> object:
+    origin = typing_extensions.get_origin(annotation)
+    if _is_one_of(origin, _QUALIFIER_FORMS):
+        return typing_extensions.get_args(annotation)[0]
+    if _is_one_of(annotation, _QUALIFIER_FORMS):
+        return Any
+    if isinstance(annotation, dataclasses.InitVar):
+        return annotation.type
+    if isinstance(annotation, _TYPE_ALIAS_TYPES):
+        return annotation.__value__  # type: ignore
+    if isinstance(origin, _TYPE_ALIAS_TYPES):
+        type_params = origin.__type_params__  # type: ignore
+        args = typing_extensions.get_args(annotation)
+        return realize(origin.__value__, dict(zip(type_params, args)))  # type: ignore
+    if typing_inspect.is_new_type(annotation):
+        return annotation.__supertype__
+    if _is_one_of(origin, _BOOL_FORMS):
+        return bool
+    if _is_one_of(annotation, _LITERAL_STRING_FORMS):
+        return str
+    if _is_one_of(annotation, _NEVER_FORMS):
+        return typing.NoReturn
+    if origin is type:
+        args = typing_extensions.get_args(annotation)
+        if args == (Any,):
+            return type
+        if args and typing_inspect.is_union_type(args[0]):
+            members = typing_extensions.get_args(args[0])
+            return Union[tuple(Type[m] for m in members)]  # type: ignore
+    if origin is tuple:
+        args = typing_extensions.get_args(annotation)
+        flat_args = _flatten_tuple_args(args)
+        if flat_args is not None and flat_args != args:
+            return Tuple[flat_args]  # type: ignore
+    return annotation
+
+
+def denoted_type(annotation: Any) -> Any:
+    """
+    The type that an annotation denotes, with only its outermost layer resolved.
+
+    Removes qualifiers (``Annotated``, ``Final``, ``ClassVar``, ``InitVar``,
+    ``Required``, ``NotRequired``, ``ReadOnly``), expands aliases
+    (``TypeAliasType``, ``NewType``), and replaces special forms with plain types
+    (``LiteralString`` is ``str``, ``TypeGuard[...]`` is ``bool``, ``Never`` is
+    ``NoReturn``, ``type[A | B]`` is ``type[A] | type[B]``, and unpacked tuples
+    are flattened into their enclosing tuple).
+    Type arguments are not resolved.
+    """
+    seen: List[object] = []
+    while not any(annotation is s for s in seen):
+        seen.append(annotation)
+        annotation = _resolve_outer_layer(annotation)
+    return annotation
 
 
 def literal_values(typ: object) -> Optional[Tuple[object, ...]]:
@@ -134,6 +251,10 @@ def unify(
         bindings = collections.ChainMap()
     value_type = bindings.get(value_type, value_type)
     recv_type = bindings.get(recv_type, recv_type)
+    if value_type is recv_type and isinstance(value_type, _TYPE_ALIAS_TYPES):
+        return True
+    value_type = denoted_type(value_type)
+    recv_type = denoted_type(recv_type)
     if value_type == Any or recv_type == Any:
         return True
 
@@ -228,6 +349,8 @@ def unify(
                 return True
             value_type = tuple
 
+    if not (isinstance(vorigin, type) and isinstance(rorigin, type)):
+        return False
     if issubclass(vorigin, rorigin):
 
         def arg_getter(typ):
@@ -276,22 +399,30 @@ def get_bindings_from_type_arguments(pytype: Type) -> Mapping[object, type]:
 
 
 def realize(pytype: Type, bindings: Mapping[object, type]) -> object:
-    if typing_inspect.is_typevar(pytype):
-        return bindings.get(pytype, pytype)
+    """Substitute the keys of ``bindings`` (usually type variables) in ``pytype``."""
+    try:
+        if pytype in bindings:
+            return bindings[pytype]
+    except TypeError:  # unhashable
+        pass
     if not hasattr(pytype, "__args__"):
         return pytype
     if typing.get_origin(pytype) is typing.Annotated:
         realized = realize(pytype.__origin__, bindings)
         return typing.Annotated[(realized, *pytype.__metadata__)]
-    newargs: List = []
-    for arg in pytype.__args__:  # type: ignore
-        newargs.append(realize(arg, bindings))
+    args = pytype.__args__  # type: ignore
+    newargs: List = [realize(arg, bindings) for arg in args]
+    if all(new is old for new, old in zip(newargs, args)):
+        return pytype
+    if typing_inspect.is_union_type(pytype):
+        return Union[tuple(newargs)]  # type: ignore
     pytype_origin = origin_of(pytype)
     if pytype_origin in (
         collections.abc.Callable,
         typing.Callable,
     ):  # Callable args get flattened
-        newargs = [newargs[:-1], newargs[-1]]
+        params = newargs[:-1]
+        newargs = [... if params == [...] else params, newargs[-1]]
     return pytype_origin[tuple(newargs)]
 
 
