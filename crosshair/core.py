@@ -57,6 +57,7 @@ import typing_extensions
 import typing_inspect  # type: ignore
 
 from crosshair import dynamic_typing, smt
+from crosshair.auditwall import SideEffectDetected
 from crosshair.codeconfig import collect_options
 from crosshair.condition_parser import (
     ConditionExpr,
@@ -1754,6 +1755,8 @@ def explore_paths(
     On a nondeterministic path, if `on_nondeterminism` is supplied it is called
     and exploration continues (the path is ignored); otherwise NotDeterministic
     propagates to the caller.
+
+    A SideEffectDetected raised by a path propagates to the caller.
     """
 
     def run_path(space: StateSpace, pre_args: BoundArguments) -> PathOutcome:
@@ -1766,8 +1769,9 @@ def explore_paths(
         if efilter.user_exc:
             if isinstance(efilter.user_exc[0], NotDeterministic):
                 raise NotDeterministic
-            else:
-                user_exc, user_exc_stack = efilter.user_exc
+            if isinstance(efilter.user_exc[0], SideEffectDetected):
+                raise efilter.user_exc[0]
+            user_exc, user_exc_stack = efilter.user_exc
         with ResumedTracing():
             candidate = on_path_complete(
                 space, pre_args, args, ret, user_exc, user_exc_stack
