@@ -11,7 +11,6 @@ from crosshair.core_and_libs import NoTracing, standalone_statespace
 from crosshair.libimpl.builtinslib import (
     LazyIntSymbolicStr,
     SymbolicBytes,
-    rsplit_parts_lazy,
     split_parts_lazy,
 )
 from crosshair.libimpl.relib import _match_pattern
@@ -729,16 +728,6 @@ def test_pattern_split_capturing_group_fallback(space):
         parts = p.split(s, 0)
     concrete = deep_realize(s)
     assert [deep_realize(x) for x in parts] == p.split(concrete, 0)
-
-
-def testrsplit_parts_lazy_symbolic(space):
-    ws = re.compile(r"\s+")
-    s = LazyIntSymbolicStr([ord(c) for c in "  a  bb  cc  "])
-    with ResumedTracing():
-        stripped = s.strip()
-        concrete = deep_realize(stripped)
-        got1 = rsplit_parts_lazy(ws, stripped, 1)
-    assert deep_realize(got1) == concrete.rsplit(None, 1)
 
 
 def test_symbolic_match_group_matches_its_span():

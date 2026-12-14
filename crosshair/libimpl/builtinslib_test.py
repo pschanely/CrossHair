@@ -2152,6 +2152,8 @@ def test_bytes_search_accepts_int_byte_value(space):
         ("removesuffix", (b"ab",)),
         ("strip", (b"ab",)),
         ("replace", (b"bc", b"X")),
+        ("split", (b"c",)),
+        ("rsplit", (b"c",)),
     ],
 )
 def test_bytes_method_solves_for_argument(typ, method, args):
@@ -2723,6 +2725,35 @@ def test_str_split_no_sep_maxsplit_zero_vs_python(string, space):
     with ResumedTracing():
         assert realize(sym.split(maxsplit=0)) == expected_split
         assert realize(sym.rsplit(maxsplit=0)) == expected_rsplit
+
+
+_SYMBOLIC_TEXT_TYPES = {
+    str: LazyIntSymbolicStr,
+    bytes: SymbolicBytes,
+    bytearray: SymbolicByteArray,
+}
+
+
+def _symbolic_text(typ, text: str):
+    raw = text if typ is str else typ(text.encode("latin-1"))
+    return raw, _SYMBOLIC_TEXT_TYPES[typ]._ch_create_from_literal(raw)
+
+
+@pytest.mark.parametrize("maxsplit", (-1, 0, 1, 2, 5))
+@pytest.mark.parametrize("typ", (str, bytes, bytearray))
+def test_whitespace_split_keeps_unsplit_remainder(typ, maxsplit, space):
+    raw, sym = _symbolic_text(typ, " a  b\tc ")
+    with ResumedTracing():
+        assert realize(sym.split(None, maxsplit)) == raw.split(None, maxsplit)
+        assert realize(sym.rsplit(None, maxsplit)) == raw.rsplit(None, maxsplit)
+
+
+@pytest.mark.parametrize("tabsize", (0, 1, 4, 8))
+@pytest.mark.parametrize("typ", (str, bytes, bytearray))
+def test_expandtabs_pads_to_tab_stops(typ, tabsize, space):
+    raw, sym = _symbolic_text(typ, "a\tbc\td\r\tx\n\t")
+    with ResumedTracing():
+        assert realize(sym.expandtabs(tabsize)) == raw.expandtabs(tabsize)
 
 
 def test_str_rsplit():
