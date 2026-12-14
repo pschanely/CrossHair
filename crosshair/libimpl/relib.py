@@ -320,7 +320,7 @@ def _parse_template(
     return parsed
 
 
-class _Match(_MatchPart):
+class _Match(_MatchPart, CrossHairValue):
     def __init__(self, groups, pos, endpos, regex, orig_str, last_closed):
         # fill None in unmatched groups:
         while len(groups) < regex.groups + 1:
@@ -773,7 +773,7 @@ def _match_pattern(
         trimmed_str = orig_str[:endpos] if has_endpos else orig_str
         if start is None:
             start = pos
-        if start > 0 and start > endpos:
+        if start > endpos:
             return None
     matchpart = _internal_match_patterns(
         subpattern,
@@ -804,9 +804,7 @@ def _match_pattern(
 
 def _clamp_bounds(pos: int, endpos: Optional[int], length: int) -> Tuple[int, int]:
     """Clamp `pos` and `endpos` into ``[0, length]``, as `re` does."""
-    pos = max(pos, 0)
-    if pos > 0:
-        pos = min(pos, length)
+    pos = min(max(pos, 0), length)
     endpos = length if endpos is None else min(max(endpos, 0), length)
     return pos, endpos
 
@@ -835,8 +833,15 @@ def _check_str_or_bytes(patt: re.Pattern, obj: Any):
 
 
 def _finditer_symbolic(
-    patt: re.Pattern, string: AnySymbolicStr, pos: int, endpos: int, chr=chr, ord=ord
+    patt: re.Pattern,
+    string: Union[AnySymbolicStr, BytesLike],
+    pos: int,
+    endpos: int,
+    chr=chr,
+    ord=ord,
 ) -> Iterable[_Match]:
+    with NoTracing():
+        subpattern = cast(List, parse(patt.pattern, patt.flags))
     last_match_was_empty = False
     start = pos
     while True:
@@ -849,6 +854,7 @@ def _finditer_symbolic(
                 string,
                 pos,
                 endpos,
+                subpattern,
                 allow_empty=allow_empty,
                 chr=chr,
                 ord=ord,
@@ -882,7 +888,7 @@ def _finditer(
     pos, endpos = realize(pos), realize(endpos)
     strlen = len(string)
     with NoTracing():
-        if isinstance(string, AnySymbolicStr):
+        if isinstance(string, (AnySymbolicStr, BytesLike)):
             pos, endpos = _clamp_bounds(pos, endpos, realize(strlen))
             with ResumedTracing():
                 try:
@@ -969,9 +975,17 @@ def _search(
         if isinstance(string, (AnySymbolicStr, BytesLike)):
             pos, endpos = _clamp_bounds(pos, endpos, realize(mylen))
             try:
+                subpattern = cast(List, parse(self.pattern, self.flags))
                 for start in range(pos, endpos + 1):
                     match = _match_pattern(
-                        self, string, pos, endpos, chr=chr, ord=ord, start=start
+                        self,
+                        string,
+                        pos,
+                        endpos,
+                        subpattern,
+                        chr=chr,
+                        ord=ord,
+                        start=start,
                     )
                     if match:
                         return match

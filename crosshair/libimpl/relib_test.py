@@ -1,3 +1,4 @@
+import copy
 import random
 import re
 from typing import Optional
@@ -14,10 +15,9 @@ from crosshair.libimpl.builtinslib import (
     split_parts_lazy,
 )
 from crosshair.libimpl.relib import _match_pattern
-from crosshair.libimpl.relib_ch_test import summarize_match
 from crosshair.options import AnalysisOptionSet
 from crosshair.statespace import CANNOT_CONFIRM, CONFIRMED, POST_FAIL, MessageType
-from crosshair.test_util import check_states
+from crosshair.test_util import check_states, summarize_match
 from crosshair.util import CrossHairInternal
 
 
@@ -644,6 +644,15 @@ def test_bytes_based_pattern(space):
         assert [m.span() for m in re.finditer(b"b", string)] == [(1, 2), (2, 3)]
 
 
+def test_sub_on_symbolic_bytes_stays_symbolic(space):
+    string = proxy_for_type(bytes, "string")
+    with ResumedTracing():
+        space.add(len(string) == 2)
+        re.sub(b"z", b"c", string)
+        assert space.is_possible(string[1] == ord("b"))
+        assert space.is_possible(string[1] == ord("c"))
+
+
 @pytest.mark.parametrize("maxsplit", (-2, -1, 0, 1, 2))
 def test_split_parts_lazy_matches_re_split_maxsplit(maxsplit, space):
     """``re.split`` uses ``maxsplit=0`` for unlimited; negatives mean no splits."""
@@ -770,6 +779,34 @@ def test_match_api_matches_re(pattern, text, bounds, method):
     with standalone_statespace:
         match = getattr(compiled, method)(_symbolic_str(text), *bounds)
         summary = summarize_match(match)
+        with NoTracing():
+            actual = deep_realize(summary)
+    assert actual == expected
+
+
+@pytest.mark.xfail(
+    strict=False,
+    reason="CPython's Pattern.match finds an empty match at pos for some patterns "
+    "when pos > endpos; which patterns depends on how CPython compiles them",
+)
+@pytest.mark.parametrize("pattern", ["", "()", "(?:)", "(?=)", "a|", "(a)?"])
+def test_match_past_endpos_matches_re(pattern):
+    compiled = re.compile(pattern)
+    expected = summarize_match(compiled.match("ab", 2, 1))
+    assert expected is not None
+    with standalone_statespace:
+        summary = summarize_match(compiled.match(_symbolic_str("ab"), 2, 1))
+        with NoTracing():
+            actual = deep_realize(summary)
+    assert actual == expected
+
+
+@pytest.mark.parametrize("copier", [copy.copy, copy.deepcopy])
+def test_copy_of_match_matches_re(copier):
+    pattern = re.compile("(?P<x>a)(b)?")
+    expected = summarize_match(copier(pattern.match("ac")))
+    with standalone_statespace:
+        summary = summarize_match(copier(pattern.match(_symbolic_str("ac"))))
         with NoTracing():
             actual = deep_realize(summary)
     assert actual == expected
