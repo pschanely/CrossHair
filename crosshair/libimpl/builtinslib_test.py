@@ -80,7 +80,6 @@ from crosshair.libimpl.builtinslib import (
     smt_not,
 )
 from crosshair.options import AnalysisOptionSet
-from crosshair.simplestructs import dict_items, dict_keys, dict_values
 from crosshair.statespace import (
     CANNOT_CONFIRM,
     CONFIRMED,
@@ -4055,6 +4054,45 @@ def test_dict_get_method():
     check_states(f, POST_FAIL)
 
 
+def test_symbolic_dict_views_realize_to_native_views(space: StateSpace) -> None:
+    a = proxy_for_type(Dict[int, str], "a")
+    with ResumedTracing():
+        space.add(len(a) == 1)
+        a[10] = "ten"
+        keys, items, values = a.keys(), a.items(), a.values()
+    assert type(realize(keys)) is type({}.keys())
+    assert type(deep_realize(items)) is type({}.items())
+    assert type(realize(values)) is type({}.values())
+    assert list(deep_realize(items)) == [(10, "ten")]
+
+
+@pytest.mark.parametrize("item", [1, (10,), (10, "ten", 3), [10, "ten"], (11, "ten")])
+def test_symbolic_dict_items_contains_non_member(space: StateSpace, item) -> None:
+    a = proxy_for_type(Dict[int, str], "a")
+    with ResumedTracing():
+        space.add(len(a) == 0)
+        a[10] = "ten"
+        assert not realize(item in a.items())
+
+
+def test_symbolic_dict_items_contains_unhashable_key(space: StateSpace) -> None:
+    a = proxy_for_type(Dict[int, str], "a")
+    with ResumedTracing():
+        with pytest.raises(TypeError):
+            ([], "ten") in a.items()
+
+
+@pytest.mark.skipif(sys.version_info < (3, 10), reason="views have .mapping on 3.10+")
+def test_symbolic_dict_views_mapping(space: StateSpace) -> None:
+    a = proxy_for_type(Dict[int, str], "a")
+    with ResumedTracing():
+        space.add(len(a) == 0)
+        a[10] = "ten"
+        for view in (a.keys(), a.items(), a.values()):
+            assert realize(view.mapping[10] == "ten")
+            assert realize(len(view.mapping) == 1)
+
+
 def test_dict_get_with_defaults_ok(space: StateSpace) -> None:
     a = proxy_for_type(Dict[int, int], "a")
     with ResumedTracing():
@@ -4073,15 +4111,18 @@ def test_dict_items_ok(space: StateSpace) -> None:
         assert realize(items.__contains__((10, "ten")))
 
 
-def test_symbolic_dict_views_return_dict_view_types(space: StateSpace) -> None:
+def test_symbolic_dict_views_return_dict_view_types(space):
     a = proxy_for_type(Dict[int, str], "a")
     with ResumedTracing():
         space.add(len(a) == 1)
         a[10] = "ten"
         keys, items, values = a.keys(), a.items(), a.values()
-        assert type(keys) is dict_keys
-        assert type(items) is dict_items
-        assert type(values) is dict_values
+        assert type(keys) is type({}.keys())
+        assert type(items) is type({}.items())
+        assert type(values) is type({}.values())
+        assert isinstance(keys, type({}.keys()))
+        assert isinstance(items, type({}.items()))
+        assert isinstance(values, type({}.values()))
         assert realize(list(keys)) == [10]
         assert realize(list(items)) == [(10, "ten")]
         assert realize(list(values)) == ["ten"]
