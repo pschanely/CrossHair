@@ -67,11 +67,11 @@ const uint8_t _ch_TRACABLE_INSTRUCTIONS[256] = {
     [CALL_KW] = 1,
     [CONVERT_VALUE] = 1,
     [LOAD_COMMON_CONSTANT] = 1,
+#endif
 #if PY_VERSION_HEX >= 0x030D0000
     // 3.13+
     [FORMAT_SIMPLE] = 1,
     [FORMAT_WITH_SPEC] = 1,
-#endif
 #endif
     [UNARY_NOT] = 1,
     [SET_ADD] = 1,
