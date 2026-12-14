@@ -28,7 +28,7 @@ from typing import (
 
 from crosshair import env_info
 from crosshair.auditwall import disable_auditwall, engage_auditwall
-from crosshair.core import Checkable, CheckTarget
+from crosshair.core import Checkable, CheckTarget, function_target
 from crosshair.core_and_libs import (
     AnalysisMessage,
     MessageType,
@@ -786,7 +786,7 @@ def cover(
             signature_error = ctxfn.signature_error()
             if signature_error is not None:
                 print(
-                    f"Skipping {ctxfn.name}: "
+                    f"Skipping {function_target(ctxfn).name}: "
                     f"cannot determine signature: {signature_error}",
                     file=stderr,
                 )

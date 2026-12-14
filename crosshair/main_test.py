@@ -334,7 +334,7 @@ def test_unresolvable_signature_is_reported(root, capsys):
 
         assert unwalled_main(["cover", str(root / "foo.py")]) == 0
         out, err = capsys.readouterr()
-        assert f"Skipping missing_annotation: {reason}" in err
+        assert f"Skipping foo.missing_annotation: {reason}" in err
         assert "fine(0)" in out
 
         assert unwalled_main(["search", "foo.missing_annotation"]) == 2
