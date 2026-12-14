@@ -2541,6 +2541,7 @@ SIDE_EFFECT_OVERRIDES: Dict[str, str] = {
 # by both consumers still needs the hardcoded entry, so they are named here too.
 GLOBAL_STATE_OVERRIDES: Dict[str, str] = {
     "gc.set_debug": "mutates global GC debug state",
+    "fileinput.input": "installs the module-global FileInput instance",
     "gc.set_threshold": "mutates global GC thresholds",
     "sys.setrecursionlimit": "mutates the interpreter recursion limit",
     "sys.setswitchinterval": "mutates the interpreter switch interval",
