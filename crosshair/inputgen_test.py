@@ -19,12 +19,17 @@ import pytest
 pytest.importorskip("hypothesis")  # imported by crosshair.inputgen
 
 from crosshair.inputgen import (
+    NOT_VALUE_FUNCTION,
+    SIDE_EFFECT_OVERRIDES,
+    _callable_choices,
     _candidate_sigs,
     _func_candidate_sigs,
     _literal_const,
     _literal_values,
+    _map_ann,
     _method_owner,
     _sig_for,
+    _Unsupported,
     call_expr,
     can_synthesize_inputs,
     catalog,
@@ -63,6 +68,97 @@ def test_catalog_surface_is_documented_only():
         assert internal not in tops, f"{internal} is undocumented; keep it off surface"
     for public in ("math", "json", "stat", "os"):  # sanity: documented ones present
         assert public in tops, f"expected documented module {public} on the surface"
+
+
+@pytest.mark.parametrize("annotation", ["Optional[bool]", "Union[int, None]"])
+def test_typing_unions_do_not_admit_non_callable_arguments(annotation):
+    node = ast.parse(annotation, mode="eval").body
+
+    with pytest.raises(_Unsupported):
+        _map_ann(node, {})
+
+
+@pytest.mark.parametrize(
+    "annotation",
+    [
+        "Optional[Callable[[int], bool]]",
+        "Union[Callable[[int], bool], None]",
+    ],
+)
+def test_typing_unions_admit_optional_callable_arguments(annotation):
+    node = ast.parse(annotation, mode="eval").body
+
+    assert _map_ann(node, {}) == "Callable[[int], bool]"
+
+
+def test_unresolved_non_callable_annotation_does_not_look_like_a_callable():
+    assert _callable_choices("UnknownAnnotation") is None
+
+
+def test_unresolved_annotation_keeps_dis_code_info_drivable():
+    call = func_call("dis", "code_info")
+
+    assert call is not None
+    assert call.arg_names == ("x",)
+    assert call.signature_module is None
+    assert call.signature_name is None
+
+
+def test_dis_stack_effect_does_not_override_a_non_callable_shape_signature():
+    call = func_call("dis", "stack_effect", 1)
+    if call is None:
+        pytest.skip("typeshed does not expose this optional shape")
+
+    assert call.signature_module is None
+    assert call.signature_name is None
+    if sys.version_info >= (3, 15):
+        assert not can_synthesize_inputs(call)
+
+
+def test_callable_only_required_shape_does_not_hide_heapq_merge_inputs():
+    call = func_call("heapq", "merge")
+
+    assert call is not None
+    assert call.arg_names == ("iterables",)
+    assert call.expr == "_fn(iterables)"
+
+
+def test_pydoc_pager_aliases_are_classified_as_side_effects():
+    operations = {op.key: op for op in catalog(probe=False)}
+    for key in ("pydoc.pipe_pager", "pydoc.tempfile_pager"):
+        assert key in SIDE_EFFECT_OVERRIDES
+        if key in operations:
+            op = operations[key]
+            assert (
+                op.no_inputs
+                or op.out_of_scope
+                or op.probe_hazard
+                or op.side_effect == SIDE_EFFECT_OVERRIDES[key]
+            )
+
+
+def test_turtle_gui_operations_are_probe_hazards():
+    operations = [
+        op
+        for op in catalog(probe=False)
+        if op.seedkey.startswith("turtle.")
+        and op.seedkey != "turtle.Vec2D"
+        and not op.seedkey.startswith("turtle.Vec2D.")
+        and op.call is not None
+        and not op.no_inputs
+        and not op.out_of_scope
+    ]
+
+    if not operations:
+        pytest.skip("this interpreter has no drivable turtle operations")
+    assert all(
+        op.probe_hazard == "uses the Tk turtle GUI (blocks in headless probes)"
+        for op in operations
+    )
+
+
+def test_difflib_ndiff_is_not_fuzzed_as_a_value_function():
+    assert NOT_VALUE_FUNCTION["difflib.ndiff"]
 
 
 # The sweep runs in ONE clean subprocess, not in pytest's process: it runs ops
@@ -372,6 +468,8 @@ def test_required_callable_is_baked_into_reduce_call():
         and "lambda left, right: left + right" in call.expr
     )
     assert call.expr == "_fn(lambda left, right: left + right, iterable)"
+    assert call.signature_module == "functools"
+    assert call.signature_name == "reduce"
     assert call.invoke(([1, 2, 3],)) == 6
     assert inputs_for(call, k=3, seedkey="functools.reduce")
     choice = shapes[0].variants[0][0].fixed_callable
@@ -393,6 +491,8 @@ def test_optional_callable_is_baked_into_sorted_key_call():
     assert keyed_calls
     call = keyed_calls[0]
     assert call.invoke(([-3, 1, 2], False)) == [1, 2, -3]
+    assert call.signature_module == "builtins"
+    assert call.signature_name == "sorted"
 
 
 @pytest.mark.parametrize("func", ("nlargest", "nsmallest"))
