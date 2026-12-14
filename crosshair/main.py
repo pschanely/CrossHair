@@ -27,7 +27,11 @@ from typing import (
 )
 
 from crosshair import env_info
-from crosshair.auditwall import disable_auditwall, engage_auditwall
+from crosshair.auditwall import (
+    SideEffectDetected,
+    disable_auditwall,
+    engage_auditwall,
+)
 from crosshair.core import Checkable, CheckTarget
 from crosshair.core_and_libs import (
     AnalysisMessage,
@@ -699,6 +703,10 @@ class NondeterminismNotice:
             print("Re-run in verbose mode for debugging information.", file=stderr)
 
 
+def report_side_effect(target: str, exc: SideEffectDetected, stderr: TextIO) -> None:
+    print(f"Stopped exploring {target}: {exc}", file=stderr)
+
+
 def diffbehavior(
     args: argparse.Namespace, options: AnalysisOptions, stdout: TextIO, stderr: TextIO
 ) -> int:
@@ -710,9 +718,13 @@ def diffbehavior(
         return 2
     options.stats = Counter()
     nondeterminism = NondeterminismNotice()
-    diffs = diff_behavior(
-        fn1, fn2, options, exception_equivalence, on_nondeterminism=nondeterminism
-    )
+    try:
+        diffs = diff_behavior(
+            fn1, fn2, options, exception_equivalence, on_nondeterminism=nondeterminism
+        )
+    except SideEffectDetected as exc:
+        report_side_effect(f"{fn_name1} and {fn_name2}", exc, stderr)
+        return 2
     debug("stats", options.stats)
     nondeterminism.report(stderr)
     if isinstance(diffs, str):
@@ -777,6 +789,7 @@ def cover(
     options.stats = Counter()
     nondeterminism = NondeterminismNotice()
     imports, lines = set(), []
+    side_effect_seen = False
     for ctxfn in fns:
         debug("Begin cover on", ctxfn.name)
         pair = ctxfn.get_callable()
@@ -784,17 +797,22 @@ def cover(
             continue
         fn = pair[0]
 
-        paths = path_cover(
-            ctxfn,
-            options,
-            args.coverage_type,
-            arg_formatter=(
-                format_boundargs_as_dictionary
-                if example_output_format == ExampleOutputFormat.ARG_DICTIONARY
-                else format_boundargs
-            ),
-            on_nondeterminism=nondeterminism,
-        )
+        try:
+            paths = path_cover(
+                ctxfn,
+                options,
+                args.coverage_type,
+                arg_formatter=(
+                    format_boundargs_as_dictionary
+                    if example_output_format == ExampleOutputFormat.ARG_DICTIONARY
+                    else format_boundargs
+                ),
+                on_nondeterminism=nondeterminism,
+            )
+        except SideEffectDetected as exc:
+            report_side_effect(fn.__qualname__, exc, stderr)
+            side_effect_seen = True
+            continue
         if example_output_format == ExampleOutputFormat.ARG_DICTIONARY:
             output_argument_dictionary_paths(fn, paths, stdout, stderr)
         elif example_output_format == ExampleOutputFormat.EVAL_EXPRESSION:
@@ -811,7 +829,7 @@ def cover(
         stdout.flush()
 
     nondeterminism.report(stderr)
-    return 2 if nondeterminism.seen else 0
+    return 2 if nondeterminism.seen or side_effect_seen else 0
 
 
 def search(
@@ -843,15 +861,19 @@ def search(
         final_example = example
 
     nondeterminism = NondeterminismNotice()
-    path_search(
-        ctxfn,
-        options,
-        argument_formatter,
-        optimization_kind,
-        score,
-        on_example,
-        on_nondeterminism=nondeterminism,
-    )
+    try:
+        path_search(
+            ctxfn,
+            options,
+            argument_formatter,
+            optimization_kind,
+            score,
+            on_example,
+            on_nondeterminism=nondeterminism,
+        )
+    except SideEffectDetected as exc:
+        report_side_effect(args.fn, exc, stderr)
+        return 2
     nondeterminism.report(stderr)
     if final_example is None:
         stderr.write("No input found.\n")

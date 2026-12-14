@@ -514,6 +514,56 @@ def test_diffbehavior_not_deterministic(root) -> None:
     assert retcode == 2
 
 
+SIDE_EFFECT_FOO = {
+    "foo.py": """
+from crosshair.auditwall import SideEffectDetected
+
+def writing_foo(i: int) -> int:
+    if i > 5:
+        raise SideEffectDetected("blocked a write")
+    return i
+
+def always_writing_foo(i: int) -> int:
+    raise SideEffectDetected("blocked a write")
+
+def plain_foo(i: int) -> int:
+    return i
+"""
+}
+
+
+def test_cover_side_effect(root, capsys) -> None:
+    simplefs(root, SIDE_EFFECT_FOO)
+    with add_to_pypath(root):
+        ret = unwalled_main(
+            ["cover", "--example_output_format=pytest", str(root / "foo.py")]
+        )
+    out, err = capsys.readouterr()
+    assert "Stopped exploring writing_foo: blocked a write" in err
+    assert "SideEffectDetected" not in out
+    assert "def test_plain_foo" in out
+    assert ret == 2
+
+
+def test_search_side_effect(root, capsys) -> None:
+    simplefs(root, SIDE_EFFECT_FOO)
+    with add_to_pypath(root):
+        ret = unwalled_main(["search", "foo.always_writing_foo"])
+    out, err = capsys.readouterr()
+    assert "Stopped exploring foo.always_writing_foo: blocked a write" in err
+    assert ret == 2
+
+
+def test_diffbehavior_side_effect(root) -> None:
+    simplefs(root, SIDE_EFFECT_FOO)
+    with add_to_pypath(root):
+        retcode, lines = call_diffbehavior("foo.writing_foo", "foo.plain_foo")
+    assert lines == [
+        "Stopped exploring foo.writing_foo and foo.plain_foo: blocked a write"
+    ]
+    assert retcode == 2
+
+
 def test_watch(root):
     # Just to make sure nothing explodes
     simplefs(root, SIMPLE_FOO)
