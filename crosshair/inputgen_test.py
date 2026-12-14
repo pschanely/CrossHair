@@ -20,6 +20,7 @@ import pytest
 pytest.importorskip("hypothesis")  # imported by crosshair.inputgen
 
 from crosshair.inputgen import (
+    GLOBAL_STATE_OVERRIDES,
     NOT_VALUE_FUNCTION,
     SIDE_EFFECT_OVERRIDES,
     Arg,
@@ -210,6 +211,11 @@ def test_turtle_gui_operations_are_probe_hazards():
         op.probe_hazard == "uses the Tk turtle GUI (blocks in headless probes)"
         for op in operations
     )
+
+
+def test_fileinput_input_is_not_fuzzed():
+    (op,) = [op for op in catalog(probe=False) if op.key == "fileinput.input"]
+    assert op.side_effect == GLOBAL_STATE_OVERRIDES["fileinput.input"]
 
 
 def test_difflib_ndiff_is_not_fuzzed_as_a_value_function():

@@ -12,6 +12,7 @@
 import codecs
 import json
 import re
+import sys
 
 from crosshair import register_patch
 
@@ -421,6 +422,7 @@ def py_make_scanner(context):
     parse_constant = context.parse_constant
     object_hook = context.object_hook
     object_pairs_hook = context.object_pairs_hook
+    array_hook = context.array_hook
     memo = context.memo
 
     def _scan_once(string, idx):
@@ -441,7 +443,7 @@ def py_make_scanner(context):
                 memo,
             )
         elif nextchar == "[":
-            return parse_array((string, idx + 1), _scan_once)
+            return parse_array((string, idx + 1), _scan_once, array_hook)
         elif nextchar == "n" and string[idx : idx + 4] == "null":
             return None, idx + 4
         elif nextchar == "t" and string[idx : idx + 4] == "true":
@@ -674,7 +676,9 @@ def JSONObject(
     return pairs, end
 
 
-def JSONArray(s_and_end, scan_once, _w=WHITESPACE.match, _ws=WHITESPACE_STR):
+def JSONArray(
+    s_and_end, scan_once, array_hook, _w=WHITESPACE.match, _ws=WHITESPACE_STR
+):
     s, end = s_and_end
     values = []
     nextchar = s[end : end + 1]
@@ -683,6 +687,8 @@ def JSONArray(s_and_end, scan_once, _w=WHITESPACE.match, _ws=WHITESPACE_STR):
         nextchar = s[end : end + 1]
     # Look-ahead for trivial empty array
     if nextchar == "]":
+        if array_hook is not None:
+            values = array_hook(values)
         return values, end + 1
     _append = values.append
     while True:
@@ -708,6 +714,8 @@ def JSONArray(s_and_end, scan_once, _w=WHITESPACE.match, _ws=WHITESPACE_STR):
         except IndexError:
             pass
 
+    if array_hook is not None:
+        values = array_hook(values)
     return values, end
 
 
@@ -721,13 +729,19 @@ class JSONDecoder(object):
         parse_constant=None,
         strict=True,
         object_pairs_hook=None,
+        array_hook=None,
     ):
+        if array_hook is not None and sys.version_info < (3, 15):
+            raise TypeError(
+                "JSONDecoder.__init__() got an unexpected keyword argument 'array_hook'"
+            )
         self.object_hook = object_hook
         self.parse_float = parse_float or float
         self.parse_int = parse_int or int
         self.parse_constant = parse_constant or _CONSTANTS.__getitem__
         self.strict = strict
         self.object_pairs_hook = object_pairs_hook
+        self.array_hook = array_hook
         self.parse_object = JSONObject
         self.parse_array = JSONArray
         self.parse_string = scanstring
