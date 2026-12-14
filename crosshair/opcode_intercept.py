@@ -457,7 +457,8 @@ class FormatValueInterceptor(TracingModule):
     """Avoid checks and realization during f-string formatting opcodes."""
 
     opcodes_wanted = frozenset(
-        [FORMAT_VALUE, CONVERT_VALUE, FORMAT_SIMPLE, FORMAT_WITH_SPEC]
+        [FORMAT_VALUE, CONVERT_VALUE]
+        + ([FORMAT_SIMPLE, FORMAT_WITH_SPEC] if sys.version_info >= (3, 15) else [])
     )
 
     def trace_op(self, frame, codeobj, codenum):
