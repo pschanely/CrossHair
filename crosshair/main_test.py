@@ -532,7 +532,7 @@ def plain_foo(i: int) -> int:
 }
 
 
-def test_cover_side_effect(root, capsys) -> None:
+def test_cover_side_effect(root, capsys):
     simplefs(root, SIDE_EFFECT_FOO)
     with add_to_pypath(root):
         ret = unwalled_main(
@@ -545,7 +545,7 @@ def test_cover_side_effect(root, capsys) -> None:
     assert ret == 2
 
 
-def test_search_side_effect(root, capsys) -> None:
+def test_search_side_effect(root, capsys):
     simplefs(root, SIDE_EFFECT_FOO)
     with add_to_pypath(root):
         ret = unwalled_main(["search", "foo.always_writing_foo"])
@@ -554,7 +554,48 @@ def test_search_side_effect(root, capsys) -> None:
     assert ret == 2
 
 
-def test_diffbehavior_side_effect(root) -> None:
+def test_search_side_effect_with_symbolic_message(root, capsys):
+    simplefs(
+        root,
+        {
+            "foo.py": """
+from crosshair.auditwall import SideEffectDetected
+
+def writing_foo(s: str) -> str:
+    raise SideEffectDetected(s)
+"""
+        },
+    )
+    with add_to_pypath(root):
+        ret = unwalled_main(["search", "foo.writing_foo"])
+    out, err = capsys.readouterr()
+    assert "Stopped exploring foo.writing_foo: " in err
+    assert ret == 2
+
+
+def test_check_side_effect(root):
+    simplefs(
+        root,
+        {
+            "foo.py": """
+from crosshair.auditwall import SideEffectDetected
+
+def writing_foo(i: int) -> int:
+    '''post: True'''
+    if i > 5:
+        raise SideEffectDetected("blocked a write")
+    return i
+"""
+        },
+    )
+    retcode, lines, _ = call_check([str(root / "foo.py")])
+    assert retcode == 1
+    assert len(lines) == 1
+    expected = "error: SideEffectDetected: blocked a write when calling writing_foo("
+    assert expected in lines[0]
+
+
+def test_diffbehavior_side_effect(root):
     simplefs(root, SIDE_EFFECT_FOO)
     with add_to_pypath(root):
         retcode, lines = call_diffbehavior("foo.writing_foo", "foo.plain_foo")
