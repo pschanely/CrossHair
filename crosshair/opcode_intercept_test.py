@@ -22,6 +22,50 @@ from crosshair.test_util import check_states
 from crosshair.tracers import ResumedTracing
 
 
+def _assert_fstring_result_is_symbolic(space, result):
+    assert type(result) is str
+    assert space.is_possible(result == "first")
+    assert space.is_possible(result == "second")
+
+
+def test_fstring_preserves_symbolic_str_returned_by_dunder_str(space):
+    symbolic = proxy_for_type(str, "symbolic")
+
+    class ReturnsSymbolicString:
+        def __str__(self):
+            return symbolic
+
+    with ResumedTracing():
+        result = f"{ReturnsSymbolicString()}"
+        _assert_fstring_result_is_symbolic(space, result)
+
+
+def test_fstring_preserves_symbolic_str_returned_by_dunder_repr(space):
+    symbolic = proxy_for_type(str, "symbolic")
+
+    class ReturnsSymbolicString:
+        def __repr__(self):
+            return symbolic
+
+    with ResumedTracing():
+        direct_repr = repr(ReturnsSymbolicString())
+        _assert_fstring_result_is_symbolic(space, direct_repr)
+        result = f"{ReturnsSymbolicString()!r}"
+        _assert_fstring_result_is_symbolic(space, result)
+
+
+def test_fstring_preserves_symbolic_str_returned_by_dunder_format(space):
+    symbolic = proxy_for_type(str, "symbolic")
+
+    class ReturnsSymbolicString:
+        def __format__(self, format_spec):
+            return symbolic
+
+    with ResumedTracing():
+        result = f"{ReturnsSymbolicString():>10}"
+        _assert_fstring_result_is_symbolic(space, result)
+
+
 def test_sequence_negative_symbolic_index(space):
     a = (5, -5, -2)
     i = proxy_for_type(int, "i")
