@@ -6,3 +6,8 @@
 * ``isdisjoint()`` on a concrete ``set``, ``frozenset``, or dict view, and
   ``&``, ``|``, ``-``, and ``^`` with a concrete dict view on the left, no
   longer force symbolic values in the other operand to be concrete.
+* Symbolic dict views now report the native view types from ``type()`` and
+  ``isinstance()``, have the ``mapping`` attribute (Python 3.10+), and
+  realize to native views.
+* Fixed ``x in d.items()`` on a symbolic dict raising an error, rather than
+  returning ``False``, when ``x`` is not a 2-tuple.
