@@ -4441,6 +4441,40 @@ def test_set_contains_different_but_equivalent() -> None:
     check_states(f, CANNOT_CONFIRM)
 
 
+@pytest.mark.parametrize(
+    "concrete",
+    [{12345, 67890}, frozenset([12345, 67890]), {12345: 0, 67890: 0}.keys()],
+)
+def test_concrete_set_isdisjoint_with_symbolic(concrete) -> None:
+    def f(s: Set[int]) -> bool:
+        """
+        post: _
+        """
+        return concrete.isdisjoint(s)
+
+    check_states(f, POST_FAIL)
+
+
+def test_concrete_dict_items_isdisjoint_with_symbolic() -> None:
+    items = {12345: 6, 67890: 8}.items()
+
+    def f(d: Dict[int, int]) -> bool:
+        """
+        post: _
+        """
+        return items.isdisjoint(d.items())
+
+    check_states(f, POST_FAIL)
+
+
+def test_concrete_set_isdisjoint_errors_like_native(space):
+    with ResumedTracing():
+        with pytest.raises(TypeError):
+            {1}.isdisjoint([[]])
+        with pytest.raises(TypeError):
+            {1}.isdisjoint(42)
+
+
 # The heaprefs + deferred set assumptions make this too expensive.
 # TODO: Optimize & re-enable
 def TODO_set_test_subtype_union() -> None:
