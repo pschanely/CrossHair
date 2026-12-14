@@ -1,7 +1,8 @@
 import collections.abc
 from collections import UserString
 from numbers import Integral
-from typing import Mapping, Union
+from sys import version_info
+from typing import List, Mapping, Union
 
 from crosshair.tracers import NoTracing
 
@@ -128,8 +129,13 @@ class AbcString(collections.abc.Sequence, collections.abc.Hashable):
     def casefold(self):
         return self.data.casefold()
 
-    def center(self, width, *args):
-        return self.data.center(width, *args)
+    def center(self, width, fillchar=_MISSING):
+        fillpoint = self._ch_fill_point(fillchar)
+        margin = self._ch_margin(width)
+        left = margin // 2
+        if margin % 2 == 1 and width % 2 == 1:
+            left += 1
+        return self._ch_pad(left, margin - left, fillpoint)
 
     def count(self, sub, start=None, end=None):
         subpoints = self._ch_search_operand_points(sub)
@@ -168,12 +174,29 @@ class AbcString(collections.abc.Sequence, collections.abc.Hashable):
         return all(a == b for a, b in zip(tail, suffixpoints))
 
     def expandtabs(self, tabsize=8):
-        return self.data.expandtabs(_real_int(tabsize))
+        if not isinstance(tabsize, Integral):
+            raise TypeError
+        tabsize = _real_int(tabsize)
+        result = []
+        column = 0
+        for point in self._ch_codepoints:
+            if point == 9:  # tab
+                if tabsize > 0:
+                    width = tabsize - column % tabsize
+                    result.extend([32] * width)
+                    column += width
+            elif any([point == 10, point == 13]):
+                result.append(point)
+                column = 0
+            else:
+                result.append(point)
+                column += 1
+        return self._ch_make(result)
 
     # ---- shared symbolic string/bytes algorithms -------------------------
     # These work on the underlying codepoint/byte sequence, so a symbolic
     # receiver stays symbolic (no realization).  str and bytes differ only in
-    # element domain and result type; subclasses supply the three hooks below.
+    # element domain and result type; subclasses supply the hooks below.
     @property
     def _ch_codepoints(self):
         raise NotImplementedError
@@ -186,11 +209,40 @@ class AbcString(collections.abc.Sequence, collections.abc.Hashable):
         """Validate a needle/separator operand; return its codepoint seq."""
         raise NotImplementedError
 
+    def _ch_is_space(self, point):
+        """Whether ``point`` is whitespace for split()'s default separator."""
+        raise NotImplementedError
+
+    def _ch_is_line_break(self, point):
+        """Whether ``point`` ends a line for splitlines()."""
+        raise NotImplementedError
+
     def _ch_search_operand_points(self, operand):
         """Like ``_ch_operand_points`` but for the find/index/count family, which
         accepts a superset of operands (bytes/bytearray also take a single int
         byte value).  Defaults to the strict form."""
         return self._ch_operand_points(operand)
+
+    def _ch_fill_point(self, fillchar):
+        if fillchar is _MISSING:
+            return 32  # space
+        fillpoints = self._ch_operand_points(fillchar)
+        if len(fillpoints) != 1:
+            raise TypeError
+        return fillpoints[0]
+
+    def _ch_margin(self, width):
+        """The (concrete) number of fill points needed to reach ``width``."""
+        if not isinstance(width, Integral):
+            raise TypeError
+        return _real_int(max(0, width - len(self)))
+
+    def _ch_pad(self, left, right, fillpoint):
+        return (
+            self._ch_make([fillpoint] * left)
+            + self
+            + self._ch_make([fillpoint] * right)
+        )
 
     def _ch_select_first(self, conditions, values, default):
         """Return the value paired with the first true condition, or ``default``."""
@@ -294,8 +346,9 @@ class AbcString(collections.abc.Sequence, collections.abc.Hashable):
     def join(self, seq):
         return self.data.join(seq)
 
-    def ljust(self, width, *args):
-        return self.data.ljust(width, *args)
+    def ljust(self, width, fillchar=_MISSING):
+        fillpoint = self._ch_fill_point(fillchar)
+        return self._ch_pad(0, self._ch_margin(width), fillpoint)
 
     def lower(self):
         return self.data.lower()
@@ -345,8 +398,9 @@ class AbcString(collections.abc.Sequence, collections.abc.Hashable):
             raise ValueError
         return idx
 
-    def rjust(self, width, *args):
-        return self.data.rjust(width, *args)
+    def rjust(self, width, fillchar=_MISSING):
+        fillpoint = self._ch_fill_point(fillchar)
+        return self._ch_pad(self._ch_margin(width), 0, fillpoint)
 
     def rpartition(self, sep):
         seppoints = self._ch_operand_points(sep)
@@ -364,16 +418,91 @@ class AbcString(collections.abc.Sequence, collections.abc.Hashable):
         return (self._ch_make([]), self._ch_make([]), self)
 
     def rsplit(self, sep=None, maxsplit=-1):
-        return self.data.rsplit(sep, maxsplit)
+        if not isinstance(maxsplit, Integral):
+            raise TypeError
+        maxsplit = _real_int(maxsplit)
+        if sep is None:
+            return self._rsplit_whitespace_default(maxsplit)
+        seplen = len(self._ch_operand_points(sep))
+        if seplen == 0:
+            raise ValueError("empty separator")
+        if maxsplit == 0:
+            return [self[:]]
+        last_occurence = self.rfind(sep)
+        if last_occurence == -1:
+            return [self[:]]
+        new_maxsplit = -1 if maxsplit < 0 else maxsplit - 1
+        ret = self[:last_occurence].rsplit(sep, new_maxsplit)
+        ret.append(self[last_occurence + seplen :])
+        return ret
+
+    def _rsplit_whitespace_default(self, maxsplit: int):
+        parts: List["AbcString"] = []
+        rest = self.rstrip()
+        while len(rest) > 0:
+            if len(parts) == maxsplit:
+                parts.append(rest)
+                break
+            points = rest._ch_codepoints
+            idx = len(rest) - 1
+            while idx >= 0 and not self._ch_is_space(points[idx]):
+                idx -= 1
+            parts.append(rest[idx + 1 :])
+            rest = rest[: max(idx, 0)].rstrip()
+        parts.reverse()
+        return parts
 
     def rstrip(self, chars=None):
         return self.data.rstrip(_real_string(chars))
 
     def split(self, sep=None, maxsplit=-1):
-        return self.data.split(sep, maxsplit)
+        if not isinstance(maxsplit, Integral):
+            raise TypeError
+        if sep is None:
+            return self._split_whitespace_default(maxsplit)
+        seplen = len(self._ch_operand_points(sep))
+        if seplen == 0:
+            raise ValueError("empty separator")
+        if maxsplit == 0:
+            return [self[:]]
+        first_occurence = self.find(sep)
+        if first_occurence == -1:
+            return [self[:]]
+        new_maxsplit = -1 if maxsplit < 0 else maxsplit - 1
+        ret = [self[:first_occurence]]
+        ret.extend(self[first_occurence + seplen :].split(sep, new_maxsplit))
+        return ret
+
+    def _split_whitespace_default(self, maxsplit: int):
+        parts: List["AbcString"] = []
+        rest = self.lstrip()
+        while len(rest) > 0:
+            if len(parts) == maxsplit:
+                parts.append(rest)
+                break
+            points = rest._ch_codepoints
+            restlen = len(rest)
+            idx = 0
+            while idx < restlen and not self._ch_is_space(points[idx]):
+                idx += 1
+            parts.append(rest[:idx])
+            rest = rest[idx:].lstrip()
+        return parts
 
     def splitlines(self, keepends=False):
-        return self.data.splitlines(keepends)
+        if version_info < (3, 12) and not isinstance(keepends, int):
+            raise TypeError
+        points = self._ch_codepoints
+        mylen = len(points)
+        for idx, point in enumerate(points):
+            if not self._ch_is_line_break(point):
+                continue
+            end = idx + 1
+            if point == 13 and end < mylen and points[end] == 10:  # \r\n
+                end += 1
+            token = self[:end] if keepends else self[:idx]
+            return [token] + self[end:].splitlines(keepends)
+        return [self[:]] if mylen > 0 else []
 
     def startswith(self, prefix, start=None, end=None):
         if isinstance(prefix, tuple):
@@ -408,7 +537,11 @@ class AbcString(collections.abc.Sequence, collections.abc.Hashable):
         return self.data.upper()
 
     def zfill(self, width):
-        return self.data.zfill(width)
+        zeros = self._ch_make([48] * self._ch_margin(width))
+        points = self._ch_codepoints
+        if len(points) > 0 and any([points[0] == 43, points[0] == 45]):  # + or -
+            return self[:1] + zeros + self[1:]
+        return zeros + self
 
     def removeprefix(self, prefix: str) -> "AbcString":
         if self.startswith(prefix):

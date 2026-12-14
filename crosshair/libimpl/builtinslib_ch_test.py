@@ -1133,6 +1133,64 @@ def check_memoryview_conversions(view: memoryview):
     )
 
 
+def check_buffer_split(
+    buffer: Union[bytes, bytearray], sep: Optional[bytes], maxsplit: int
+):
+    """post: _"""
+    return compare_results(lambda b, *a: b.split(*a), buffer, sep, maxsplit)
+
+
+def check_buffer_rsplit(
+    buffer: Union[bytes, bytearray], sep: Optional[bytes], maxsplit: int
+):
+    """post: _"""
+    return compare_results(lambda b, *a: b.rsplit(*a), buffer, sep, maxsplit)
+
+
+def check_buffer_splitlines(buffer: Union[bytes, bytearray], keepends: bool):
+    """post: _"""
+    return compare_results(lambda b, *a: b.splitlines(*a), buffer, keepends)
+
+
+def check_buffer_padding(
+    buffer: Union[bytes, bytearray], width: int, fill: Union[bytes, bytearray]
+):
+    """post: _"""
+    return compare_results(
+        lambda b, w, f: (b.ljust(w, f), b.rjust(w, f), b.center(w, f), b.zfill(w)),
+        buffer,
+        width,
+        fill,
+    )
+
+
+def check_buffer_expandtabs(buffer: Union[bytes, bytearray], tabsize: int):
+    """post: _"""
+    return compare_results(lambda b, *a: b.expandtabs(*a), buffer, tabsize)
+
+
+def check_buffer_case_transforms(buffer: Union[bytes, bytearray]):
+    """post: _"""
+    return compare_results(lambda b: (b.capitalize(), b.title()), buffer)
+
+
+def check_buffer_predicates(buffer: Union[bytes, bytearray]):
+    """post: _"""
+    return compare_results(
+        lambda b: (
+            b.isalnum(),
+            b.isalpha(),
+            b.isascii(),
+            b.isdigit(),
+            b.islower(),
+            b.isspace(),
+            b.istitle(),
+            b.isupper(),
+        ),
+        buffer,
+    )
+
+
 # Check operators
 
 
