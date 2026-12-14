@@ -4,7 +4,7 @@ import math
 import sys
 import weakref
 from abc import ABCMeta
-from typing import List, Set
+from typing import Dict, List, Set
 
 import pytest
 
@@ -570,6 +570,67 @@ def test_dict_key_containment():
         return x not in abc
 
     check_states(numstr, POST_FAIL)
+
+
+@pytest.mark.parametrize(
+    "container",
+    [
+        frozenset(["two", "four"]),
+        {"two": 2, "four": 4}.keys(),
+    ],
+)
+def test_hashed_container_containment(container):
+    def f(x: str) -> bool:
+        """
+        post: _
+        """
+        return x not in container
+
+    check_states(f, POST_FAIL)
+
+
+def test_dict_items_containment():
+    items = {"two": 2, "four": 4}.items()
+
+    def f(x: str, y: int) -> bool:
+        """
+        post: _
+        """
+        return (x, y) not in items
+
+    check_states(f, POST_FAIL)
+
+
+def test_dict_items_containment_with_unhashable_value():
+    items = {"two": []}.items()
+
+    def f(x: str) -> bool:
+        """
+        post: _
+        """
+        return (x, []) not in items
+
+    check_states(f, POST_FAIL)
+
+
+def test_dict_keys_equality():
+    def f(d: Dict[int, int]) -> bool:
+        """
+        post: _
+        """
+        return d.keys() != {12345: 0, 67890: 0}.keys()
+
+    check_states(f, POST_FAIL)
+
+
+def test_dict_items_equality():
+    def f(d: Dict[int, int]) -> bool:
+        """
+        post: _
+        """
+        return d.items() != {12345: 6, 67890: 8}.items()
+
+    check_states(f, POST_FAIL)
 
 
 def test_dict_comprehension_basic():

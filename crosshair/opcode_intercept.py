@@ -382,22 +382,36 @@ class BoolStashingValue:
         return True
 
 
+_DICT_KEYS_TYPE: type = type({}.keys())
+_DICT_ITEMS_TYPE: type = type({}.items())
+
+
+def _contains_symbolic(item: object) -> bool:
+    if isinstance(item, CrossHairValue):
+        return True
+    return type(item) is tuple and any(map(_contains_symbolic, item))
+
+
 class ContainmentInterceptor(TracingModule):
     opcodes_wanted = frozenset([CONTAINS_OP])
 
     def trace_op(self, frame, codeobj, codenum):
         item = frame_stack_read(frame, -2)
-        if not isinstance(item, CrossHairValue):
+        if not _contains_symbolic(item):
             return
         container = frame_stack_read(frame, -1)
         containertype = type(container)
         new_container = None
         if containertype is str:
             new_container = DeoptimizedContainer(container)
-        elif containertype is set:
+        elif containertype is set or containertype is frozenset:
             new_container = ShellMutableSet(LinearSet(container))
         elif containertype is dict:
             new_container = SimpleDict(list(container.items()))
+        elif containertype is _DICT_KEYS_TYPE:
+            new_container = SimpleDict([(k, None) for k in container])
+        elif containertype is _DICT_ITEMS_TYPE:
+            new_container = SimpleDict(list(container)).items()
         elif containertype is range:
             new_container = SymbolicRange._ch_create_from_literal(container)
 
