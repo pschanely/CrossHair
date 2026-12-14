@@ -805,9 +805,12 @@ def _map_ann(node: Any, binds: Dict[str, str]) -> str:
             if isinstance(member, _ast.Constant) and member.value is None:
                 continue
             try:
-                return _map_ann(member, binds)
+                mapped = _map_ann(member, binds)
             except _Unsupported:
                 continue
+            if mapped.startswith("Callable[") and not _callable_choices(mapped):
+                continue
+            return mapped
         raise _Unsupported("union")
     if isinstance(node, _ast.Subscript):
         base = (
@@ -835,16 +838,21 @@ def _map_ann(node: Any, binds: Dict[str, str]) -> str:
                 raise _Unsupported("Callable parameters")
             return f"Callable[{mapped_parameters}, {_map_ann(result, binds)}]"
         if base == "Optional":
-            return _map_ann(elts[0], binds)
+            mapped = _map_ann(elts[0], binds)
+            if mapped.startswith("Callable[") and _callable_choices(mapped):
+                return mapped
+            raise _Unsupported("Optional without a supported callable")
         if base == "Union":
             for member in elts:
                 if isinstance(member, _ast.Constant) and member.value is None:
                     continue
                 try:
-                    return _map_ann(member, binds)
+                    mapped = _map_ann(member, binds)
                 except _Unsupported:
                     continue
-            raise _Unsupported("Union")
+                if mapped.startswith("Callable[") and _callable_choices(mapped):
+                    return mapped
+            raise _Unsupported("Union without a callable")
         if base in (
             "Iterable",
             "Sequence",
@@ -966,7 +974,7 @@ def _callable_choices(annotation: str) -> Optional[Tuple[CallableChoice, ...]]:
     try:
         resolved = _ann(annotation)
     except Exception:
-        return ()
+        return () if annotation.startswith("Callable[") else None
     if typing.get_origin(resolved) is not ABCCallable:
         return None
     parameters, _result = typing.get_args(resolved)
@@ -1116,13 +1124,17 @@ def _shapes(
     overloads: List[Any], binds: Dict[str, str], module: str, is_method: bool
 ) -> List[Shape]:
     """The ordered, de-duplicated call shapes across an op's overloads, the primary
-    shape first.  The primary is the first non-empty REQUIRED shape; a maximal
-    (optional-filled) shape never displaces it, and an op whose required form takes no
-    arguments keeps that empty primary.  [] when no overload could be mapped."""
+    shape first. The primary is the first REQUIRED shape that is empty or has a
+    variable argument; a callable-only shape does not hide a later shape with
+    symbolic inputs. [] when no overload could be mapped."""
     groups: Dict[_CallKey, List[Tuple[Arg, ...]]] = {}
     input_keys: Dict[_CallKey, Tuple[Tuple[str, bool], ...]] = {}
     order: List[_CallKey] = []
     primary_key: Optional[_CallKey] = None
+    fixed_callable_key: Optional[_CallKey] = None
+    empty_required_key: Optional[_CallKey] = None
+    first_plain_input_key: Optional[_CallKey] = None
+    first_input_key: Optional[_CallKey] = None
     for fn in overloads:
         # variants[0] is the required shape; a maximal shape (idx > 0) is never primary.
         for idx, variant in enumerate(_overload_variants(fn, binds, module, is_method)):
@@ -1142,9 +1154,31 @@ def _shapes(
                 order.append(key)
             if variant not in groups[key]:
                 groups[key].append(variant)
-            if primary_key is None and variant and idx == 0:
-                primary_key = key
-    chosen = primary_key if primary_key is not None else (order[0] if order else None)
+            if input_keys[key]:
+                if first_input_key is None:
+                    first_input_key = key
+                if first_plain_input_key is None and not any(
+                    arg.fixed_callable for arg in variant
+                ):
+                    first_plain_input_key = key
+            if idx == 0:
+                if primary_key is None and input_keys[key]:
+                    if not any(arg.fixed_callable for arg in variant):
+                        primary_key = key
+                    elif fixed_callable_key is None:
+                        fixed_callable_key = key
+                elif empty_required_key is None and not variant:
+                    empty_required_key = key
+    required_keys = [
+        key
+        for key in (primary_key, empty_required_key, fixed_callable_key)
+        if key is not None
+    ]
+    chosen = min(required_keys, key=order.index) if required_keys else None
+    if chosen is None:
+        chosen = first_plain_input_key or first_input_key
+    if chosen is None and order:
+        chosen = order[0]
     if chosen is not None:
         order.remove(chosen)
         order.insert(0, chosen)
@@ -1986,8 +2020,8 @@ def op_call(
         arg_names=(recv, *argnames),
         eval_globals={},
         shape=shape,
-        signature_module=module,
-        signature_name=method,
+        signature_module=module if call_shape.has_fixed_callable else None,
+        signature_name=method if call_shape.has_fixed_callable else None,
     )
 
 
@@ -2010,8 +2044,8 @@ def func_call(module: str, name: str, shape: int = 0) -> Optional[CallSpec]:
         arg_names=tuple(argnames),
         eval_globals={"_fn": fn},
         shape=shape,
-        signature_module=module,
-        signature_name=name,
+        signature_module=module if call_shape.has_fixed_callable else None,
+        signature_name=name if call_shape.has_fixed_callable else None,
     )
 
 
@@ -2205,6 +2239,7 @@ NOT_VALUE_FUNCTION: Dict[str, str] = {
     "re.finditer": "returns an iterator; not value-comparable",
     "heapq.merge": "returns a lazy iterator; not value-comparable",
     "difflib.context_diff": "returns a lazy generator; not value-comparable",
+    "difflib.ndiff": "returns a lazy generator; not value-comparable",
     "difflib.unified_diff": "returns a lazy generator; not value-comparable",
     "codecs.iterencode": "returns a lazy generator; not value-comparable",
     # nondeterministic: draws from os.urandom, so concrete != symbolic by design:
@@ -2440,6 +2475,8 @@ SIDE_EFFECT_OVERRIDES: Dict[str, str] = {
     "ossaudiodev.open": "opens the audio device for writing (I/O)",
     "pydoc.pipepager": "pipes text to a pager subprocess (I/O)",
     "pydoc.tempfilepager": "writes text to a temp file and launches a pager (I/O)",
+    "pydoc.pipe_pager": "pipes text to a pager subprocess (I/O)",
+    "pydoc.tempfile_pager": "writes text to a temp file and launches a pager (I/O)",
     # --- method forms and posix twins the single-input probe misses.  The live
     # sweep (test_uncategorized_ops_probe_cleanly) probes each op with ONE fuzzed
     # input, which errors before the I/O call fires -- but measure_support's real
@@ -2898,6 +2935,19 @@ def _classify(
             None,
             None,
             None,
+        )
+    # Module-level turtle wrappers and Turtle/RawTurtle methods can create or drive
+    # a Tk canvas. Vec2D is a pure coordinate type and stays in the value surface.
+    if seedkey.startswith("turtle.") and not (
+        seedkey == "turtle.Vec2D" or seedkey.startswith("turtle.Vec2D.")
+    ):
+        return (
+            None,
+            None,
+            None,
+            None,
+            None,
+            "uses the Tk turtle GUI (blocks in headless probes)",
         )
     nvf = NOT_VALUE_FUNCTION.get(seedkey)
     if nvf is not None:  # drivable, but the forward differential can't judge it
