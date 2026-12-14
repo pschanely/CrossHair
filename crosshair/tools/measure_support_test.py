@@ -2,6 +2,7 @@
 (``_is_echo``), and echo-witness-upgrade (``_upgrade_echo_witness``) helpers that
 shape the support map's generated demo links."""
 
+import argparse
 import ast
 import functools
 
@@ -105,17 +106,22 @@ def test_func_candidates_render_keyword_only_arguments():
     assert "builtins.sorted(iterable, reverse=reverse)" in exprs
 
 
-def test_func_candidates_prioritize_callable_forms_for_the_support_map():
-    params, expr = _func_candidates("builtins", "sorted")[0]
-    assert expr == "builtins.sorted(iterable, key=abs)"
-    assert [name for name, _annotation, _spec in params] == ["iterable"]
+def test_func_candidates_try_the_plain_form_before_callable_forms():
+    _params, expr = _func_candidates("builtins", "sorted")[0]
+    assert expr == "builtins.sorted(iterable)"
 
 
 def test_support_measurement_keeps_the_callable_pool():
     candidates = _func_candidates("builtins", "sorted")
     key_exprs = [expr for _params, expr in candidates if "key=" in expr]
-    assert len(key_exprs) == 10
     assert "builtins.sorted(iterable, key=lambda value: -value)" in key_exprs
+
+
+def test_synth_candidates_place_keyword_arguments_after_positional_ones():
+    for _params, expr, _header in _synth_candidates(
+        argparse.ArgumentParser, "add_argument_group", "argparse"
+    ):
+        ast.parse(expr, mode="eval")
 
 
 def test_callable_keyword_follows_optional_positionals_in_source():

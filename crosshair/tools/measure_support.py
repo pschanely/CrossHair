@@ -90,7 +90,7 @@ from crosshair.inputgen import (  # shared surface + valid-input generation
     is_deterministic,
     op_call,
     receiver_name,
-    render_shape_args,
+    render_args,
     surface,
     tuple_strategy,
 )
@@ -600,17 +600,9 @@ def _synth_candidates(
     recv_ann = RECV.get(typ, (f"{module}.{typ.__name__}", {}))[0]
     header = "" if module == "builtins" else f"import {module}\n"
     cands = []
-    shapes = sorted(
-        _candidate_sigs(typ, method, module),
-        key=lambda shape: not shape.has_fixed_callable,
-    )
-    for shape in shapes:
-        argnames = list(shape.arg_names)
-        recv = receiver_name(argnames)
-        if any(arg.fixed_callable is not None for arg in shape.variants[0]):
-            expr = f"{recv}.{method}({render_shape_args(shape.variants[0])})"
-        else:
-            expr = call_expr(method, argnames, recv, [kw for _n, kw in shape.key])
+    for shape in _candidate_sigs(typ, method, module):
+        recv = receiver_name(shape.arg_names)
+        expr = call_expr(method, shape.variants[0], recv)
         if expr is None:  # operator form needs an arg the sig doesn't supply
             continue
         recv_param = (recv, recv_ann, _ann(recv_ann))
@@ -623,12 +615,8 @@ def _func_candidates(module: str, func: str) -> List[Tuple[Any, str]]:
     """[(params, expr), ...] candidate calls for ``module.func``, best-effort first;
     ``params`` as in :func:`_synth_candidates` (no receiver)."""
     cands = []
-    shapes = sorted(
-        _func_candidate_sigs(module, func),
-        key=lambda shape: not shape.has_fixed_callable,
-    )
-    for shape in shapes:
-        expr = f"{module}.{func}({render_shape_args(shape.variants[0])})"
+    for shape in _func_candidate_sigs(module, func):
+        expr = f"{module}.{func}({render_args(shape.variants[0])})"
         for params in _variant_params(shape, module, func):
             cands.append((params, expr))
     return cands

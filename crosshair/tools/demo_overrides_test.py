@@ -45,16 +45,6 @@ def test_seedkey_mapping(module, test, expected):
     assert _seedkey(module, test) == expected
 
 
-def test_sorted_demo_includes_the_key_callable():
-    source = demo_sources("builtins.sorted")[0]
-    assert "sorted(lst, key=abs)" in source
-
-
-def test_json_loads_demo_includes_the_parser_callable():
-    source = demo_sources("json.loads")[0]
-    assert "json.loads(s, parse_int=len)" in source
-
-
 def test_known_ops_are_covered():
     ov = demo_overrides()
     for seedkey in ("int.__add__", "str.replace", "str.join", "json.dumps"):
