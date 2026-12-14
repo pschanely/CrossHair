@@ -633,6 +633,30 @@ def test_dict_items_equality():
     check_states(f, POST_FAIL)
 
 
+_SET_OPERATORS = {
+    "&": lambda a, b: a & b,
+    "|": lambda a, b: a | b,
+    "-": lambda a, b: a - b,
+    "^": lambda a, b: a ^ b,
+}
+
+
+@pytest.mark.parametrize("op", _SET_OPERATORS.keys())
+@pytest.mark.parametrize("view", ["keys", "items"])
+def test_dict_view_operator_with_symbolic_right_operand(view, op):
+    apply_op = _SET_OPERATORS[op]
+    concrete = getattr({12345: 6, 67890: 8}, view)()
+    expected = apply_op(concrete, getattr({12345: 6, 11111: 2}, view)())
+
+    def f(d: Dict[int, int]) -> bool:
+        """
+        post: _
+        """
+        return apply_op(concrete, getattr(d, view)()) != expected
+
+    check_states(f, POST_FAIL)
+
+
 def test_dict_comprehension_basic():
     with standalone_statespace as space:
         with NoTracing():

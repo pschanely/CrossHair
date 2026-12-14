@@ -22,6 +22,7 @@ from numbers import Integral, Number, Real
 from sys import maxunicode, version_info
 from types import FunctionType, MethodDescriptorType, WrapperDescriptorType
 from typing import (
+    AbstractSet,
     Any,
     BinaryIO,
     Callable,
@@ -5903,6 +5904,29 @@ def _set_repr(self):
     return "{" + contents + "}"
 
 
+def _isdisjoint_without_hashing(self_type: Type[AbstractSet]) -> Callable:
+    native_isdisjoint = self_type.isdisjoint
+
+    def isdisjoint(self, other):
+        with NoTracing():
+            self_pytype = python_type(self)
+            if not issubclass(self_pytype, self_type):
+                raise TypeError(
+                    f"descriptor 'isdisjoint' for '{self_type.__name__}' objects "
+                    f"doesn't apply to a '{name_of_type(self_pytype)}' object"
+                )
+            both_native = type(self) is self_type and type(other) in (set, frozenset)
+        if both_native:
+            return native_isdisjoint(self, other)
+        for item in other:
+            if item in self:
+                return False
+        return True
+
+    functools.update_wrapper(isdisjoint, native_isdisjoint)
+    return isdisjoint
+
+
 def _str(*a) -> Union[str, AnySymbolicStr]:
     with NoTracing():
         if len(a) == 1:
@@ -6252,6 +6276,10 @@ def make_registrations():
     register_patch(set.copy, with_checked_self(set, "copy"))
     register_patch(frozenset.copy, with_checked_self(frozenset, "copy"))
     register_patch(set.pop, with_checked_self(set, "pop"))
+    for set_like_type in (set, frozenset, type({}.keys()), type({}.items())):
+        register_patch(
+            set_like_type.isdisjoint, _isdisjoint_without_hashing(set_like_type)
+        )
 
     # Patches on int
     register_patch(int.__repr__, with_checked_self(int, "__repr__"))
