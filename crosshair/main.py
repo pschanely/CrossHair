@@ -659,7 +659,9 @@ def checked_fn_load(qualname: str, stderr: TextIO) -> Optional[FunctionInfo]:
         print(f'"{qualname}" does not target a function.', file=stderr)
         return None
     if obj.get_callable() is None:
-        print(f'Cannot determine signature of "{qualname}"', file=stderr)
+        signature_error = obj.signature_error()
+        detail = "" if signature_error is None else f": {signature_error}"
+        print(f'Cannot determine signature of "{qualname}"{detail}', file=stderr)
         return None
     return obj
 
@@ -781,6 +783,13 @@ def cover(
         debug("Begin cover on", ctxfn.name)
         pair = ctxfn.get_callable()
         if pair is None:
+            signature_error = ctxfn.signature_error()
+            if signature_error is not None:
+                print(
+                    f"Skipping {ctxfn.name}: "
+                    f"cannot determine signature: {signature_error}",
+                    file=stderr,
+                )
             continue
         fn = pair[0]
 

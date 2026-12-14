@@ -1,0 +1,6 @@
+* When a function's type annotations cannot be resolved (for example, a name
+  imported only under ``TYPE_CHECKING``), ``crosshair cover`` now reports the
+  function as skipped, and ``crosshair check --list_targets`` reports the
+  unresolved name instead of "no conditions". Error messages for single-function
+  targets also name the unresolved annotation.
+  (`see #380 <https://github.com/pschanely/CrossHair/issues/380>`__)

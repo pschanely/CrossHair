@@ -312,6 +312,39 @@ def test_list_targets_reports_checked_and_skipped(root, capsys):
     assert exitcode == 0
 
 
+UNRESOLVABLE_SIGNATURE_FOO = {
+    "foo.py": """
+def missing_annotation(p: "NotDefinedAnywhere") -> int:
+    ''' post: _ == 2 '''
+    return 1
+
+def fine(x: int) -> int:
+    return x
+"""
+}
+
+
+def test_unresolvable_signature_is_reported(root, capsys):
+    simplefs(root, UNRESOLVABLE_SIGNATURE_FOO)
+    reason = "cannot determine signature: name 'NotDefinedAnywhere' is not defined"
+    with add_to_pypath(root):
+        assert unwalled_main(["check", str(root / "foo.py"), "--list_targets"]) == 0
+        out, _ = capsys.readouterr()
+        assert f"foo.missing_annotation: not checked ({reason})" in out
+
+        assert unwalled_main(["cover", str(root / "foo.py")]) == 0
+        out, err = capsys.readouterr()
+        assert f"Skipping missing_annotation: {reason}" in err
+        assert "fine(0)" in out
+
+        assert unwalled_main(["search", "foo.missing_annotation"]) == 2
+        _, err = capsys.readouterr()
+        assert (
+            'Cannot determine signature of "foo.missing_annotation": '
+            "name 'NotDefinedAnywhere' is not defined"
+        ) in err
+
+
 def test_list_targets_json(root, capsys):
     simplefs(root, MIXED_TARGETS)
     exitcode = unwalled_main(

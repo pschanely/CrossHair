@@ -1180,7 +1180,13 @@ def analyze_function(
             conditions = class_conditions.methods.get(ctxfn.name)
 
     if conditions is None:
-        return [SkippedCheckable(_function_target(ctxfn), "no conditions")]
+        signature_error = ctxfn.signature_error()
+        reason = (
+            "no conditions"
+            if signature_error is None
+            else f"cannot determine signature: {signature_error}"
+        )
+        return [SkippedCheckable(_function_target(ctxfn), reason)]
     syntax_messages = list(conditions.syntax_messages())
     if syntax_messages:
         debug("Syntax error(s): ", *(m.message for m in syntax_messages))

@@ -192,6 +192,16 @@ class FunctionInfo:
         # Cannot get a signature:
         return None
 
+    def signature_error(self) -> Optional[str]:
+        """
+        Describe why the signature could not be resolved, or return None.
+
+        `get_callable()` can also return None for other reasons (e.g. a property
+        with a setter); in those cases this returns None.
+        """
+        self.get_callable()
+        return self._sig if isinstance(self._sig, str) else None
+
     def patch_logic(self, patched: Callable) -> Union[None, Callable, Descriptor]:
         desc = self.descriptor
         if isinstance(desc, FunctionType):
