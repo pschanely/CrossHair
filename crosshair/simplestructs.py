@@ -3,7 +3,9 @@ import copy
 import itertools
 import numbers
 import operator
+import sys
 from abc import abstractmethod
+from types import MappingProxyType
 from typing import (
     Any,
     Callable,
@@ -19,7 +21,7 @@ from typing import (
 )
 
 from crosshair import smt
-from crosshair.core import deep_realize, python_type, smt_for_python_eq
+from crosshair.core import deep_realize, python_type, realize, smt_for_python_eq
 from crosshair.tracers import NoTracing, ResumedTracing, tracing_iter
 from crosshair.util import (
     CrossHairInternal,
@@ -32,37 +34,60 @@ from crosshair.util import (
 )
 
 
-class dict_values(collections.abc.ValuesView):
+class DictViewBase(EmulatesTypeAttributes):
+    """Shared behavior for views over a mapping that emulate the native dict views."""
+
+    _mapping: Mapping
+
+    @abstractmethod
+    def _native_view(self, native_dict: dict) -> Any:
+        """The native view of ``native_dict`` that this view emulates."""
+
+    def __ch_pytype__(self):
+        return type(self._native_view({}))
+
+    def __ch_realize__(self):
+        return self._native_view(realize(self._mapping))
+
     def __ch_deep_realize__(self, memo):
-        return deep_realize(self._mapping).values()
+        return self._native_view(deep_realize(self._mapping, memo))
 
     def __reversed__(self):
-        return reversed(list(self._mapping.values()))
+        return reversed(list(self))
 
     def __repr__(self):
-        return f"{self.__class__.__name__}({list(self._mapping.values())!r})"
+        return f"{self.__class__.__name__}({list(self)!r})"
+
+    if sys.version_info >= (3, 10):
+
+        @property
+        def mapping(self) -> MappingProxyType:
+            return MappingProxyType(self._mapping)
 
 
-class dict_keys(collections.abc.KeysView):
-    def __ch_deep_realize__(self, memo):
-        return deep_realize(self._mapping).keys()
-
-    def __reversed__(self):
-        return reversed(list(self._mapping.keys()))
-
-    def __repr__(self):
-        return f"{self.__class__.__name__}({list(self._mapping.keys())!r})"
+class dict_values(DictViewBase, collections.abc.ValuesView):
+    def _native_view(self, native_dict: dict) -> Any:
+        return native_dict.values()
 
 
-class dict_items(collections.abc.ItemsView):
-    def __ch_deep_realize__(self, memo):
-        return deep_realize(self._mapping).items()
+class dict_keys(DictViewBase, collections.abc.KeysView):
+    def _native_view(self, native_dict: dict) -> Any:
+        return native_dict.keys()
 
-    def __reversed__(self):
-        return reversed(list(self._mapping.items()))
 
-    def __repr__(self):
-        return f"{self.__class__.__name__}({list(self._mapping.items())!r})"
+class dict_items(DictViewBase, collections.abc.ItemsView):
+    def _native_view(self, native_dict: dict) -> Any:
+        return native_dict.items()
+
+    def __contains__(self, item):
+        if not isinstance(item, tuple) or len(item) != 2:
+            return False
+        key, value = item
+        try:
+            found = self._mapping[key]
+        except KeyError:
+            return False
+        return found is value or found == value
 
 
 class MapBase(collections.abc.MutableMapping, EmulatesTypeAttributes):
