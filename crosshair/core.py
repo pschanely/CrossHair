@@ -276,6 +276,9 @@ class ExceptionFilter:
                 space = optional_context_statespace()
                 if space is not None:
                     space.mark_approximate()
+            if isinstance(exc_value, SideEffectDetected):
+                exc_value.args = deep_realize(exc_value.args)
+                return False
             if isinstance(exc_value, (Exception, PreconditionFailed)):
                 if smt.is_solver_error(exc_value) or isinstance(
                     exc_value,
@@ -1451,6 +1454,12 @@ def analyze_calltree(
 
     def report_nondeterminism(exc: NotDeterministic) -> PathOutcome[CallAnalysis]:
         # TODO: Improve nondeterminism helpfulness
+        return report_exec_err(
+            exc,
+            "NotDeterministic: Found a different execution paths after making the same decisions",
+        )
+
+    def report_exec_err(exc: BaseException, detail: str) -> PathOutcome[CallAnalysis]:
         tb = extract_tb(exc.__traceback__)
         frame_filename, frame_lineno = frame_summary_for_fn(conditions.src_fn, tb)
         msg_gen = MessageGenerator(conditions.src_fn)
@@ -1462,7 +1471,7 @@ def analyze_calltree(
                 [
                     msg_gen.make(
                         MessageType.EXEC_ERR,
-                        "NotDeterministic: Found a different execution paths after making the same decisions",
+                        detail,
                         frame_filename,
                         frame_lineno,
                         "".join(format_exception(type(exc), exc, exc.__traceback__)),
@@ -1479,13 +1488,21 @@ def analyze_calltree(
         nonlocal failing_precondition, failing_precondition_reason
         nonlocal num_confirmed_paths
         # The real work happens here!:
-        call_analysis = attempt_call(
-            conditions,
-            args,
-            short_circuit,
-            enforced_conditions,
-            clear_failing_precondition,
-        )
+        try:
+            call_analysis = attempt_call(
+                conditions,
+                args,
+                short_circuit,
+                enforced_conditions,
+                clear_failing_precondition,
+            )
+        except SideEffectDetected as exc:
+            with ResumedTracing():
+                space.detach_path()
+            detail = f"SideEffectDetected: {exc} " + make_counterexample_message(
+                conditions, args
+            )
+            return report_exec_err(exc, detail)
         cur_precondition = call_analysis.failing_precondition
         if failing_precondition is not None and cur_precondition is not None:
             if (
@@ -1767,10 +1784,6 @@ def explore_paths(
         with ExceptionFilter() as efilter, ResumedTracing():
             ret = fn(args)
         if efilter.user_exc:
-            if isinstance(efilter.user_exc[0], NotDeterministic):
-                raise NotDeterministic
-            if isinstance(efilter.user_exc[0], SideEffectDetected):
-                raise efilter.user_exc[0]
             user_exc, user_exc_stack = efilter.user_exc
         with ResumedTracing():
             candidate = on_path_complete(

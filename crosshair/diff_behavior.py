@@ -7,7 +7,6 @@ import traceback
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple, Union
 
 from crosshair import IgnoreAttempt
-from crosshair.auditwall import SideEffectDetected
 from crosshair.behavior_compare import flexible_equal
 from crosshair.core import ExceptionFilter, deep_realize, explore_paths
 from crosshair.fnutil import FunctionInfo
@@ -72,8 +71,6 @@ def describe_behavior(
         return (ret, None)
     if efilter.user_exc is not None:
         exc = efilter.user_exc[0]
-        if isinstance(exc, SideEffectDetected):
-            raise exc
         debug("user-level exception found", repr(exc), *efilter.user_exc[1])
         return (None, exc)
     if efilter.ignore:
