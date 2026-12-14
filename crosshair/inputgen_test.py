@@ -1,6 +1,7 @@
 """Tests for crosshair.inputgen -- the operation catalog and input generation."""
 
 import ast
+import fractions
 import gettext
 import importlib
 import multiprocessing
@@ -21,6 +22,7 @@ pytest.importorskip("hypothesis")  # imported by crosshair.inputgen
 from crosshair.inputgen import (
     NOT_VALUE_FUNCTION,
     SIDE_EFFECT_OVERRIDES,
+    Arg,
     _callable_choices,
     _candidate_sigs,
     _func_candidate_sigs,
@@ -113,6 +115,59 @@ def test_dis_stack_effect_does_not_override_a_non_callable_shape_signature():
     assert call.signature_name is None
     if sys.version_info >= (3, 15):
         assert not can_synthesize_inputs(call)
+
+
+@pytest.mark.parametrize(
+    "module,name,expect_expr",
+    [
+        ("os", "listdir", "_fn(path)"),
+        ("heapq", "nlargest", "_fn(n, iterable)"),
+        ("builtins", "sorted", "_fn(iterable)"),
+    ],
+)
+def test_primary_shape_varies_arguments_without_a_fixed_callable(
+    module, name, expect_expr
+):
+    call = func_call(module, name)
+    assert call is not None and call.expr == expect_expr
+
+
+def test_callable_only_overload_does_not_displace_an_empty_primary():
+    call = op_call(list, "sort")
+    assert call is not None and call.expr == "a.sort()"
+
+
+@pytest.mark.parametrize(
+    "annotation,expect_sources",
+    [
+        ("Callable[[object], bool]", ["bool"]),
+        ("Callable[[object], object]", ["lambda value: value", "bool", "str"]),
+        ("Callable[[int], bytes]", []),
+        (
+            "Callable[[int], int]",
+            ["abs", "lambda value: -value", "lambda value: value", "bool"],
+        ),
+    ],
+)
+def test_callable_choices_accept_the_parameters_and_return_the_result(
+    annotation, expect_sources
+):
+    choices = _callable_choices(annotation)
+    assert [choice.source for choice in choices] == expect_sources
+
+
+def test_callback_object_parameters_are_not_mapped_to_int():
+    node = ast.parse("Callable[[Any], bool]", mode="eval").body
+    assert _map_ann(node, {}) == "Callable[[object], bool]"
+
+
+def test_private_callable_parameters_are_left_out():
+    shapes = _candidate_sigs(fractions.Fraction, "__int__", "fractions")
+    assert not any(shape.has_fixed_callable for shape in shapes)
+
+
+def test_callable_slots_share_a_choice_rather_than_multiplying():
+    assert len(_func_candidate_sigs("json", "loads")) < 10
 
 
 def test_callable_only_required_shape_does_not_hide_heapq_merge_inputs():
@@ -472,9 +527,6 @@ def test_required_callable_is_baked_into_reduce_call():
     assert call.signature_name == "reduce"
     assert call.invoke(([1, 2, 3],)) == 6
     assert inputs_for(call, k=3, seedkey="functools.reduce")
-    choice = shapes[0].variants[0][0].fixed_callable
-    assert choice is not None
-    assert eval(choice.source)(1, 2) == choice.function(1, 2)
 
 
 def test_optional_callable_is_baked_into_sorted_key_call():
@@ -655,9 +707,20 @@ def test_can_synthesize_inputs_reports_unconstructable_arguments():
 def test_operator_syntax_yields_to_the_dunder_form_when_it_cannot_place_args():
     # `a ** x` has room for one operand; int.__pow__'s (value, mod) overload needs
     # the explicit form rather than dropping `mod`.
-    assert call_expr("__pow__", ["x"]) == "a ** x"
-    assert call_expr("__pow__", ["value", "mod"]) == "a.__pow__(value, mod)"
+    assert call_expr("__pow__", _positional("x")) == "a ** x"
+    assert call_expr("__pow__", _positional("value", "mod")) == "a.__pow__(value, mod)"
     assert call_expr("__pow__", []) is None  # no operand to apply
+
+
+def _positional(*names):
+    return [Arg(name, "int", (), False) for name in names]
+
+
+def test_call_expr_places_keyword_arguments_after_positional_ones():
+    args = [Arg("prefix_chars", "str", (), True), *_positional("title")]
+    assert call_expr("add_argument_group", args) == (
+        "a.add_argument_group(title, prefix_chars=prefix_chars)"
+    )
 
 
 # Literal[...] elements that aren't bare constants.

@@ -1,3 +1,3 @@
-* The standard-library support map now measures higher-order operations with
-  concrete callable arguments, including ``functools.reduce``, sorting ``key=``
-  functions, and JSON parser callbacks.
+* The standard-library support map now measures operations that require a
+  callable argument, such as ``functools.reduce``, by passing a concrete function
+  in the call.

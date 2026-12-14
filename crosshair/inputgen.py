@@ -24,11 +24,11 @@ import functools
 import importlib
 import inspect
 import io
-import itertools
 import multiprocessing
 import sys
 import typing
 from collections.abc import Callable as ABCCallable
+from collections.abc import Sized
 from dataclasses import dataclass, replace
 from typing import (
     Any,
@@ -208,52 +208,45 @@ def receiver_name(argnames: Sequence[str]) -> str:
     return recv
 
 
-def render_args(
-    argnames: Sequence[str], keywords: Optional[Sequence[bool]] = None
-) -> str:
-    """Render a call's argument list: ``name`` positionally, ``name=name`` where the
-    parallel ``keywords`` flag is set (keyword-only args)."""
-    if keywords is None:
-        keywords = [False] * len(argnames)
-    return ", ".join(f"{n}={n}" if kw else n for n, kw in zip(argnames, keywords))
+def render_args(args: Sequence["Arg"]) -> str:
+    """Render a call's argument list: positional arguments first, then keyword-only
+    ones as ``name=value``.  Each value is :attr:`Arg.source`."""
+    positional = [arg.source for arg in args if not arg.keyword]
+    keyword = [f"{arg.name}={arg.source}" for arg in args if arg.keyword]
+    return ", ".join(positional + keyword)
 
 
-def call_expr(
-    method: str,
-    argnames: Sequence[str],
-    recv: str = "a",
-    keywords: Optional[Sequence[bool]] = None,
-) -> Optional[str]:
-    """The source expression invoking ``method`` on receiver ``recv`` with the
-    given argument names, or None when an operator form needs an argument the
-    signature doesn't supply.  ``keywords`` marks arguments to pass by keyword.
+def call_expr(method: str, args: Sequence["Arg"], recv: str = "a") -> Optional[str]:
+    """The source expression invoking ``method`` on receiver ``recv`` with ``args``,
+    or None when an operator form needs an argument the signature doesn't supply.
 
-    Every name in ``argnames`` appears in the result: the operator syntaxes place
-    exactly one operand, so an overload supplying more (``int.__pow__``'s
-    ``(x, modulo)``) uses the explicit dunder form rather than silently dropping
-    the extra argument.  Callers rely on this to pair an argument tuple with an
-    expression that consumes all of it."""
+    Every argument appears in the result: the operator syntaxes place exactly one
+    operand, so an overload supplying more (``int.__pow__``'s ``(x, modulo)``) uses
+    the explicit dunder form rather than silently dropping the extra argument.
+    Callers rely on this to pair an argument tuple with an expression that consumes
+    all of it."""
     takes_one_operand = method in _BINOP or method in (
         "__divmod__",
         "__contains__",
         "__getitem__",
     )
-    if takes_one_operand and not argnames:  # no operand to apply the operator to
+    if takes_one_operand and not args:  # no operand to apply the operator to
         return None
-    if len(argnames) == 1:
+    if len(args) == 1:
+        operand = args[0].source
         if method in _BINOP:
-            return f"{recv} {_BINOP[method]} {argnames[0]}"
+            return f"{recv} {_BINOP[method]} {operand}"
         if method == "__divmod__":
-            return f"divmod({recv}, {argnames[0]})"
+            return f"divmod({recv}, {operand})"
         if method == "__contains__":
-            return f"{argnames[0]} in {recv}"
+            return f"{operand} in {recv}"
         if method == "__getitem__":
-            return f"{recv}[{argnames[0]}]"
-    if method in _UNARY and not argnames:
+            return f"{recv}[{operand}]"
+    if method in _UNARY and not args:
         return _UNARY[method].format(a=recv)
-    if method in _CALLOP and not argnames:
+    if method in _CALLOP and not args:
         return _CALLOP[method].format(a=recv)
-    return f"{recv}.{method}({render_args(argnames, keywords)})"
+    return f"{recv}.{method}({render_args(args)})"
 
 
 ANN_NS = vars(typing) | {
@@ -828,7 +821,8 @@ def _map_ann(node: Any, binds: Dict[str, str]) -> str:
                 mapped_parameters = (
                     "["
                     + ", ".join(
-                        _map_ann(parameter, binds) for parameter in parameters.elts
+                        _map_callback_ann(parameter, binds)
+                        for parameter in parameters.elts
                     )
                     + "]"
                 )
@@ -836,7 +830,7 @@ def _map_ann(node: Any, binds: Dict[str, str]) -> str:
                 mapped_parameters = "..."
             else:
                 raise _Unsupported("Callable parameters")
-            return f"Callable[{mapped_parameters}, {_map_ann(result, binds)}]"
+            return f"Callable[{mapped_parameters}, {_map_callback_ann(result, binds)}]"
         if base == "Optional":
             mapped = _map_ann(elts[0], binds)
             if mapped.startswith("Callable[") and _callable_choices(mapped):
@@ -919,6 +913,15 @@ def _map_ann(node: Any, binds: Dict[str, str]) -> str:
     raise _Unsupported(type(node).__name__)
 
 
+def _map_callback_ann(node: Any, binds: Dict[str, str]) -> str:
+    """:func:`_map_ann` for a parameter or result type of a ``Callable``, except that
+    an unbound ``object``/``Any`` stays ``object``."""
+    name = getattr(node, "id", None) or getattr(node, "attr", None)
+    if name in ("object", "Any") and name not in binds:
+        return "object"
+    return _map_ann(node, binds)
+
+
 @dataclass(frozen=True)
 class Arg:
     """One argument of a call shape (the receiver excluded).  ``keyword`` renders it
@@ -931,86 +934,95 @@ class Arg:
     callable_choices: Tuple["CallableChoice", ...] = ()
     fixed_callable: Optional["CallableChoice"] = None
 
+    @property
+    def source(self) -> str:
+        """The expression passed for this argument: its name, or the source of its
+        fixed callable."""
+        return self.fixed_callable.source if self.fixed_callable else self.name
+
+
+def _is_subtype(sub: Any, sup: Any) -> bool:
+    sub = typing.get_origin(sub) or sub
+    sup = typing.get_origin(sup) or sup
+    try:
+        return isinstance(sub, type) and isinstance(sup, type) and issubclass(sub, sup)
+    except TypeError:  # a non-runtime-checkable protocol
+        return False
+
 
 @dataclass(frozen=True)
 class CallableChoice:
-    """A readable callable expression and the function it denotes."""
+    """A readable callable expression, the argument types it accepts, and the type
+    it returns (None: it returns its argument)."""
 
     source: str
-    function: Callable[..., Any]
     parameter_types: Tuple[type, ...]
+    return_type: Optional[type]
+
+    def fits(self, parameters: Sequence[Any], result: Any) -> bool:
+        """Whether this callable accepts every ``parameters`` type and returns a
+        ``result``."""
+        if len(parameters) != len(self.parameter_types):
+            return False
+        if not all(map(_is_subtype, parameters, self.parameter_types)):
+            return False
+        returned = parameters[0] if self.return_type is None else self.return_type
+        return _is_subtype(returned, result)
 
 
 _CALLABLE_POOL = (
-    CallableChoice(
-        "lambda left, right: left + right",
-        lambda left, right: left + right,
-        (int, int),
-    ),
-    CallableChoice(
-        "lambda left, right: left - right",
-        lambda left, right: left - right,
-        (int, int),
-    ),
-    CallableChoice("max", max, (int, int)),
-    CallableChoice("min", min, (int, int)),
-    CallableChoice("abs", abs, (int,)),
-    CallableChoice("lambda value: -value", lambda value: -value, (int,)),
-    CallableChoice("lambda value: value", lambda value: value, (int,)),
-    CallableChoice("bool", bool, (int,)),
-    CallableChoice("str", str, (int,)),
-    CallableChoice("len", len, (str,)),
-    CallableChoice("str.lower", str.lower, (str,)),
-    CallableChoice("str.upper", str.upper, (str,)),
-    CallableChoice("lambda value: value", lambda value: value, (str,)),
-    CallableChoice("len", len, (bytes,)),
-    CallableChoice("bytes.hex", bytes.hex, (bytes,)),
-    CallableChoice("lambda value: value", lambda value: value, (bytes,)),
+    CallableChoice("lambda left, right: left + right", (int, int), int),
+    CallableChoice("lambda left, right: left - right", (int, int), int),
+    CallableChoice("max", (int, int), int),
+    CallableChoice("min", (int, int), int),
+    CallableChoice("abs", (int,), int),
+    CallableChoice("lambda value: -value", (int,), int),
+    CallableChoice("lambda value: value", (object,), None),
+    CallableChoice("bool", (object,), bool),
+    CallableChoice("str", (object,), str),
+    CallableChoice("len", (Sized,), int),
+    CallableChoice("str.lower", (str,), str),
+    CallableChoice("str.upper", (str,), str),
+    CallableChoice("bytes.hex", (bytes,), str),
 )
 
 
 def _callable_choices(annotation: str) -> Optional[Tuple[CallableChoice, ...]]:
-    """Return source-backed choices for a mapped Callable annotation, if any."""
+    """The pool entries that fit a mapped ``Callable[[...], ...]`` annotation, or
+    None when the annotation is not a Callable."""
     try:
         resolved = _ann(annotation)
     except Exception:
         return () if annotation.startswith("Callable[") else None
     if typing.get_origin(resolved) is not ABCCallable:
         return None
-    parameters, _result = typing.get_args(resolved)
-    if parameters is Ellipsis or not isinstance(parameters, list):
+    parameters, result = typing.get_args(resolved)
+    if not isinstance(parameters, list):
         return ()
-
-    def accepts(expected: Any, actual: type) -> bool:
-        expected = typing.get_origin(expected) or expected
-        return isinstance(expected, type) and issubclass(actual, expected)
-
-    expected_parameters = tuple(parameters)
-    return tuple(
-        choice
-        for choice in _CALLABLE_POOL
-        if len(choice.parameter_types) == len(expected_parameters)
-        and all(
-            accepts(expected, actual)
-            for expected, actual in zip(expected_parameters, choice.parameter_types)
-        )
-    )
+    return tuple(choice for choice in _CALLABLE_POOL if choice.fits(parameters, result))
 
 
 def _fix_callable_choices(arguments: Tuple[Arg, ...]) -> List[Tuple[Arg, ...]]:
-    """Expand each Callable slot into call forms with a fixed, readable function."""
-    options = [argument.callable_choices or (None,) for argument in arguments]
-    fixed_variants = []
-    for choices in itertools.product(*options):
-        fixed_variants.append(
-            tuple(
-                replace(argument, callable_choices=(), fixed_callable=choice)
-                if choice is not None
-                else argument
-                for argument, choice in zip(arguments, choices)
+    """One copy of ``arguments`` per callable choice: the i-th copy fixes every
+    Callable argument to its i-th choice (its last, when it has fewer)."""
+    count = max((len(argument.callable_choices) for argument in arguments), default=0)
+    if count == 0:
+        return [arguments]
+    return [
+        tuple(
+            replace(
+                argument,
+                callable_choices=(),
+                fixed_callable=argument.callable_choices[
+                    min(i, len(argument.callable_choices) - 1)
+                ],
             )
+            if argument.callable_choices
+            else argument
+            for argument in arguments
         )
-    return fixed_variants
+        for i in range(count)
+    ]
 
 
 @dataclass(frozen=True)
@@ -1035,23 +1047,6 @@ class Shape:
         return any(arg.fixed_callable is not None for arg in self.variants[0])
 
 
-def render_shape_args(arguments: Sequence[Arg]) -> str:
-    """Render positional arguments before keyword-only ones, inlining fixed choices.
-
-    Typeshed can place a required keyword-only argument before an optional positional
-    tail in the data structure; Python calls still have to put positional arguments
-    first in the expression.
-    """
-    rendered = []
-    ordered = [arg for arg in arguments if not arg.keyword] + [
-        arg for arg in arguments if arg.keyword
-    ]
-    for arg in ordered:
-        value = arg.fixed_callable.source if arg.fixed_callable else arg.name
-        rendered.append(f"{arg.name}={value}" if arg.keyword else value)
-    return ", ".join(rendered)
-
-
 def _arg_of(
     node: Any, binds: Dict[str, str], module: str, keyword: bool
 ) -> Optional[Arg]:
@@ -1065,7 +1060,7 @@ def _arg_of(
         return None
     callable_choices = _callable_choices(annstr)
     if callable_choices is not None:
-        if not callable_choices:
+        if not callable_choices or node.arg.startswith("_"):
             return None
         return Arg(node.arg, annstr, lits, keyword, callable_choices)
     return Arg(node.arg, annstr, lits, keyword)
@@ -1124,17 +1119,14 @@ def _shapes(
     overloads: List[Any], binds: Dict[str, str], module: str, is_method: bool
 ) -> List[Shape]:
     """The ordered, de-duplicated call shapes across an op's overloads, the primary
-    shape first. The primary is the first REQUIRED shape that is empty or has a
-    variable argument; a callable-only shape does not hide a later shape with
-    symbolic inputs. [] when no overload could be mapped."""
+    shape first.  The primary is the first REQUIRED shape with arguments to vary,
+    preferring one with no fixed callable.  A maximal (optional-filled) shape never
+    displaces it, and an op whose required forms vary no arguments keeps its first
+    shape.  [] when no overload could be mapped."""
     groups: Dict[_CallKey, List[Tuple[Arg, ...]]] = {}
     input_keys: Dict[_CallKey, Tuple[Tuple[str, bool], ...]] = {}
     order: List[_CallKey] = []
-    primary_key: Optional[_CallKey] = None
-    fixed_callable_key: Optional[_CallKey] = None
-    empty_required_key: Optional[_CallKey] = None
-    first_plain_input_key: Optional[_CallKey] = None
-    first_input_key: Optional[_CallKey] = None
+    ranks: Dict[_CallKey, Tuple[bool, bool]] = {}
     for fn in overloads:
         # variants[0] is the required shape; a maximal shape (idx > 0) is never primary.
         for idx, variant in enumerate(_overload_variants(fn, binds, module, is_method)):
@@ -1154,32 +1146,14 @@ def _shapes(
                 order.append(key)
             if variant not in groups[key]:
                 groups[key].append(variant)
-            if input_keys[key]:
-                if first_input_key is None:
-                    first_input_key = key
-                if first_plain_input_key is None and not any(
-                    arg.fixed_callable for arg in variant
-                ):
-                    first_plain_input_key = key
-            if idx == 0:
-                if primary_key is None and input_keys[key]:
-                    if not any(arg.fixed_callable for arg in variant):
-                        primary_key = key
-                    elif fixed_callable_key is None:
-                        fixed_callable_key = key
-                elif empty_required_key is None and not variant:
-                    empty_required_key = key
-    required_keys = [
-        key
-        for key in (primary_key, empty_required_key, fixed_callable_key)
-        if key is not None
-    ]
-    chosen = min(required_keys, key=order.index) if required_keys else None
-    if chosen is None:
-        chosen = first_plain_input_key or first_input_key
-    if chosen is None and order:
-        chosen = order[0]
-    if chosen is not None:
+            rank = (
+                (False, len(input_keys[key]) < len(variant))
+                if idx == 0 and input_keys[key]
+                else (True, False)
+            )
+            ranks[key] = min(ranks.get(key, rank), rank)
+    if order:
+        chosen = min(order, key=ranks.__getitem__)
         order.remove(chosen)
         order.insert(0, chosen)
     return [Shape(input_keys[key], tuple(groups[key])) for key in order]
@@ -1996,22 +1970,7 @@ def op_call(
     call_shape = shapes[shape]
     argnames = list(call_shape.arg_names)
     recv = receiver_name(argnames)
-    variant = call_shape.variants[0]
-    uses_operator_syntax = (
-        method in _BINOP
-        or method in _UNARY
-        or method in _CALLOP
-        or method in ("__divmod__", "__contains__", "__getitem__")
-    )
-    expr: Optional[str]
-    if (
-        any(arg.fixed_callable is not None for arg in variant)
-        or not uses_operator_syntax
-    ):
-        expr = f"{recv}.{method}({render_shape_args(variant)})"
-    else:
-        keywords = [kw for _n, kw in call_shape.key]
-        expr = call_expr(method, argnames, recv, keywords)
+    expr = call_expr(method, call_shape.variants[0], recv)
     if expr is None:  # operator form needs an arg the signature doesn't supply
         return None
     return CallSpec(
@@ -2040,7 +1999,7 @@ def func_call(module: str, name: str, shape: int = 0) -> Optional[CallSpec]:
         return None
     return CallSpec(
         fn=fn,
-        expr=f"_fn({render_shape_args(call_shape.variants[0])})",
+        expr=f"_fn({render_args(call_shape.variants[0])})",
         arg_names=tuple(argnames),
         eval_globals={"_fn": fn},
         shape=shape,
@@ -2937,7 +2896,7 @@ def _classify(
             None,
         )
     # Module-level turtle wrappers and Turtle/RawTurtle methods can create or drive
-    # a Tk canvas. Vec2D is a pure coordinate type and stays in the value surface.
+    # a Tk canvas.
     if seedkey.startswith("turtle.") and not (
         seedkey == "turtle.Vec2D" or seedkey.startswith("turtle.Vec2D.")
     ):
