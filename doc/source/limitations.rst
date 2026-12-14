@@ -12,7 +12,7 @@ some may never be lifted.
   CrossHair patches the system to maintain a good illusion, but the illusion is not
   complete. For example, code that cares about the identity values (x is y) may not be
   correctly analyzed.
-* Only function and class definitions at the top level are analyzed
+* Only function and class definitions at the top level can be analysis entry points
   (*i.e.* not when nested inside other functions or classes).
 * Only deterministic behavior can be analyzed
   (*i.e.* your code always does the same thing when starting
