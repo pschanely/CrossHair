@@ -4826,6 +4826,12 @@ class SymbolicBytes(BytesLike):
             inner = buffer_to_byte_seq(inner)
         self.inner = inner
 
+    @classmethod
+    def _ch_create_from_literal(cls, val: object) -> Optional["SymbolicBytes"]:
+        if isinstance(val, bytes):
+            return SymbolicBytes(list(val))
+        return None
+
     def __deepcopy__(self, memo):
         return self
 
@@ -4850,6 +4856,9 @@ class SymbolicBytes(BytesLike):
     def _ch_make(self, codepoints):
         with NoTracing():
             return SymbolicBytes(codepoints)
+
+    def join(self, itr):
+        return _join(self, itr, self_type=bytes, item_type=Buffer)
 
     def __ch_realize__(self):
         return bytes(tracing_iter(self.inner))
@@ -4992,6 +5001,12 @@ class SymbolicByteArray(BytesLike, ShellMutableSequence):  # type: ignore
     __hash__ = None  # type: ignore
     data = property(_bytearray_data_prop)
 
+    @classmethod
+    def _ch_create_from_literal(cls, val: object) -> Optional["SymbolicByteArray"]:
+        if isinstance(val, bytearray):
+            return SymbolicByteArray(list(val))
+        return None
+
     @property
     def _ch_codepoints(self):
         return self.inner
@@ -4999,6 +5014,9 @@ class SymbolicByteArray(BytesLike, ShellMutableSequence):  # type: ignore
     def _ch_make(self, codepoints):
         with NoTracing():
             return SymbolicByteArray(codepoints)
+
+    def join(self, itr):
+        return _join(self, itr, self_type=bytearray, item_type=Buffer)
 
     def __ch_realize__(self):
         return bytearray(tracing_iter(self.inner))
@@ -6189,9 +6207,6 @@ def make_registrations():
         assert hasattr(str, name), f"'{name}' not on str"
         orig_impl = getattr(str, name)
         register_patch(orig_impl, with_symbolic_self(LazyIntSymbolicStr, orig_impl))
-        if hasattr(bytes, name):
-            bytes_orig_impl = getattr(bytes, name)
-            register_patch(bytes_orig_impl, with_realized_args(bytes_orig_impl))
 
     register_patch(str, _str)
     register_patch(sys.intern, _sys_intern)
@@ -6207,7 +6222,55 @@ def make_registrations():
     register_patch(bytes.__mod__, _make_percent_format(bytes))
     register_patch(bytearray.__mod__, _make_percent_format(bytearray))
 
-    # Patches on bytes
+    # Patches on bytes and bytearray
+    # A receiver may only be lifted into a symbolic method that never delegates
+    # to the concrete implementation; delegating would re-enter this patch.
+    bytes_names_to_lift = [
+        "count",
+        "endswith",
+        "find",
+        "index",
+        "lower",
+        "lstrip",
+        "partition",
+        "removeprefix",
+        "removesuffix",
+        "replace",
+        "rfind",
+        "rindex",
+        "rpartition",
+        "rstrip",
+        "startswith",
+        "strip",
+        "swapcase",
+        "translate",
+        "upper",
+    ]
+    bytes_names_to_realize = [
+        "capitalize",
+        "center",
+        "expandtabs",
+        "isalnum",
+        "isalpha",
+        "isascii",
+        "isdigit",
+        "islower",
+        "isspace",
+        "istitle",
+        "isupper",
+        "ljust",
+        "rjust",
+        "splitlines",
+        "title",
+        "zfill",
+    ]
+    for typ, symbolic_cls in ((bytes, SymbolicBytes), (bytearray, SymbolicByteArray)):
+        for name in bytes_names_to_lift:
+            orig_impl = getattr(typ, name)
+            register_patch(orig_impl, with_symbolic_self(symbolic_cls, orig_impl))
+        for name in bytes_names_to_realize:
+            orig_impl = getattr(typ, name)
+            register_patch(orig_impl, with_realized_args(orig_impl))
     register_patch(bytes.join, _bytes_join)
     register_patch(bytes.fromhex, SymbolicBytes.fromhex)
     register_patch(bytes.maketrans, with_realized_args(bytes.maketrans, deep=True))

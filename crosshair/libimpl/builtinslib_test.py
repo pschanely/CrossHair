@@ -2140,6 +2140,51 @@ def test_bytes_search_accepts_int_byte_value(space):
             b.startswith(0)  # startswith does NOT accept an int
 
 
+@pytest.mark.parametrize("typ", [bytes, bytearray])
+@pytest.mark.parametrize(
+    "method,args",
+    [
+        ("find", (b"bc",)),
+        ("rfind", (b"bc",)),
+        ("index", (b"bc",)),
+        ("rindex", (b"bc",)),
+        ("count", (b"ab",)),
+        ("removeprefix", (b"ab",)),
+        ("removesuffix", (b"ab",)),
+        ("strip", (b"ab",)),
+        ("replace", (b"bc", b"X")),
+    ],
+)
+def test_bytes_method_solves_for_argument(typ, method, args):
+    receiver = typ(b"abcab")
+    target = getattr(receiver, method)(*args)
+
+    def f(arg: bytes):
+        """
+        raises: ValueError
+        post: _
+        """
+        return getattr(receiver, method)(arg, *args[1:]) != target
+
+    check_states(f, POST_FAIL)
+
+
+@pytest.mark.parametrize("typ", [bytes, bytearray])
+def test_bytes_join_solves_for_separator(typ):
+    def f(sep: typ):
+        """post: _ != b'a-+b-+c'"""
+        return sep.join([b"a", b"b", b"c"])
+
+    check_states(f, POST_FAIL)
+
+
+def test_bytes_method_rejects_receiver_of_other_type(space):
+    arg = proxy_for_type(bytes, "arg")
+    with ResumedTracing():
+        with pytest.raises(TypeError):
+            bytes.find(bytearray(b"ab"), arg)
+
+
 def test_bytearray_remove_symbolic(space):
     # Regression: bytearray.remove(value) searches via index(int); the shared
     # search family must accept that int argument rather than raising TypeError.
