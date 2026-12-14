@@ -103,19 +103,39 @@ def test_unresolved_annotation_keeps_dis_code_info_drivable():
 
     assert call is not None
     assert call.arg_names == ("x",)
-    assert call.signature_module is None
-    assert call.signature_name is None
+    assert call.signature_module == "dis"
+    assert call.signature_name == "code_info"
 
 
-def test_dis_stack_effect_does_not_override_a_non_callable_shape_signature():
+def test_dis_stack_effect_keeps_its_resolved_signature_for_each_shape():
     call = func_call("dis", "stack_effect", 1)
     if call is None:
         pytest.skip("typeshed does not expose this optional shape")
 
-    assert call.signature_module is None
-    assert call.signature_name is None
+    assert call.signature_module == "dis"
+    assert call.signature_name == "stack_effect"
     if sys.version_info >= (3, 15):
         assert not can_synthesize_inputs(call)
+
+
+def test_reexported_non_callable_function_uses_its_resolved_signature():
+    call = func_call("builtins", "open")
+    assert call is not None
+    assert call.fn.__module__ == "_io"
+
+    assert call.signature_module == "builtins"
+    assert call.signature_name == "open"
+    assert can_synthesize_inputs(call)
+    assert inputs_for(call, k=1)
+
+
+def test_method_call_keeps_its_resolved_signature_source():
+    call = op_call(dict, "get", "builtins")
+    assert call is not None
+
+    assert call.signature_module == "builtins"
+    assert call.signature_name == "get"
+    assert can_synthesize_inputs(call)
 
 
 @pytest.mark.parametrize(

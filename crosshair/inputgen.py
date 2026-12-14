@@ -1979,8 +1979,8 @@ def op_call(
         arg_names=(recv, *argnames),
         eval_globals={},
         shape=shape,
-        signature_module=module if call_shape.has_fixed_callable else None,
-        signature_name=method if call_shape.has_fixed_callable else None,
+        signature_module=module,
+        signature_name=method,
     )
 
 
@@ -2003,8 +2003,8 @@ def func_call(module: str, name: str, shape: int = 0) -> Optional[CallSpec]:
         arg_names=tuple(argnames),
         eval_globals={"_fn": fn},
         shape=shape,
-        signature_module=module if call_shape.has_fixed_callable else None,
-        signature_name=name if call_shape.has_fixed_callable else None,
+        signature_module=module,
+        signature_name=name,
     )
 
 
