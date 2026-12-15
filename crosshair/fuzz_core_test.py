@@ -102,30 +102,9 @@ KNOWN_FAILURES = {
 # fails the test; a divergence only on these xfails it.
 KNOWN_PROBE_DIVERGENCES: dict[str, frozenset[str]] = {}
 
-# Divergences that surface only on Windows (issue #467, the Windows op triage).
-# Scoped to win32 -- not folded into KNOWN_FAILURES -- so they don't muddy the
-# Linux signal, where these ops pass (the Linux differential draws different
-# inputs and/or these are genuinely platform-specific). xfail NON-strict like
-# KNOWN_FAILURES; prune with `pytest -rX` on Windows as models catch up. These
-# reproduce with AND without the CI rlimit budget, so they're real model gaps,
-# not solver-budget artifacts.
-WINDOWS_KNOWN_FAILURES = {
-    # Windows-only C surface: symbolic int/handle rejected or wrong value returned.
-    "msvcrt.SetErrorMode": "[win32] symbolic msvcrt.SetErrorMode returns the wrong mode",
-    "msvcrt.open_osfhandle": "[win32] symbolic open_osfhandle raises TypeError vs concrete OSError",
-    "ctypes.set_last_error": "[win32] symbolic ctypes.set_last_error returns 0, not the prior error",
-    # os.*_handle_inheritable are Windows-only (operate on handles, not fds); the
-    # symbolic int isn't realized before the C helper, same as waitstatus below.
-    "os.get_handle_inheritable": "[win32] symbolic int rejected by the C helper ('an integer is required')",
-    "os.set_handle_inheritable": "[win32] symbolic int rejected by the C helper ('an integer is required')",
-    # Platform-divergent ops (behave differently / only on Windows).
-    "select.select": "[win32] select() rejects non-socket fds (WinError 10038); symbolic raises TypeError",
-    "os.waitstatus_to_exitcode": "symbolic int rejected by the C helper ('an integer is required')",
-    # Cross-platform ops that only DIVERGE on Windows here (pass on Linux CI).
-    "operator.pow": "[win32] symbolic pow() of large ints returns None (unmodeled)",
-    "operator.ipow": "[win32] symbolic ipow() of large ints returns None (unmodeled)",
-    "statistics.linear_regression": "[win32] symbolic float arithmetic diverges (last-ULP)",
-}
+# Divergences that surface only on Windows: seedkey -> reason, xfailed (non-strict,
+# like KNOWN_FAILURES) only on win32. Prune with `pytest -rX` on Windows.
+WINDOWS_KNOWN_FAILURES: dict[str, str] = {}
 
 # Ops SKIPPED (not xfail'd) on Windows: these CRASH the interpreter/worker, so an
 # xfail is unsafe -- they must not run at all. Keyed by module prefix so sibling
