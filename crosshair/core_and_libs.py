@@ -31,6 +31,7 @@ from crosshair.libimpl import (
     copylib,
     datetimelib,
     decimallib,
+    dislib,
     fractionlib,
     functoolslib,
     hashliblib,
@@ -96,6 +97,7 @@ def _make_registrations():
     copylib.make_registrations()
     datetimelib.make_registrations()
     decimallib.make_registrations()
+    dislib.make_registrations()
     functoolslib.make_registrations()
     fractionlib.make_registrations()
     hashliblib.make_registrations()

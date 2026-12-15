@@ -114,8 +114,7 @@ def test_dis_stack_effect_keeps_its_resolved_signature_for_each_shape():
 
     assert call.signature_module == "dis"
     assert call.signature_name == "stack_effect"
-    if sys.version_info >= (3, 15):
-        assert not can_synthesize_inputs(call)
+    assert can_synthesize_inputs(call)
 
 
 def test_reexported_non_callable_function_uses_its_resolved_signature():
