@@ -80,8 +80,6 @@ untested_patches = {
 if sys.platform == "win32":
     import msvcrt
 
-    # The generated ints name live handles of this process, which these change,
-    # wrap in a new fd, or wait on and close.
     untested_patches |= {
         os.set_handle_inheritable,
         msvcrt.open_osfhandle,

@@ -3,7 +3,7 @@ import sys
 from crosshair.core import register_patch, with_realized_args
 
 
-def make_registrations():
+def make_registrations() -> None:
     if sys.platform == "win32":
         import msvcrt
 

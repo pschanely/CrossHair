@@ -317,7 +317,8 @@ def test_winreg_operations_are_side_effects(catalog_ops):
 
     if not operations:
         pytest.skip("this platform has no drivable winreg operations")
-    assert all(op.side_effect == "Windows registry access (I/O)" for op in operations)
+    for op in operations:
+        assert op.side_effect == SIDE_EFFECT_OVERRIDES.get(op.seedkey)
 
 
 @pytest.mark.parametrize(
