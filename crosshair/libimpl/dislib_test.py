@@ -12,7 +12,7 @@ from crosshair.tracers import ResumedTracing
 
 @pytest.mark.parametrize("jump_value", [None, False, True])
 def test_stack_effect_realizes_optional_jump_argument(space, jump_value):
-    opcode = dis.opmap["POP_JUMP_IF_FALSE"]
+    opcode = dis.opmap["JUMP_FORWARD"]
     with ResumedTracing():
         if jump_value is None:
             jump = None

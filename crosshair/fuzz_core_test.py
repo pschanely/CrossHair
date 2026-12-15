@@ -81,13 +81,18 @@ KNOWN_FAILURES = {
     # int methods that bool inherits, unmodeled on SymbolicBool.
     "bool.as_integer_ratio": "SymbolicBool has no as_integer_ratio -> AttributeError",
     "bool.bit_length": "SymbolicBool has no bit_length -> AttributeError",
-    "bool.from_bytes": "SymbolicBool has no from_bytes -> AttributeError",
     "bool.is_integer": "[3.12+] SymbolicBool has no is_integer -> AttributeError",
     "bool.to_bytes": "SymbolicBool has no to_bytes -> AttributeError",
-    # Classmethods called through a symbolic receiver.
-    "dict.fromkeys": "ShellMutableMap has no fromkeys -> AttributeError",
-    "float.fromhex": "PreciseIeeeSymbolicFloat has no fromhex -> AttributeError",
-    "datetime.datetime.fromisoformat": "symbolic str parse raises IndexError, not ValueError",
+    # C classmethods that reject symbolic arguments instead of realizing them.
+    "datetime.date.fromisoformat": "symbolic str rejected: argument must be str",
+    "datetime.datetime.fromisoformat": "symbolic str rejected: argument must be str",
+    "datetime.time.fromisoformat": "symbolic str rejected: argument must be str",
+    "datetime.datetime.combine": "symbolic date rejected: must be datetime.date",
+    "datetime.datetime.fromtimestamp": "symbolic timezone rejected as tzinfo",
+    "decimal.Decimal.from_float": "symbolic float rejected: argument must be int or float",
+    # Subclass fromkeys results misbehave when unrealized.
+    "collections.OrderedDict.fromkeys": "repr of the unrealized result raises TypeError",
+    "collections.defaultdict.fromkeys": "repr of the unrealized result raises TypeError",
 }
 
 # Container probes (see behavior_compare.probe_container_behavior) on which an
