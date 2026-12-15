@@ -22,6 +22,7 @@ import pytest
 pytest.importorskip("hypothesis")  # imported by crosshair.inputgen
 
 from crosshair.inputgen import (
+    _OS_HANDLE_PARAMS,
     GLOBAL_STATE_OVERRIDES,
     NOT_VALUE_FUNCTION,
     SIDE_EFFECT_OVERRIDES,
@@ -279,6 +280,44 @@ def test_signal_configuration_mutators_are_not_fuzzed(catalog_ops, key):
         pytest.skip(f"{key} is not available on this platform")
     op = catalog_ops[key]
     assert op.side_effect == GLOBAL_STATE_OVERRIDES[key]
+
+
+@pytest.mark.parametrize("key", ("ctypes.set_last_error", "msvcrt.SetErrorMode"))
+def test_windows_state_mutators_are_not_fuzzed(catalog_ops, key):
+    if key not in catalog_ops:
+        pytest.skip(f"{key} is not available on this platform")
+    op = catalog_ops[key]
+    assert op.side_effect == GLOBAL_STATE_OVERRIDES[key]
+
+
+@pytest.mark.parametrize(
+    "key",
+    (
+        "msvcrt.open_osfhandle",
+        "os.get_handle_inheritable",
+        "os.set_handle_inheritable",
+    ),
+)
+def test_windows_handle_operations_are_out_of_scope(catalog_ops, key):
+    if key not in catalog_ops:
+        pytest.skip(f"{key} is not available on this platform")
+    assert catalog_ops[key].out_of_scope == _OS_HANDLE_PARAMS["handle"]
+
+
+def test_winreg_operations_are_side_effects(catalog_ops):
+    operations = [
+        op
+        for op in catalog_ops.values()
+        if op.seedkey.startswith("winreg.")
+        and op.seedkey != "winreg.ExpandEnvironmentStrings"
+        and op.call is not None
+        and not op.no_inputs
+        and not op.out_of_scope
+    ]
+
+    if not operations:
+        pytest.skip("this platform has no drivable winreg operations")
+    assert all(op.side_effect == "Windows registry access (I/O)" for op in operations)
 
 
 @pytest.mark.parametrize(
