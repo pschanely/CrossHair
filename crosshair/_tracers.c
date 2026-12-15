@@ -123,6 +123,8 @@ static void dont_trace_frame(PyFrameObject *frame)
 #endif
 }
 
+#define CH_DEADLINE_CHECK_INTERVAL 64
+
 static int
 CTracer_init(CTracer *self, PyObject *args_unused, PyObject *kwds_unused)
 {
@@ -139,6 +141,8 @@ CTracer_init(CTracer *self, PyObject *args_unused, PyObject *kwds_unused)
     self->monitoring_tool_id = -1;
     self->set_local_events = NULL;
     self->instruction_event = 0;
+    self->deadline_check = NULL;
+    self->deadline_check_countdown = CH_DEADLINE_CHECK_INTERVAL;
     return RET_OK;
 }
 
@@ -146,6 +150,7 @@ static void
 CTracer_dealloc(CTracer *self)
 {
     Py_XDECREF(self->set_local_events);
+    Py_XDECREF(self->deadline_check);
     ModuleVec* modules = &self->modules;
     for(int i=0; i< modules->count; i++) {
         Py_DECREF(modules->items[i]);
@@ -480,6 +485,18 @@ if (!self->trace_all_opcodes) {
                 Py_DECREF(cb);
             }
         }
+    }
+
+    if (self->deadline_check != NULL && --self->deadline_check_countdown <= 0) {
+        self->deadline_check_countdown = CH_DEADLINE_CHECK_INTERVAL;
+        PyObject* result = PyObject_CallObject(self->deadline_check, NULL);
+        if (result == NULL) {
+            Py_CLEAR(self->deadline_check);
+            self->handling = FALSE;
+            Py_XDECREF(code_bytes_object);
+            return RET_ERROR;
+        }
+        Py_DECREF(result);
     }
 
     int opcode = code_bytes[lasti];
@@ -966,6 +983,25 @@ CTracer_instruction_monitor(CTracer *self, PyObject *args)
 }
 
 static PyObject *
+CTracer_set_deadline_check(CTracer *self, PyObject *args)
+{
+    PyObject *check;
+    if (!PyArg_ParseTuple(args, "O", &check)) {
+        return NULL;
+    }
+    if (check == Py_None) {
+        check = NULL;
+    } else if (!PyCallable_Check(check)) {
+        PyErr_SetString(PyExc_TypeError, "expected a callable or None");
+        return NULL;
+    }
+    Py_XINCREF(check);
+    Py_XSETREF(self->deadline_check, check);
+    self->deadline_check_countdown = CH_DEADLINE_CHECK_INTERVAL;
+    Py_RETURN_NONE;
+}
+
+static PyObject *
 CTracer_is_handling(CTracer *self, PyObject *args_unused)
 {
     return PyBool_FromLong(self->handling);
@@ -1009,6 +1045,9 @@ CTracer_methods[] = {
 
     { "is_handling", (PyCFunction) CTracer_is_handling, METH_VARARGS,
             PyDoc_STR("Check if the tracer is currently handling an opcode") },
+
+    { "set_deadline_check", (PyCFunction) CTracer_set_deadline_check, METH_VARARGS,
+            PyDoc_STR("Set a callable (or None) to run periodically while handling opcodes; it is cleared after it raises") },
 
     { "push_postop_callback", (PyCFunction) CTracer_push_postop_callback, METH_VARARGS,
             PyDoc_STR("Add a post-op callback") },

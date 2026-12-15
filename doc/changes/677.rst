@@ -1,0 +1,6 @@
+* Enforce the per-path timeout during long computations that make no symbolic
+  decisions, during realization, and within individual solver checks. Such
+  stretches could previously run far past ``--per_path_timeout``.
+  (`see #677 <https://github.com/pschanely/CrossHair/issues/677>`__)
+* Added ``StateSpace.abort()``, which ends the current path with a timeout at
+  the next opportunity. It is safe to call from a signal handler.

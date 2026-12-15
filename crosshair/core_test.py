@@ -431,6 +431,24 @@ def test_exc_handling_doesnt_catch_crosshair_timeout():
     )
 
 
+def test_timeout_during_long_nonbranching_computation():
+    def identity(x):
+        return x
+
+    def f(x: int):
+        """post: True"""
+        for i in range(10**9):
+            identity(i)
+
+    start = time.monotonic()
+    check_states(
+        f,
+        CANNOT_CONFIRM,
+        AnalysisOptionSet(per_condition_timeout=0.5, per_path_timeout=0.5),
+    )
+    assert time.monotonic() - start < 10
+
+
 def test_obj_member_fail() -> None:
     def f(foo: Pokeable) -> int:
         """
