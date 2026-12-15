@@ -30,6 +30,13 @@ def test_resolve_signature_invalid_annotations() -> None:
     assert sig == "name 'TypeThatIsNotDefined' is not defined"
 
 
+def test_FunctionInfo_signature_error() -> None:
+    invalid = FunctionInfo.from_fn(with_invalid_type_annotation)
+    assert invalid.get_callable() is None
+    assert invalid.signature_error() == "name 'TypeThatIsNotDefined' is not defined"
+    assert FunctionInfo.from_fn(test_fn_globals_on_builtin).signature_error() is None
+
+
 @pytest.mark.skipif(
     sys.version_info >= (3, 13), reason="builtins have signatures as of 3.13"
 )

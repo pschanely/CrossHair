@@ -956,7 +956,7 @@ def _class_target(cls: type) -> CheckTarget:
     return CheckTarget(f"{cls.__module__}.{cls.__qualname__}", filename, line)
 
 
-def _function_target(ctxfn: FunctionInfo) -> CheckTarget:
+def function_target(ctxfn: FunctionInfo) -> CheckTarget:
     context = ctxfn.context
     if isinstance(context, type):
         name = f"{_class_target(context).name}.{ctxfn.name}"
@@ -1004,7 +1004,7 @@ class ConditionCheckable(Checkable):
     conditions: Conditions
 
     def target(self) -> CheckTarget:
-        return _function_target(self.ctxfn)
+        return function_target(self.ctxfn)
 
     def analyze(self) -> Iterable[AnalysisMessage]:
         options = self.options
@@ -1090,7 +1090,7 @@ class SyntaxErrorCheckable(Checkable):
     messages: List[AnalysisMessage]
 
     def target(self) -> CheckTarget:
-        return _function_target(self.ctxfn)
+        return function_target(self.ctxfn)
 
     def skip_reason(self) -> Optional[str]:
         return "conditions have syntax errors"
@@ -1146,7 +1146,7 @@ def analyze_class(
         descriptor = inspect.getattr_static(cls, method_name)
         ctxfn = FunctionInfo(cls, method_name, descriptor)
         if getattr(descriptor, "__isabstractmethod__", False):
-            yield SkippedCheckable(_function_target(ctxfn), "abstract method")
+            yield SkippedCheckable(function_target(ctxfn), "abstract method")
         elif class_is_abstract and not isinstance(
             descriptor, (staticmethod, classmethod)
         ):
@@ -1155,7 +1155,7 @@ def analyze_class(
             # analyzed through concrete subclasses instead. Static and class
             # methods need no instance, so we still check them here.
             yield SkippedCheckable(
-                _function_target(ctxfn), "instance method of an abstract class"
+                function_target(ctxfn), "instance method of an abstract class"
             )
         else:
             for checkable in analyze_function(ctxfn, options=options):
@@ -1174,7 +1174,7 @@ def analyze_function(
     fn_options = collect_options(pair[0]) if pair else AnalysisOptionSet()
     full_options = DEFAULT_OPTIONS.overlay(fn_options).overlay(options)
     if not full_options.enabled:
-        return [SkippedCheckable(_function_target(ctxfn), "disabled by a directive")]
+        return [SkippedCheckable(function_target(ctxfn), "disabled by a directive")]
 
     with condition_parser(full_options.analysis_kind) as parser:
         if not isinstance(ctxfn.context, type):
@@ -1184,7 +1184,13 @@ def analyze_function(
             conditions = class_conditions.methods.get(ctxfn.name)
 
     if conditions is None:
-        return [SkippedCheckable(_function_target(ctxfn), "no conditions")]
+        signature_error = ctxfn.signature_error()
+        reason = (
+            "no conditions"
+            if signature_error is None
+            else f"cannot determine signature: {signature_error}"
+        )
+        return [SkippedCheckable(function_target(ctxfn), reason)]
     syntax_messages = list(conditions.syntax_messages())
     if syntax_messages:
         debug("Syntax error(s): ", *(m.message for m in syntax_messages))
@@ -1219,9 +1225,7 @@ def analyze_function(
         for post_condition in conditions.post
         if post_condition.evaluate is not None
     ]
-    return checkables or [
-        SkippedCheckable(_function_target(ctxfn), "no postconditions")
-    ]
+    return checkables or [SkippedCheckable(function_target(ctxfn), "no postconditions")]
 
 
 def fn_returning(values: list) -> Callable:
