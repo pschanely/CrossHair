@@ -121,7 +121,7 @@ def test_dis_stack_effect_keeps_its_resolved_signature_for_each_shape():
 def test_reexported_non_callable_function_uses_its_resolved_signature():
     call = func_call("builtins", "open")
     assert call is not None
-    assert call.fn.__module__ == "_io"
+    assert call.fn.__module__ != call.signature_module
 
     assert call.signature_module == "builtins"
     assert call.signature_name == "open"
@@ -236,6 +236,29 @@ def test_turtle_gui_operations_are_probe_hazards():
 def test_fileinput_input_is_not_fuzzed():
     (op,) = [op for op in catalog(probe=False) if op.key == "fileinput.input"]
     assert op.side_effect == GLOBAL_STATE_OVERRIDES["fileinput.input"]
+
+
+@pytest.mark.parametrize(
+    "key", ("signal.alarm", "signal.setitimer", "signal.siginterrupt")
+)
+def test_signal_configuration_mutators_are_not_fuzzed(key):
+    operations = {op.key: op for op in catalog(probe=False)}
+    if key not in operations:
+        pytest.skip(f"{key} is not available on this platform")
+    op = operations[key]
+    assert op.side_effect == GLOBAL_STATE_OVERRIDES[key]
+
+
+@pytest.mark.parametrize(
+    "key",
+    ("decimal.setcontext", "pydoc.plain_pager", "pydoc.tty_pager"),
+)
+def test_newly_synthesizable_state_or_terminal_operations_are_excluded(key):
+    operations = {op.key: op for op in catalog(probe=False)}
+    if key not in operations:
+        pytest.skip(f"{key} is not available on this Python version")
+    op = operations[key]
+    assert op.side_effect or op.probe_hazard
 
 
 def test_difflib_ndiff_is_not_fuzzed_as_a_value_function():

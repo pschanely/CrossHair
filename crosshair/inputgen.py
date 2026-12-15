@@ -1799,6 +1799,13 @@ def _sig_for(
     name = signature_name or getattr(fn, "__name__", None)
     if not name:
         return None
+    # Use metadata only when it identifies a re-export or alias; same-module
+    # callables retain runtime signature lookup.
+    runtime_module = getattr(fn, "__module__", None)
+    runtime_name = getattr(fn, "__name__", None)
+    if signature_module == runtime_module and signature_name == runtime_name:
+        signature_module = None
+        signature_name = None
     owner = _method_owner(fn)
     if owner is not None:
         if owner not in RECV:
@@ -1834,6 +1841,13 @@ def _candidate_specs_for(
         return None
     kind, shapes = info[0], info[3]
     if shape >= len(shapes):
+        return None
+    if (
+        sys.version_info >= (3, 15)
+        and kind == "func"
+        and info[1:3] == ("dis", "stack_effect")
+        and any(arg.name == "jump" and arg.keyword for arg in shapes[shape].variants[0])
+    ):
         return None
     if kind == "method":
         typ, name = info[1], info[2]
@@ -2435,6 +2449,7 @@ SIDE_EFFECT_OVERRIDES: Dict[str, str] = {
     "pydoc.pipepager": "pipes text to a pager subprocess (I/O)",
     "pydoc.tempfilepager": "writes text to a temp file and launches a pager (I/O)",
     "pydoc.pipe_pager": "pipes text to a pager subprocess (I/O)",
+    "pydoc.plain_pager": "writes paged text to stdout (I/O)",
     "pydoc.tempfile_pager": "writes text to a temp file and launches a pager (I/O)",
     # --- method forms and posix twins the single-input probe misses.  The live
     # sweep (test_uncategorized_ops_probe_cleanly) probes each op with ONE fuzzed
@@ -2560,7 +2575,11 @@ GLOBAL_STATE_OVERRIDES: Dict[str, str] = {
     # so driving it with a symbolic codeset leaks a symbolic that later gettext
     # ops in the process (ldgettext, ldngettext) then read outside a statespace.
     "gettext.bind_textdomain_codeset": "mutates the global gettext codeset mapping",
+    "decimal.setcontext": "mutates the current decimal context",
     "signal.signal": "installs a global signal handler",
+    "signal.alarm": "mutates the process alarm timer",
+    "signal.setitimer": "mutates a process interval timer",
+    "signal.siginterrupt": "mutates signal interruption behavior",
     "signal.raise_signal": "sends a signal to the current process",
     "signal.pthread_sigmask": "mutates the thread signal mask",
     "faulthandler.dump_traceback_later": "arms a global faulthandler timer",
@@ -2646,6 +2665,7 @@ PROBE_HAZARD_OVERRIDES: Dict[str, str] = {
     "tokenize.open": "opens a file (blocks the probe)",
     "mimetypes.read_mime_types": "opens a file (blocks the probe)",
     "signal.sigwait": "blocks waiting for a signal",
+    "pydoc.tty_pager": "pages through a terminal and may block",
     "signal.sigwaitinfo": "blocks waiting for a signal",
     "signal.sigtimedwait": "waits for a signal for the supplied timeout",
     "builtins.breakpoint": "enters the debugger (blocks on debugger input)",
