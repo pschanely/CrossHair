@@ -1,0 +1,5 @@
+* f-strings now keep symbolic strings returned by ``__str__``, ``__repr__`` and
+  ``__format__``, including on Python 3.13+ and with format specs.
+  (`see #671 <https://github.com/pschanely/CrossHair/issues/671>`__)
+* ``str()``, ``repr()`` and ``format()`` now call ``staticmethod``,
+  ``classmethod`` and other descriptor special methods the way Python does.

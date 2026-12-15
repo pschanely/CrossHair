@@ -460,9 +460,6 @@ if (!self->trace_all_opcodes) {
     self->handling = TRUE;
 
     FrameNextIandCallbackVec* vec = &self->postop_callbacks;
-    // Callbacks are stacked as opcode handlers run. An exception can unwind
-    // an inner frame before its callback fires, leaving it above a caller's
-    // still-pending callback. Discard only frames absent from this active chain.
     while (vec->count > 0) {
         FrameNextIandCallback stale = vec->items[vec->count - 1];
         if (stale.frame == frame) {
@@ -497,8 +494,6 @@ if (!self->trace_all_opcodes) {
         {
             if (fcb.expected_i != PyFrame_GetLasti(frame)) {
                 // Most likely, we fell into an exception handler and should not execute the callback.
-                // Drop pending callbacks for this frame: their expected opcode
-                // was skipped by the exception, and the callbacks retain its frame.
                 int lasti = PyFrame_GetLasti(frame);
                 while (vec->count > 0) {
                     FrameNextIandCallback stale = vec->items[vec->count - 1];

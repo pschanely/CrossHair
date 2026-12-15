@@ -8,7 +8,7 @@ from typing import List, Set
 
 import pytest
 
-from crosshair import smt
+from crosshair import opcode_intercept, smt
 from crosshair.core import realize
 from crosshair.core_and_libs import NoTracing, proxy_for_type, standalone_statespace
 from crosshair.libimpl.builtinslib import (
@@ -179,12 +179,12 @@ def test_fstring_formatting_ignores_metaclass_attribute_overrides(space):
                 raise AssertionError(f"unsafe metaclass access to {name}")
             return super().__getattribute__(name)
 
-    class CustomFormat(metaclass=GuardedMeta):
-        def __format__(self, format_spec):
-            return f"native:{format_spec}"
+    class CustomRepr(metaclass=GuardedMeta):
+        def __repr__(self):
+            return "native"
 
     with ResumedTracing():
-        assert f"{CustomFormat():>5}" == "native:>5"
+        assert f"{CustomRepr()!r}" == "native"
 
 
 def test_fstring_preserves_static_and_classmethod_str_dunders(space):
@@ -209,6 +209,47 @@ def test_fstring_preserves_str_subclass_formatting(space):
 
     with ResumedTracing():
         assert f"{CustomString('value'):>5}" == "custom:>5"
+
+
+def test_fstring_format_spec_on_object_proxy(space):
+    value = proxy_for_type(object, "value")
+    with ResumedTracing():
+        space.add(type(value) == int)
+        space.add(value == 3)
+        assert f"{value:>5}" == "    3"
+
+
+def test_fstring_symbolic_str_skips_format_wrapper(space, monkeypatch):
+    def fail_on_init(*a):
+        raise AssertionError("unexpected FormatStashingValue")
+
+    monkeypatch.setattr(opcode_intercept.FormatStashingValue, "__init__", fail_on_init)
+    symbolic = proxy_for_type(str, "symbolic")
+    with ResumedTracing():
+        result = f"{symbolic}"
+        converted = f"{symbolic!s}"
+    assert result is symbolic
+    assert converted is symbolic
+
+
+def test_fstring_non_str_dunder_results_raise_native_errors(space):
+    class ReturnsInt:
+        def __str__(self):
+            return 42
+
+        def __repr__(self):
+            return 42
+
+        def __format__(self, format_spec):
+            return 42
+
+    with ResumedTracing():
+        with pytest.raises(TypeError, match="__str__ returned non-string"):
+            f"{ReturnsInt()!s}"
+        with pytest.raises(TypeError, match="__repr__ returned non-string"):
+            f"{ReturnsInt()!r}"
+        with pytest.raises(TypeError, match="__format__ must return a str"):
+            f"{ReturnsInt():>5}"
 
 
 def test_fstring_concrete_formatting_is_unchanged(space):

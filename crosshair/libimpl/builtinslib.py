@@ -20,6 +20,7 @@ from itertools import zip_longest
 from math import inf, isfinite, isinf, isnan, nan, nextafter
 from numbers import Integral, Number, Real
 from sys import maxunicode, version_info
+from types import FunctionType, MethodDescriptorType, WrapperDescriptorType
 from typing import (
     Any,
     BinaryIO,
@@ -249,6 +250,22 @@ def origin_of(typ: Type) -> Type:
     return typ
 
 
+_UNBOUND_METHOD_TYPES = (FunctionType, MethodDescriptorType, WrapperDescriptorType)
+
+
+def lookup_dunder(obj_type: type, method_name: str) -> object:
+    """
+    Find a special method on a type, ignoring metaclass attribute overrides.
+
+    Returns _MISSING when no class in the MRO defines `method_name`.
+    """
+    for klass in type.__dict__["__mro__"].__get__(obj_type):  # type: ignore
+        method = type.__dict__["__dict__"].__get__(klass).get(method_name, _MISSING)  # type: ignore
+        if method is not _MISSING:
+            return method
+    return _MISSING
+
+
 def invoke_dunder(obj: object, method_name: str, *args, **kwargs):
     """
     Invoke a special method in the same way Python does.
@@ -259,16 +276,18 @@ def invoke_dunder(obj: object, method_name: str, *args, **kwargs):
     (2) normal attribute resolution logic (descriptors, etc)
     See https://docs.python.org/3/reference/datamodel.html#special-method-lookup
     """
-    method = _MISSING
     with NoTracing():
-        mro = type.__dict__["__mro__"].__get__(type(obj))  # type: ignore
-        for klass in mro:
-            method = klass.__dict__.get(method_name, _MISSING)
-            if method is not _MISSING:
-                break
-    if method is _MISSING:
-        return _MISSING
-    return method(obj, *args, **kwargs)
+        obj_type = type(obj)
+        method = lookup_dunder(obj_type, method_name)
+        if method is _MISSING:
+            return _MISSING
+        is_unbound_method = type(method) in _UNBOUND_METHOD_TYPES
+        bind = None if is_unbound_method else getattr(type(method), "__get__", None)
+    if is_unbound_method:
+        return method(obj, *args, **kwargs)  # type: ignore
+    if bind is None:
+        return method(*args, **kwargs)  # type: ignore
+    return bind(method, obj, obj_type)(*args, **kwargs)
 
 
 class SymbolicValue(CrossHairValue):
@@ -5500,9 +5519,14 @@ def _format(obj: object, format_spec: str = "") -> Union[str, AnySymbolicStr]:
         if format_spec in ("", "s") and isinstance(obj, AnySymbolicStr):
             return obj
         obj = deep_realize(obj)
-        result = invoke_dunder(obj, "__format__", format_spec)
-        if result is not _MISSING:
-            return result
+        uses_str = format_spec == "" and (
+            lookup_dunder(type(obj), "__format__") is object.__dict__["__format__"]
+        )
+    if uses_str:
+        return str(obj)
+    result = invoke_dunder(obj, "__format__", format_spec)
+    if result is not _MISSING:
+        return result
     return format(obj, format_spec)
 
 
