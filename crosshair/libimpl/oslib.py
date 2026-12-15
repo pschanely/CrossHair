@@ -143,6 +143,17 @@ def make_registrations():
         fn = getattr(os, name, None)
         if fn is not None:
             register_patch(fn, with_realized_args(fn))
+    if os.name == "nt":
+        # On Windows, these parse their handle or status argument in a way that
+        # rejects anything but an int, including a symbolic proxy.
+        for name in (
+            "get_handle_inheritable",
+            "set_handle_inheritable",
+            "waitpid",
+            "waitstatus_to_exitcode",
+        ):
+            fn = getattr(os, name)
+            register_patch(fn, with_realized_args(fn))
     native_module = sys.modules[os.name]
     if os.name == "nt":
         python_fns = {

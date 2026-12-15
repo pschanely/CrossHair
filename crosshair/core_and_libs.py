@@ -43,6 +43,7 @@ from crosshair.libimpl import (
     jsonlib,
     lzmalib,
     mathlib,
+    msvcrtlib,
     oslib,
     pathliblib,
     picklelib,
@@ -109,6 +110,7 @@ def _make_registrations():
     ipaddresslib.make_registrations()
     itertoolslib.make_registrations()
     mathlib.make_registrations()
+    msvcrtlib.make_registrations()
     oslib.make_registrations()
     pathliblib.make_registrations()
     picklelib.make_registrations()
