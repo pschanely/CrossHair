@@ -2189,7 +2189,9 @@ def test_float_precondition_unmet_by_real_floats() -> None:
         """
         with NoTracing():
             if space := optional_context_statespace():
-                space.extra(ModelingDirector).global_representations[float] = PreciseIeeeSymbolicFloat
+                space.extra(ModelingDirector).global_representations[float] = (
+                    PreciseIeeeSymbolicFloat
+                )
         return x
 
     check_states(f, POST_FAIL)
