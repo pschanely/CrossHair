@@ -90,6 +90,8 @@ KNOWN_FAILURES = {
     "datetime.datetime.combine": "symbolic date rejected: must be datetime.date",
     "datetime.datetime.fromtimestamp": "symbolic timezone rejected as tzinfo",
     "decimal.Decimal.from_float": "symbolic float rejected: argument must be int or float",
+    "decimal.Decimal.from_number": "[3.14+] symbolic Decimal rejected: conversion from Decimal to Decimal is not supported",
+    "frozendict.fromkeys": "[3.15+] compares symbolic keys while not tracing (CrossHairInternal)",
     # Subclass fromkeys results misbehave when unrealized.
     "collections.OrderedDict.fromkeys": "repr of the unrealized result raises TypeError",
     "collections.defaultdict.fromkeys": "repr of the unrealized result raises TypeError",

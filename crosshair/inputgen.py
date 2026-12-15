@@ -2716,6 +2716,7 @@ PROBE_HAZARD_OVERRIDES: Dict[str, str] = {
     "tarfile.TarFile.gzopen": "opens/reads a file (blocks the probe)",
     "tarfile.TarFile.bz2open": "opens/reads a file (blocks the probe)",
     "tarfile.TarFile.xzopen": "opens/reads a file (blocks the probe)",
+    "tarfile.TarFile.zstopen": "opens/reads a file (blocks the probe)",
     "tracemalloc.Snapshot.load": "opens/reads a file (blocks the probe)",
     "zipfile.ZipInfo.from_file": "stats a file on disk",
     "zoneinfo.ZoneInfo.no_cache": "reads time zone files from disk",
