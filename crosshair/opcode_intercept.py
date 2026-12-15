@@ -32,6 +32,7 @@ from crosshair.tracers import (
     TracingModule,
     frame_stack_read,
     frame_stack_write,
+    supported_opcodes,
 )
 from crosshair.util import (
     CROSSHAIR_EXTRA_ASSERTS,
@@ -57,6 +58,15 @@ IS_OP = dis.opmap["IS_OP"]
 BINARY_MODULO = dis.opmap.get("BINARY_MODULO", 256)
 BINARY_OP = dis.opmap.get("BINARY_OP", 256)
 LOAD_COMMON_CONSTANT = dis.opmap.get("LOAD_COMMON_CONSTANT", 256)
+
+_FORMAT_OPCODES = {
+    opcode
+    for opcode in (FORMAT_VALUE, CONVERT_VALUE, FORMAT_SIMPLE, FORMAT_WITH_SPEC)
+    if opcode < 256
+}
+_NATIVE_SUPPORTED_OPCODES = supported_opcodes()
+if _NATIVE_SUPPORTED_OPCODES is not None:
+    _FORMAT_OPCODES.intersection_update(_NATIVE_SUPPORTED_OPCODES)
 
 
 def frame_op_arg(frame):
@@ -325,61 +335,89 @@ class FormatStashingValue:
     def __init__(self, value, conversion=0):
         self.value = value
         self.conversion = conversion
+        self.stashed = None
+
+    def _native_result(self, result):
+        if _is_lazy_symbolic_str(result):
+            self.stashed = result
+            return ""
+        if not isinstance(result, str):
+            if self.conversion_name == "format":
+                raise TypeError(
+                    f"__format__ must return a str, not {type(result).__name__}"
+                )
+            raise TypeError(
+                f"__{self.conversion_name}__ returned non-string (type {type(result).__name__})"
+            )
+        return result
+
+    @staticmethod
+    def _special_method_descriptor(value, method_name):
+        with NoTracing():
+            value_type = type(value)
+            mro = type.__getattribute__(value_type, "__mro__")
+            return next(
+                namespace[method_name]
+                for cls in mro
+                if method_name in (namespace := type.__getattribute__(cls, "__dict__"))
+            )
+
+    @staticmethod
+    def _call_special_method(value, method_name, *args):
+        with NoTracing():
+            descriptor = FormatStashingValue._special_method_descriptor(
+                value, method_name
+            )
+            descriptor_get = getattr(type(descriptor), "__get__", None)
+            method = (
+                descriptor_get(descriptor, value, type(value))
+                if descriptor_get is not None
+                else descriptor
+            )
+        return method(*args)
 
     def __str__(self):
+        self.conversion_name = "str"
+        if _is_lazy_symbolic_str(self.value):
+            self.stashed = self.value
+            return ""
         with ResumedTracing():
-            formatted = str(self.value)
-        return _native_symbolic_str(formatted)
+            formatted = self._call_special_method(self.value, "__str__")
+        return self._native_result(formatted)
 
     def __format__(self, fmt: str):
+        if _is_lazy_symbolic_str(self.value) and fmt in ("", "s"):
+            self.stashed = self.value
+            return ""
+        self.conversion_name = "format"
+        if _is_lazy_symbolic_str(self.value):
+            return format(self.value.__ch_realize__(), fmt)
         with NoTracing():
-            use_str = type(self.value).__format__ is object.__format__ and fmt == ""
+            format_descriptor = self._special_method_descriptor(
+                self.value, "__format__"
+            )
+            use_str = format_descriptor is vars(object)["__format__"] and fmt == ""
         with ResumedTracing():
-            formatted = str(self.value) if use_str else format(self.value, fmt)
-        return _native_symbolic_str(formatted)
+            formatted = (
+                self._call_special_method(self.value, "__str__")
+                if use_str
+                else self._call_special_method(self.value, "__format__", fmt)
+            )
+        return self._native_result(formatted)
 
     def __repr__(self) -> str:
+        self.conversion_name = "repr"
         with ResumedTracing():
-            formatted = repr(self.value)
+            formatted = self._call_special_method(self.value, "__repr__")
         if self.conversion == 0x03 and _is_lazy_symbolic_str(formatted):
             return cast(str, cast(LazyIntSymbolicStr, formatted).__ch_realize__())
-        return _native_symbolic_str(formatted)
-
-
-class _NativeSymbolicStr(LazyIntSymbolicStr, str):  # type: ignore[misc]
-    """A symbolic string that satisfies native format opcode type checks."""
-
-    def __new__(cls, value: LazyIntSymbolicStr):
-        return str.__new__(cls, "")
-
-    def __init__(self, value: LazyIntSymbolicStr):
-        self._codepoints = value._codepoints
-
-    def __str__(self):
-        return self
-
-    def __repr__(self):
-        return repr(self.__ch_realize__())
-
-    def __format__(self, format_spec: str):
-        if format_spec in ("", "s"):
-            return self
-        return format(self.__ch_realize__(), format_spec)
-
-
-def _native_symbolic_str(value: str) -> str:
-    with NoTracing():
-        value_type = type(value)
-    if _NativeSymbolicStr in value_type.__mro__:
-        return value
-    if LazyIntSymbolicStr in value_type.__mro__:
-        return _NativeSymbolicStr(cast(LazyIntSymbolicStr, value))
-    return value
+        return self._native_result(formatted)
 
 
 def _is_lazy_symbolic_str(value: object) -> bool:
     with NoTracing():
-        return LazyIntSymbolicStr in type(value).__mro__
+        mro = type.__getattribute__(type(value), "__mro__")
+        return LazyIntSymbolicStr in mro
 
 
 class BoolStashingValue:
@@ -456,10 +494,7 @@ class BuildStringInterceptor(TracingModule):
 class FormatValueInterceptor(TracingModule):
     """Avoid checks and realization during f-string formatting opcodes."""
 
-    opcodes_wanted = frozenset(
-        [FORMAT_VALUE, CONVERT_VALUE]
-        + ([FORMAT_SIMPLE, FORMAT_WITH_SPEC] if sys.version_info >= (3, 15) else [])
-    )
+    opcodes_wanted = frozenset(_FORMAT_OPCODES)
 
     def trace_op(self, frame, codeobj, codenum):
         if codenum == FORMAT_SIMPLE:
@@ -470,10 +505,33 @@ class FormatValueInterceptor(TracingModule):
             flags = frame_op_arg(frame)
         value_idx = -2 if flags & 0x04 else -1
         orig_obj = frame_stack_read(frame, value_idx)
-        if codenum in (FORMAT_SIMPLE, FORMAT_WITH_SPEC) and isinstance(orig_obj, str):
+        format_spec = frame_stack_read(frame, -1) if flags & 0x04 else ""
+        if _is_lazy_symbolic_str(format_spec):
+            format_spec = format_spec.__ch_realize__()
+            frame_stack_write(frame, -1, format_spec)
+        if orig_obj is None:
+            return
+        if codenum in (FORMAT_SIMPLE, FORMAT_WITH_SPEC) and type(orig_obj) is str:
+            if codenum == FORMAT_SIMPLE and _is_lazy_symbolic_str(orig_obj):
+                frame_stack_write(frame, value_idx, "")
+
+                def restore_symbolic_string():
+                    frame_stack_write(frame, -1, orig_obj)
+
+                COMPOSITE_TRACER.set_postop_callback(restore_symbolic_string, frame)
             return
         conversion = flags & 0x03 if codenum in (FORMAT_VALUE, CONVERT_VALUE) else 0
-        frame_stack_write(frame, value_idx, FormatStashingValue(orig_obj, conversion))
+        wrapper = FormatStashingValue(orig_obj, conversion)
+        frame_stack_write(frame, value_idx, wrapper)
+
+        def post_op():
+            if wrapper.stashed is not None:
+                formatted = wrapper.stashed
+                if conversion and flags & 0x04 and format_spec not in ("", "s"):
+                    formatted = format(formatted.__ch_realize__(), format_spec)
+                frame_stack_write(frame, -1, formatted)
+
+        COMPOSITE_TRACER.set_postop_callback(post_op, frame)
 
 
 class MapAddInterceptor(TracingModule):

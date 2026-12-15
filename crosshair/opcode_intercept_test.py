@@ -1,5 +1,8 @@
+import dis
+import gc
 import math
 import sys
+import weakref
 from abc import ABCMeta
 from typing import List, Set
 
@@ -16,10 +19,10 @@ from crosshair.libimpl.builtinslib import (
     SymbolicInt,
     SymbolicType,
 )
-from crosshair.opcode_intercept import reachable_sequence_pairs
+from crosshair.opcode_intercept import FormatValueInterceptor, reachable_sequence_pairs
 from crosshair.statespace import POST_FAIL, MessageType
 from crosshair.test_util import check_states
-from crosshair.tracers import ResumedTracing
+from crosshair.tracers import ResumedTracing, supported_opcodes
 
 
 def _assert_fstring_result_is_symbolic(space, result):
@@ -54,6 +57,65 @@ def test_fstring_preserves_symbolic_str_returned_by_dunder_repr(space):
         _assert_fstring_result_is_symbolic(space, result)
 
 
+def test_fstring_ascii_conversion_escapes_symbolic_repr(space):
+    symbolic = proxy_for_type(str, "symbolic")
+    with ResumedTracing():
+        space.add(symbolic == "é")
+
+    class ReturnsSymbolicString:
+        def __repr__(self):
+            return symbolic
+
+    with ResumedTracing():
+        assert f"{ReturnsSymbolicString()!a}" == ascii("é")[1:-1]
+
+
+def test_fstring_interceptor_only_registers_native_supported_opcodes():
+    supported = supported_opcodes()
+    if supported is None:
+        pytest.skip("native opcode table requires Python 3.12+")
+    supported = set(supported)
+    assert FormatValueInterceptor.opcodes_wanted <= supported
+    for opname in ("FORMAT_SIMPLE", "FORMAT_WITH_SPEC"):
+        opcode = dis.opmap.get(opname)
+        if opcode in supported:
+            assert opcode in FormatValueInterceptor.opcodes_wanted
+
+
+def test_fstring_symbolic_str_conversion_keeps_format_spec(space):
+    symbolic = proxy_for_type(str, "symbolic")
+    with ResumedTracing():
+        space.add(symbolic == "a")
+        result = f"{symbolic!s:>5}"
+    assert realize(result) == "    a"
+
+
+def test_fstring_symbolic_string_s_format_preserves_alternatives(space):
+    symbolic = proxy_for_type(str, "symbolic")
+    with ResumedTracing():
+        space.add((symbolic == "first") | (symbolic == "second"))
+        direct = f"{symbolic:s}"
+        empty_format = f"{symbolic!s:}"
+
+        class ReturnsSymbolicString:
+            def __str__(self):
+                return symbolic
+
+        converted = f"{ReturnsSymbolicString()!s:s}"
+        _assert_fstring_result_is_symbolic(space, direct)
+        _assert_fstring_result_is_symbolic(space, empty_format)
+        _assert_fstring_result_is_symbolic(space, converted)
+
+
+def test_fstring_realizes_symbolic_format_spec_before_format_opcode(space):
+    value = "a"
+    spec = proxy_for_type(str, "format_spec")
+    with ResumedTracing():
+        space.add(spec == ">5")
+        result = f"{value:{spec}}"
+    assert result == "    a"
+
+
 def test_fstring_preserves_symbolic_str_returned_by_dunder_format(space):
     symbolic = proxy_for_type(str, "symbolic")
 
@@ -64,6 +126,177 @@ def test_fstring_preserves_symbolic_str_returned_by_dunder_format(space):
     with ResumedTracing():
         result = f"{ReturnsSymbolicString():>10}"
         _assert_fstring_result_is_symbolic(space, result)
+
+
+def test_fstring_supports_staticmethod_dunder_format(space):
+    class StaticFormat:
+        @staticmethod
+        def __format__(format_spec):
+            return f"formatted:{format_spec}"
+
+    with ResumedTracing():
+        assert f"{StaticFormat():>5}" == "formatted:>5"
+
+
+def test_fstring_none_conversions_work_under_tracing(space):
+    with ResumedTracing():
+        assert f"{None}" == "None"
+        assert f"{None!s}" == "None"
+        assert f"{None!r}" == "None"
+        assert f"{None!a}" == "None"
+
+
+def test_fstring_none_realizes_symbolic_format_spec_before_bypassing(space):
+    format_spec = proxy_for_type(str, "format_spec")
+    with ResumedTracing():
+        space.add(format_spec == ">6")
+        with pytest.raises(TypeError, match="NoneType.__format__"):
+            f"{None:{format_spec}}"
+
+
+def test_fstring_custom_format_descriptor_binds_to_instance(space):
+    class FormatDescriptor:
+        def __get__(self, instance, owner):
+            if instance is None:
+                raise AssertionError("__format__ descriptor accessed unbound")
+
+            def formatter(format_spec):
+                return f"formatted:{format_spec}"
+
+            return formatter
+
+    class CustomFormat:
+        __format__ = FormatDescriptor()
+
+    with ResumedTracing():
+        assert f"{CustomFormat():>5}" == "formatted:>5"
+
+
+def test_fstring_formatting_ignores_metaclass_attribute_overrides(space):
+    class GuardedMeta(type):
+        def __getattribute__(cls, name):
+            if name in ("__mro__", "__dict__"):
+                raise AssertionError(f"unsafe metaclass access to {name}")
+            return super().__getattribute__(name)
+
+    class CustomFormat(metaclass=GuardedMeta):
+        def __format__(self, format_spec):
+            return f"native:{format_spec}"
+
+    with ResumedTracing():
+        assert f"{CustomFormat():>5}" == "native:>5"
+
+
+def test_fstring_preserves_static_and_classmethod_str_dunders(space):
+    class CustomDunders:
+        @staticmethod
+        def __str__():
+            return "static str"
+
+        @classmethod
+        def __repr__(cls):
+            return f"{cls.__name__} repr"
+
+    with ResumedTracing():
+        assert f"{CustomDunders()!s}" == "static str"
+        assert f"{CustomDunders()!r}" == "CustomDunders repr"
+
+
+def test_fstring_preserves_str_subclass_formatting(space):
+    class CustomString(str):
+        def __format__(self, format_spec):
+            return f"custom:{format_spec}"
+
+    with ResumedTracing():
+        assert f"{CustomString('value'):>5}" == "custom:>5"
+
+
+def test_fstring_concrete_formatting_is_unchanged(space):
+    class ConcreteFormatting:
+        def __str__(self):
+            return "plain"
+
+        def __repr__(self):
+            return "shown"
+
+        def __format__(self, format_spec):
+            return format("value", format_spec)
+
+    with ResumedTracing():
+        assert f"{ConcreteFormatting()!s}" == "plain"
+        assert f"{ConcreteFormatting()!r}" == "shown"
+        assert f"{ConcreteFormatting()}" == "value"
+        assert f"{ConcreteFormatting():>10}" == "     value"
+
+
+def test_fstring_formatting_exceptions_are_preserved(space):
+    class RaisesDuringFormatting:
+        def __str__(self):
+            raise ValueError("str failed")
+
+        def __repr__(self):
+            raise ValueError("repr failed")
+
+        def __format__(self, format_spec):
+            raise ValueError("format failed")
+
+    with ResumedTracing():
+        with pytest.raises(ValueError, match="str failed"):
+            f"{RaisesDuringFormatting()!s}"
+        with pytest.raises(ValueError, match="repr failed"):
+            f"{RaisesDuringFormatting()!r}"
+        with pytest.raises(ValueError, match="format failed"):
+            f"{RaisesDuringFormatting():>10}"
+
+
+def test_fstring_raising_format_does_not_retain_wrapper_or_frame(space):
+    class RaisesDuringFormatting:
+        def __format__(self, format_spec):
+            raise ValueError("format failed")
+
+    def trigger():
+        value = RaisesDuringFormatting()
+        ref = weakref.ref(value)
+        with ResumedTracing():
+            try:
+                f"{value:>10}"
+            except ValueError:
+                pass
+        return ref
+
+    value_ref = trigger()
+    gc.collect()
+    assert value_ref() is None
+
+
+def test_fstring_raising_nested_format_preserves_caller_callback(space):
+    symbolic = proxy_for_type(str, "symbolic")
+    value_ref = None
+
+    class RaisesDuringFormatting:
+        def __format__(self, format_spec):
+            raise ValueError("format failed")
+
+    def inner():
+        nonlocal value_ref
+        value = RaisesDuringFormatting()
+        value_ref = weakref.ref(value)
+        f"{value:>10}"
+
+    def caller():
+        try:
+            inner()
+        except ValueError:
+            pass
+        result = f"{symbolic}"
+        return result, value_ref
+
+    with ResumedTracing():
+        space.add(symbolic == "expected")
+        result, value_ref = caller()
+    assert realize(result) == "expected"
+    gc.collect()
+    assert value_ref() is None
 
 
 def test_sequence_negative_symbolic_index(space):

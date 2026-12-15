@@ -68,9 +68,10 @@ const uint8_t _ch_TRACABLE_INSTRUCTIONS[256] = {
     [CONVERT_VALUE] = 1,
     [LOAD_COMMON_CONSTANT] = 1,
 #endif
-#if PY_VERSION_HEX >= 0x030F0000
-    // 3.15+
+#ifdef FORMAT_SIMPLE
     [FORMAT_SIMPLE] = 1,
+#endif
+#ifdef FORMAT_WITH_SPEC
     [FORMAT_WITH_SPEC] = 1,
 #endif
     [UNARY_NOT] = 1,
@@ -157,6 +158,7 @@ CTracer_dealloc(CTracer *self)
     }
     FrameNextIandCallbackVec* callbacks = &self->postop_callbacks;
     for(int i=0; i< callbacks->count; i++) {
+        Py_XDECREF(callbacks->items[i].frame);
         Py_XDECREF(callbacks->items[i].callback);
     }
     PyMem_Free(self->postop_callbacks.items);
@@ -458,6 +460,34 @@ if (!self->trace_all_opcodes) {
     self->handling = TRUE;
 
     FrameNextIandCallbackVec* vec = &self->postop_callbacks;
+    // Callbacks are stacked as opcode handlers run. An exception can unwind
+    // an inner frame before its callback fires, leaving it above a caller's
+    // still-pending callback. Discard only frames absent from this active chain.
+    while (vec->count > 0) {
+        FrameNextIandCallback stale = vec->items[vec->count - 1];
+        if (stale.frame == frame) {
+            break;
+        }
+        PyFrameObject *ancestor = frame;
+        Py_XINCREF(ancestor);
+        BOOL is_active_ancestor = FALSE;
+        while (ancestor != NULL) {
+            if (ancestor == stale.frame) {
+                is_active_ancestor = TRUE;
+                Py_DECREF(ancestor);
+                break;
+            }
+            PyFrameObject *back = PyFrame_GetBack(ancestor);
+            Py_DECREF(ancestor);
+            ancestor = back;
+        }
+        if (is_active_ancestor) {
+            break;
+        }
+        vec->count--;
+        Py_DECREF(stale.frame);
+        Py_DECREF(stale.callback);
+    }
     int cb_count = vec->count;
     if (cb_count > 0)
     {
@@ -467,7 +497,18 @@ if (!self->trace_all_opcodes) {
         {
             if (fcb.expected_i != PyFrame_GetLasti(frame)) {
                 // Most likely, we fell into an exception handler and should not execute the callback.
-                // fprintf(stderr, "UNEXPECTED lasti: %x %d %d, dropping callback\n", fcb.frame, fcb.expected_i, PyFrame_GetLasti(frame));
+                // Drop pending callbacks for this frame: their expected opcode
+                // was skipped by the exception, and the callbacks retain its frame.
+                int lasti = PyFrame_GetLasti(frame);
+                while (vec->count > 0) {
+                    FrameNextIandCallback stale = vec->items[vec->count - 1];
+                    if (stale.frame != frame || stale.expected_i == lasti) {
+                        break;
+                    }
+                    vec->count--;
+                    Py_DECREF(stale.frame);
+                    Py_DECREF(stale.callback);
+                }
             } else {
                 PyObject* cb = fcb.callback;
                 PyObject* result = NULL;
@@ -477,11 +518,13 @@ if (!self->trace_all_opcodes) {
                     self->handling = FALSE;
                     Py_XDECREF(code_bytes_object);
                     vec->count--;
+                    Py_DECREF(fcb.frame);
                     Py_DECREF(cb);
                     return RET_ERROR;
                 }
                 Py_DECREF(result);
                 vec->count--;
+                Py_DECREF(fcb.frame);
                 Py_DECREF(cb);
             }
         }
@@ -686,9 +729,14 @@ CTracer_push_postop_callback(CTracer *self, PyObject *args)
     }
 #endif
     Py_INCREF(callback);
+    Py_INCREF(frame);
     // TODO: if we add branching opcodes, there will be two possible next instruction locations:
     FrameNextIandCallback fcb = {frame, PyFrame_GetLasti(frame) + 2, callback};
-    push_framecb(&self->postop_callbacks, fcb);
+    if (push_framecb(&self->postop_callbacks, fcb) < 0) {
+        Py_DECREF(frame);
+        Py_DECREF(callback);
+        return PyErr_NoMemory();
+    }
     Py_RETURN_NONE;
 }
 
