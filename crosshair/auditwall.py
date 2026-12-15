@@ -252,7 +252,9 @@ def make_handler(event: str) -> Callable[[str, Tuple], None]:
     if event in (
         "winreg.CreateKey",
         "winreg.DeleteKey",
+        "winreg.DeleteTree",
         "winreg.DeleteValue",
+        "winreg.LoadKey",
         "winreg.SaveKey",
         "winreg.SetValue",
         "winreg.DisableReflectionKey",

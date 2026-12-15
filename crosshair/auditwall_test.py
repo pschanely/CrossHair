@@ -277,6 +277,11 @@ def test_popen_via_platform_allowed():
     assert call([pyexec, __file__, "popen_via_platform", "withwall"]) == 0
 
 
+@pytest.mark.parametrize("action", ["registry_delete_tree", "registry_load_key"])
+def test_registry_write_disallowed(action):
+    assert call([pyexec, __file__, action, "withwall"]) == 10
+
+
 _ACTIONS = {
     "read_open": lambda: open(os.devnull, "rb"),
     "scandir": lambda: os.scandir("."),
@@ -289,6 +294,8 @@ _ACTIONS = {
         supported_platforms=(sys.platform,)
     ),
     "chdir": lambda: os.chdir("."),
+    "registry_delete_tree": lambda: sys.audit("winreg.DeleteTree", 0, None),
+    "registry_load_key": lambda: sys.audit("winreg.LoadKey", 0, "", ""),
 }
 
 if __name__ == "__main__":
