@@ -1842,13 +1842,6 @@ def _candidate_specs_for(
     kind, shapes = info[0], info[3]
     if shape >= len(shapes):
         return None
-    if (
-        sys.version_info >= (3, 15)
-        and kind == "func"
-        and info[1:3] == ("dis", "stack_effect")
-        and any(arg.name == "jump" and arg.keyword for arg in shapes[shape].variants[0])
-    ):
-        return None
     if kind == "method":
         typ, name = info[1], info[2]
         module = getattr(typ, "__module__", "builtins")
