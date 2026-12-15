@@ -244,11 +244,15 @@ def test_fstring_non_str_dunder_results_raise_native_errors(space):
             return 42
 
     with ResumedTracing():
-        with pytest.raises(TypeError, match="__str__ returned non-string"):
+        with pytest.raises(
+            TypeError, match=r"__str__(\(\) must return a str| returned non-string)"
+        ):
             f"{ReturnsInt()!s}"
-        with pytest.raises(TypeError, match="__repr__ returned non-string"):
+        with pytest.raises(
+            TypeError, match=r"__repr__(\(\) must return a str| returned non-string)"
+        ):
             f"{ReturnsInt()!r}"
-        with pytest.raises(TypeError, match="__format__ must return a str"):
+        with pytest.raises(TypeError, match=r"__format__(\(\))? must return a str"):
             f"{ReturnsInt():>5}"
 
 
