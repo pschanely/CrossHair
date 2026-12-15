@@ -619,16 +619,15 @@ class CallSpec:
     expr: str
     arg_names: Tuple[str, ...]
     eval_globals: Mapping[str, Any]  # names ``expr`` needs beyond ``arg_names``
-    # Index of the call shape this spec drives, into the op's ordered shape list
-    # (``crosshair.inputgen.op_shapes``).  An op is driven once per shape: shapes
-    # differ in which arguments they pass -- a different overload arity (pow's 2-
-    # and 3-argument forms) or the optional/keyword-only tail filled in (subn's
-    # ``count``).  ``inputs_for`` regenerates a shape's inputs from this index.
+    # Index of the call shape this spec drives, into the ordered shape list of its
+    # ``signature``.  An op is driven once per shape: shapes differ in which
+    # arguments they pass -- a different overload arity (pow's 2- and 3-argument
+    # forms) or the optional/keyword-only tail filled in (subn's ``count``).
+    # ``inputs_for`` regenerates a shape's inputs from this index.
     shape: int
-    # A re-exported C function can have a runtime ``__module__`` that differs from
-    # its typeshed owner (for example, ``functools.reduce`` lives in ``_functools``).
-    signature_module: Optional[str] = None
-    signature_name: Optional[str] = None
+    # The typeshed signature ``expr`` was built from: (receiver type, or None for a
+    # free function; stub module; name).  None locates it from ``fn``.
+    signature: Optional[Tuple[Optional[type], str, str]] = None
 
     def accepts(self, values: Sequence[Any]) -> bool:
         """Whether an argument tuple fits this expression."""
