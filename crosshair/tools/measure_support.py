@@ -601,9 +601,8 @@ def _synth_candidates(
     header = "" if module == "builtins" else f"import {module}\n"
     cands = []
     for shape in _candidate_sigs(typ, method, module):
-        argnames = list(shape.arg_names)
-        recv = receiver_name(argnames)
-        expr = call_expr(method, argnames, recv, [kw for _n, kw in shape.key])
+        recv = receiver_name(shape.arg_names)
+        expr = call_expr(method, shape.variants[0], recv)
         if expr is None:  # operator form needs an arg the sig doesn't supply
             continue
         recv_param = (recv, recv_ann, _ann(recv_ann))
@@ -617,8 +616,7 @@ def _func_candidates(module: str, func: str) -> List[Tuple[Any, str]]:
     ``params`` as in :func:`_synth_candidates` (no receiver)."""
     cands = []
     for shape in _func_candidate_sigs(module, func):
-        keywords = [kw for _n, kw in shape.key]
-        expr = f"{module}.{func}({render_args(shape.arg_names, keywords)})"
+        expr = f"{module}.{func}({render_args(shape.variants[0])})"
         for params in _variant_params(shape, module, func):
             cands.append((params, expr))
     return cands
@@ -640,6 +638,7 @@ def _variant_params(
                         _resolve_arg(a.name, a.annotation, a.literals, module, name),
                     )
                     for a in variant
+                    if a.fixed_callable is None
                 ]
             )
         except Exception:

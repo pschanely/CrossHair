@@ -1399,13 +1399,13 @@ def test_pin_to_constrains_scalar(space):
 def test_sorted() -> None:
     def f(lst: List[int]) -> List[int]:
         """
-        Can sorting shift the number 4002 to the front?
+        Can sorting by absolute value put 1 first?
 
-        pre: len(lst) >= 3
-        pre: lst[0] > 4002
-        post: _[0] != 4002
+        pre: len(lst) >= 2
+        pre: lst[0] < -1
+        post: _[0] != 1
         """
-        return list(sorted(lst))
+        return list(sorted(lst, key=abs))
 
     check_states(f, POST_FAIL)
 

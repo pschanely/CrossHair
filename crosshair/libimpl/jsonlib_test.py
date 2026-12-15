@@ -1,4 +1,5 @@
 import json
+import sys
 from typing import List
 
 import pytest
@@ -15,6 +16,22 @@ def test_disallow_unicode_digits():
         float("0E٠")  # This is a valid float!
         with pytest.raises(json.JSONDecodeError):
             json.loads("0E٠")  # But not a valid JSON float.
+
+
+@pytest.mark.skipif(sys.version_info < (3, 15), reason="array_hook is new in 3.15")
+def test_loads_applies_array_hook_to_every_array():
+    expected = json.loads("[1, [], [2]]", array_hook=tuple)
+    with standalone_statespace:
+        assert json.loads("[1, [], [2]]", array_hook=tuple) == expected
+
+
+@pytest.mark.skipif(sys.version_info >= (3, 15), reason="array_hook is new in 3.15")
+def test_loads_rejects_array_hook_before_3_15():
+    with pytest.raises(TypeError):
+        json.loads("[]", array_hook=tuple)
+    with standalone_statespace:
+        with pytest.raises(TypeError):
+            json.loads("[]", array_hook=tuple)
 
 
 @pytest.mark.demo("yellow")

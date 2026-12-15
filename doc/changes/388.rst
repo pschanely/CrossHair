@@ -1,0 +1,5 @@
+* ``crosshair cover``, ``search`` and ``diffbehavior`` now stop exploring a
+  function when it performs a blocked side effect, and report the block (with
+  its ``--unblock`` hint) on stderr. Previously, ``cover`` generated a test
+  expecting ``SideEffectDetected``, which fails outside of CrossHair.
+  (`see #388 <https://github.com/pschanely/CrossHair/issues/388>`__)

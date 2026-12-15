@@ -2,6 +2,10 @@
 (``_is_echo``), and echo-witness-upgrade (``_upgrade_echo_witness``) helpers that
 shape the support map's generated demo links."""
 
+import argparse
+import ast
+import functools
+
 import pytest
 
 pytest.importorskip("hypothesis")  # imported by crosshair.tools.measure_support
@@ -100,3 +104,43 @@ def test_func_candidates_cover_each_overload_variant():
 def test_func_candidates_render_keyword_only_arguments():
     exprs = [expr for _params, expr in _func_candidates("builtins", "sorted")]
     assert "builtins.sorted(iterable, reverse=reverse)" in exprs
+
+
+def test_func_candidates_try_the_plain_form_before_callable_forms():
+    _params, expr = _func_candidates("builtins", "sorted")[0]
+    assert expr == "builtins.sorted(iterable)"
+
+
+def test_support_measurement_keeps_the_callable_pool():
+    candidates = _func_candidates("builtins", "sorted")
+    key_exprs = [expr for _params, expr in candidates if "key=" in expr]
+    assert "builtins.sorted(iterable, key=lambda value: -value)" in key_exprs
+
+
+def test_synth_candidates_place_keyword_arguments_after_positional_ones():
+    for _params, expr, _header in _synth_candidates(
+        argparse.ArgumentParser, "add_argument_group", "argparse"
+    ):
+        ast.parse(expr, mode="eval")
+
+
+def test_callable_keyword_follows_optional_positionals_in_source():
+    _params, expr = next(
+        candidate
+        for candidate in _func_candidates("bisect", "insort_left")
+        if "key=abs" in candidate[1] and "lo" in candidate[1]
+    )
+    assert expr == "bisect.insort_left(a, x, lo, hi, key=abs)"
+    ast.parse(expr, mode="eval")
+
+
+def test_callable_parameter_is_rendered_as_a_concrete_expression():
+    candidates = _func_candidates("functools", "reduce")
+    params, expr = next(
+        candidate
+        for candidate in candidates
+        if "lambda left, right: left + right" in candidate[1]
+        and [name for name, _annotation, _spec in candidate[0]] == ["iterable"]
+    )
+    assert [name for name, _annotation, _spec in params] == ["iterable"]
+    assert eval(expr, {"functools": functools}, {"iterable": [1, 2, 3]}) == 6

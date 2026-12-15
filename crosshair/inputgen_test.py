@@ -1,6 +1,7 @@
 """Tests for crosshair.inputgen -- the operation catalog and input generation."""
 
 import ast
+import fractions
 import gettext
 import importlib
 import multiprocessing
@@ -19,12 +20,19 @@ import pytest
 pytest.importorskip("hypothesis")  # imported by crosshair.inputgen
 
 from crosshair.inputgen import (
+    GLOBAL_STATE_OVERRIDES,
+    NOT_VALUE_FUNCTION,
+    SIDE_EFFECT_OVERRIDES,
+    Arg,
+    _callable_choices,
     _candidate_sigs,
     _func_candidate_sigs,
     _literal_const,
     _literal_values,
+    _map_ann,
     _method_owner,
     _sig_for,
+    _Unsupported,
     call_expr,
     can_synthesize_inputs,
     catalog,
@@ -63,6 +71,155 @@ def test_catalog_surface_is_documented_only():
         assert internal not in tops, f"{internal} is undocumented; keep it off surface"
     for public in ("math", "json", "stat", "os"):  # sanity: documented ones present
         assert public in tops, f"expected documented module {public} on the surface"
+
+
+@pytest.mark.parametrize("annotation", ["Optional[bool]", "Union[int, None]"])
+def test_typing_unions_do_not_admit_non_callable_arguments(annotation):
+    node = ast.parse(annotation, mode="eval").body
+
+    with pytest.raises(_Unsupported):
+        _map_ann(node, {})
+
+
+@pytest.mark.parametrize(
+    "annotation",
+    [
+        "Optional[Callable[[int], bool]]",
+        "Union[Callable[[int], bool], None]",
+    ],
+)
+def test_typing_unions_admit_optional_callable_arguments(annotation):
+    node = ast.parse(annotation, mode="eval").body
+
+    assert _map_ann(node, {}) == "Callable[[int], bool]"
+
+
+def test_unresolved_non_callable_annotation_does_not_look_like_a_callable():
+    assert _callable_choices("UnknownAnnotation") is None
+
+
+def test_unresolved_annotation_keeps_dis_code_info_drivable():
+    call = func_call("dis", "code_info")
+
+    assert call is not None
+    assert call.arg_names == ("x",)
+    assert call.signature_module is None
+    assert call.signature_name is None
+
+
+def test_dis_stack_effect_does_not_override_a_non_callable_shape_signature():
+    call = func_call("dis", "stack_effect", 1)
+    if call is None:
+        pytest.skip("typeshed does not expose this optional shape")
+
+    assert call.signature_module is None
+    assert call.signature_name is None
+    if sys.version_info >= (3, 15):
+        assert not can_synthesize_inputs(call)
+
+
+@pytest.mark.parametrize(
+    "module,name,expect_expr",
+    [
+        ("os", "listdir", "_fn(path)"),
+        ("heapq", "nlargest", "_fn(n, iterable)"),
+        ("builtins", "sorted", "_fn(iterable)"),
+    ],
+)
+def test_primary_shape_varies_arguments_without_a_fixed_callable(
+    module, name, expect_expr
+):
+    call = func_call(module, name)
+    assert call is not None and call.expr == expect_expr
+
+
+def test_callable_only_overload_does_not_displace_an_empty_primary():
+    call = op_call(list, "sort")
+    assert call is not None and call.expr == "a.sort()"
+
+
+@pytest.mark.parametrize(
+    "annotation,expect_sources",
+    [
+        ("Callable[[object], bool]", ["bool"]),
+        ("Callable[[object], object]", ["lambda value: value", "bool", "str"]),
+        ("Callable[[int], bytes]", []),
+        (
+            "Callable[[int], int]",
+            ["abs", "lambda value: -value", "lambda value: value", "bool"],
+        ),
+    ],
+)
+def test_callable_choices_accept_the_parameters_and_return_the_result(
+    annotation, expect_sources
+):
+    choices = _callable_choices(annotation)
+    assert [choice.source for choice in choices] == expect_sources
+
+
+def test_callback_object_parameters_are_not_mapped_to_int():
+    node = ast.parse("Callable[[Any], bool]", mode="eval").body
+    assert _map_ann(node, {}) == "Callable[[object], bool]"
+
+
+def test_private_callable_parameters_are_left_out():
+    shapes = _candidate_sigs(fractions.Fraction, "__int__", "fractions")
+    assert not any(shape.has_fixed_callable for shape in shapes)
+
+
+def test_callable_slots_share_a_choice_rather_than_multiplying():
+    assert len(_func_candidate_sigs("json", "loads")) < 10
+
+
+def test_callable_only_required_shape_does_not_hide_heapq_merge_inputs():
+    call = func_call("heapq", "merge")
+
+    assert call is not None
+    assert call.arg_names == ("iterables",)
+    assert call.expr == "_fn(iterables)"
+
+
+def test_pydoc_pager_aliases_are_classified_as_side_effects():
+    operations = {op.key: op for op in catalog(probe=False)}
+    for key in ("pydoc.pipe_pager", "pydoc.tempfile_pager"):
+        assert key in SIDE_EFFECT_OVERRIDES
+        if key in operations:
+            op = operations[key]
+            assert (
+                op.no_inputs
+                or op.out_of_scope
+                or op.probe_hazard
+                or op.side_effect == SIDE_EFFECT_OVERRIDES[key]
+            )
+
+
+def test_turtle_gui_operations_are_probe_hazards():
+    operations = [
+        op
+        for op in catalog(probe=False)
+        if op.seedkey.startswith("turtle.")
+        and op.seedkey != "turtle.Vec2D"
+        and not op.seedkey.startswith("turtle.Vec2D.")
+        and op.call is not None
+        and not op.no_inputs
+        and not op.out_of_scope
+    ]
+
+    if not operations:
+        pytest.skip("this interpreter has no drivable turtle operations")
+    assert all(
+        op.probe_hazard == "uses the Tk turtle GUI (blocks in headless probes)"
+        for op in operations
+    )
+
+
+def test_fileinput_input_is_not_fuzzed():
+    (op,) = [op for op in catalog(probe=False) if op.key == "fileinput.input"]
+    assert op.side_effect == GLOBAL_STATE_OVERRIDES["fileinput.input"]
+
+
+def test_difflib_ndiff_is_not_fuzzed_as_a_value_function():
+    assert NOT_VALUE_FUNCTION["difflib.ndiff"]
 
 
 # The sweep runs in ONE clean subprocess, not in pytest's process: it runs ops
@@ -361,6 +518,65 @@ def test_func_call_builds_the_requested_shape(shape, expect_expr):
     assert call is not None and call.expr == expect_expr
 
 
+def test_required_callable_is_baked_into_reduce_call():
+    shapes = _func_candidate_sigs("functools", "reduce")
+    calls = [func_call("functools", "reduce", i) for i in range(len(shapes))]
+    call = next(
+        call
+        for call in calls
+        if call is not None
+        and call.arg_names == ("iterable",)
+        and "lambda left, right: left + right" in call.expr
+    )
+    assert call.expr == "_fn(lambda left, right: left + right, iterable)"
+    assert call.signature_module == "functools"
+    assert call.signature_name == "reduce"
+    assert call.invoke(([1, 2, 3],)) == 6
+    assert inputs_for(call, k=3, seedkey="functools.reduce")
+
+
+def test_optional_callable_is_baked_into_sorted_key_call():
+    shapes = _func_candidate_sigs("builtins", "sorted")
+    keyed_calls = []
+    for i in range(len(shapes)):
+        call = func_call("builtins", "sorted", i)
+        if (
+            call is not None
+            and call.arg_names == ("iterable", "reverse")
+            and "key=abs" in call.expr
+        ):
+            keyed_calls.append(call)
+    assert keyed_calls
+    call = keyed_calls[0]
+    assert call.invoke(([-3, 1, 2], False)) == [1, 2, -3]
+    assert call.signature_module == "builtins"
+    assert call.signature_name == "sorted"
+
+
+@pytest.mark.parametrize("func", ("nlargest", "nsmallest"))
+def test_heapq_callable_inputs_select_a_nonempty_prefix(func):
+    fn = getattr(importlib.import_module("heapq"), func)
+    tuples = valid_inputs(fn, k=8, seed=3, seedkey=f"heapq.{func}")
+    assert tuples
+    assert all(
+        n > 0 and len(values) > n and values[0] < 0 < values[1] for n, values in tuples
+    )
+    reverse = func == "nlargest"
+    assert all(
+        fn(n, values, key=abs) == sorted(values, key=abs, reverse=reverse)[:n]
+        for n, values in tuples
+    )
+    calls = [
+        func_call("heapq", func, i)
+        for i in range(len(_func_candidate_sigs("heapq", func)))
+    ]
+    call = next(
+        call for call in calls if call is not None and call.expr.endswith(", abs)")
+    )
+    inputs = inputs_for(call, k=4, seed=3, seedkey=f"heapq.{func}")
+    assert inputs and all(len(call.invoke(values)) == values[0] for values in inputs)
+
+
 def test_unknown_shape_is_not_drivable():
     assert func_call("builtins", "pow", 7) is None
 
@@ -393,6 +609,16 @@ def test_catalog_drives_every_call_shape():
     # only via the maximal shape -- the coverage this refactor adds.
     assert [c.expr for c in ops["re.Pattern_subn_method"].alt_calls] == [
         "a.subn(repl, string, count)"
+    ]
+
+
+def test_catalog_uses_one_callable_per_input_shape():
+    ops = {op.key: op for op in catalog(probe=False)}
+    calls = ops["builtins.sorted"].drives()
+    keyed = [call.expr for call in calls if "key=" in call.expr]
+    assert keyed == [
+        "_fn(iterable, key=abs)",
+        "_fn(iterable, key=abs, reverse=reverse)",
     ]
 
 
@@ -487,9 +713,20 @@ def test_can_synthesize_inputs_reports_unconstructable_arguments():
 def test_operator_syntax_yields_to_the_dunder_form_when_it_cannot_place_args():
     # `a ** x` has room for one operand; int.__pow__'s (value, mod) overload needs
     # the explicit form rather than dropping `mod`.
-    assert call_expr("__pow__", ["x"]) == "a ** x"
-    assert call_expr("__pow__", ["value", "mod"]) == "a.__pow__(value, mod)"
+    assert call_expr("__pow__", _positional("x")) == "a ** x"
+    assert call_expr("__pow__", _positional("value", "mod")) == "a.__pow__(value, mod)"
     assert call_expr("__pow__", []) is None  # no operand to apply
+
+
+def _positional(*names):
+    return [Arg(name, "int", (), False) for name in names]
+
+
+def test_call_expr_places_keyword_arguments_after_positional_ones():
+    args = [Arg("prefix_chars", "str", (), True), *_positional("title")]
+    assert call_expr("add_argument_group", args) == (
+        "a.add_argument_group(title, prefix_chars=prefix_chars)"
+    )
 
 
 # Literal[...] elements that aren't bare constants.
