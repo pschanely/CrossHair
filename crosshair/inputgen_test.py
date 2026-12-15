@@ -2,7 +2,7 @@
 
 import array
 import ast
-import calendar
+import datetime
 import fractions
 import gettext
 import importlib
@@ -144,8 +144,30 @@ def test_method_call_generates_receivers_of_its_own_type(typ, method, module):
     assert receivers and all(type(r) is typ for r in receivers)
 
 
+@pytest.mark.parametrize(
+    "typ,method,expr",
+    [
+        (dict, "fromkeys", "_cls.fromkeys(iterable)"),
+        (str, "maketrans", "_cls.maketrans(x)"),
+        (re.RegexFlag, "from_bytes", "_cls.from_bytes(bytes)"),
+    ],
+)
+def test_class_bound_method_is_called_on_its_class(typ, method, expr):
+    call = op_call(typ, method, typ.__module__)
+    assert call is not None
+    assert call.expr == expr
+    assert "a" not in call.arg_names
+    inputs = inputs_for(call, k=2)
+    assert inputs
+    call.invoke(inputs[0])
+
+
+def test_class_bound_method_without_arguments_is_not_driven():
+    assert op_call(datetime.datetime, "now", "datetime") is None
+
+
 def test_inherited_method_of_an_unconstructable_type_has_no_inputs():
-    call = op_call(calendar.Day, "__add__", "calendar")
+    call = op_call(re.RegexFlag, "__add__", "re")
     assert call is not None
     assert not can_synthesize_inputs(call)
 
@@ -421,10 +443,6 @@ def test_uncategorized_ops_probe_cleanly():
         (Fraction, "__add__", "fractions", "a + b"),
         (Fraction, "__mod__", "fractions", "a % b"),
         (NormalDist, "__mul__", "statistics", "a * x2"),
-        # A @staticmethod's leading parameter is a real argument, not a receiver.
-        (str, "maketrans", "builtins", "a.maketrans(x)"),
-        # A @classmethod's `cls` IS the receiver.
-        (dict, "fromkeys", "builtins", "a.fromkeys(iterable)"),
     ],
 )
 def test_ops_with_unconventional_receivers_resolve(typ, method, module, expr):

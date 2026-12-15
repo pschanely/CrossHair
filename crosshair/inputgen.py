@@ -26,6 +26,7 @@ import inspect
 import io
 import multiprocessing
 import sys
+import types
 import typing
 from collections.abc import Callable as ABCCallable
 from collections.abc import Sized
@@ -1786,23 +1787,36 @@ forward``)."""
 
 class _Signature(NamedTuple):
     """A typeshed signature and its ordered call shapes (primary first).  ``owner``
-    is the receiver type of a method, or None for a free function; ``module`` is
-    the stub its annotations resolve against."""
+    is the class of a method, or None for a free function; ``module`` is the stub
+    its annotations resolve against.  ``takes_receiver`` is whether calls pass an
+    instance of ``owner`` (false for free functions, classmethods and
+    staticmethods)."""
 
     owner: Optional[type]
     module: str
     name: str
     shapes: List[Shape]
+    takes_receiver: bool
+
+
+def binds_to_class(typ: type, method: str) -> bool:
+    """Whether ``typ.method`` is a classmethod or staticmethod."""
+    attr = inspect.getattr_static(typ, method, None)
+    return isinstance(
+        attr, (classmethod, staticmethod, types.ClassMethodDescriptorType)
+    )
 
 
 def _signature(owner: Optional[type], module: str, name: str) -> Optional[_Signature]:
-    """The signature of ``module.name``, or of method ``name`` on receiver type
-    ``owner``.  None for a method whose receiver has no construction strategy."""
+    """The signature of ``module.name``, or of method ``name`` on class ``owner``.
+    None for an instance method whose receiver has no construction strategy."""
     if owner is None:
-        return _Signature(None, module, name, _func_candidate_sigs(module, name))
-    if owner not in RECV:
+        return _Signature(None, module, name, _func_candidate_sigs(module, name), False)
+    takes_receiver = not binds_to_class(owner, name)
+    if takes_receiver and owner not in RECV:
         return None
-    return _Signature(owner, module, name, _candidate_sigs(owner, name, module))
+    shapes = _candidate_sigs(owner, name, module)
+    return _Signature(owner, module, name, shapes, takes_receiver)
 
 
 def _sig_for(fn: Any) -> Optional[_Signature]:
@@ -1845,7 +1859,7 @@ def _candidate_specs_for(
     carry a leading receiver spec."""
     if not sig or shape >= len(sig.shapes):
         return None
-    prefix = [] if sig.owner is None else [_ann(RECV[sig.owner][0])]
+    prefix = [_ann(RECV[sig.owner][0])] if sig.owner and sig.takes_receiver else []
     out = [
         prefix
         + [
@@ -1964,7 +1978,9 @@ def op_call(
 ) -> Optional[CallSpec]:
     """Call spec for a (type, method), or None if not drivable.  ``module`` is the
     type's owning module (``"builtins"`` for the builtin types).  ``shape`` indexes
-    the method's call shapes to select which one to drive (0 = primary)."""
+    the method's call shapes to select which one to drive (0 = primary).  A
+    classmethod or staticmethod is called on the class itself, without a
+    receiver."""
     if method in SKIP_DUNDERS:
         return None
     shapes = _candidate_sigs(typ, method, module)
@@ -1972,6 +1988,17 @@ def op_call(
         return None
     call_shape = shapes[shape]
     argnames = list(call_shape.arg_names)
+    if binds_to_class(typ, method):
+        if not argnames:  # a bare no-argument call exercises nothing worth driving
+            return None
+        return CallSpec(
+            fn=getattr(typ, method),
+            expr=f"_cls.{method}({render_args(call_shape.variants[0])})",
+            arg_names=tuple(argnames),
+            eval_globals={"_cls": typ},
+            shape=shape,
+            signature=(typ, module, method),
+        )
     recv = receiver_name(argnames)
     expr = call_expr(method, call_shape.variants[0], recv)
     if expr is None:  # operator form needs an arg the signature doesn't supply
@@ -2684,6 +2711,14 @@ PROBE_HAZARD_OVERRIDES: Dict[str, str] = {
     "uu.encode": "opens/reads a file (blocks the probe)",
     "zipapp.get_interpreter": "opens/reads a file (blocks the probe)",
     "zipfile.is_zipfile": "opens/reads a file (blocks the probe)",
+    "tarfile.TarFile.open": "opens/reads a file (blocks the probe)",
+    "tarfile.TarFile.taropen": "opens/reads a file (blocks the probe)",
+    "tarfile.TarFile.gzopen": "opens/reads a file (blocks the probe)",
+    "tarfile.TarFile.bz2open": "opens/reads a file (blocks the probe)",
+    "tarfile.TarFile.xzopen": "opens/reads a file (blocks the probe)",
+    "tracemalloc.Snapshot.load": "opens/reads a file (blocks the probe)",
+    "zipfile.ZipInfo.from_file": "stats a file on disk",
+    "zoneinfo.ZoneInfo.no_cache": "reads time zone files from disk",
     # Removed-module blockers surfaced only on the <=3.12 surface (aifc/imghdr are
     # PEP 594 dead batteries gone in 3.13; imp was removed in 3.12).  The isolated
     # classification sweep ran on 3.13+, where these no longer exist to be found, so
