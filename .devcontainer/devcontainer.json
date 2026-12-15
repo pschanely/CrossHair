@@ -34,6 +34,10 @@
       ],
       "settings": {
         "python.defaultInterpreterPath": "/home/vscode/.pyenv/shims/python",
+        // The pyenv shims on PATH already select the version from
+        // .python-version; activation would run `pyenv shell`, which needs
+        // `pyenv init` and would pin PYENV_VERSION over `switch-python`.
+        "python.terminal.activateEnvironment": false,
         "python.testing.pytestEnabled": true,
         "python.testing.pytestArgs": [
           "crosshair",
