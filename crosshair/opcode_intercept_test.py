@@ -187,14 +187,19 @@ def test_fstring_formatting_ignores_metaclass_attribute_overrides(space):
         assert f"{CustomFormat():>5}" == "native:>5"
 
 
-def test_fstring_preserves_staticmethod_str_dunder(space):
+def test_fstring_preserves_static_and_classmethod_str_dunders(space):
     class CustomDunders:
         @staticmethod
         def __str__():
             return "static str"
 
+        @classmethod
+        def __repr__(cls):
+            return f"{cls.__name__} repr"
+
     with ResumedTracing():
         assert f"{CustomDunders()!s}" == "static str"
+        assert f"{CustomDunders()!r}" == "CustomDunders repr"
 
 
 def test_fstring_preserves_str_subclass_formatting(space):
