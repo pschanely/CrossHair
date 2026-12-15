@@ -39,6 +39,7 @@ from typing import (
     Iterator,
     List,
     Mapping,
+    NamedTuple,
     Optional,
     Sequence,
     Tuple,
@@ -1783,80 +1784,76 @@ forward``)."""
     return owner
 
 
-def _sig_for(
-    fn: Any,
-    signature_module: Optional[str] = None,
-    signature_name: Optional[str] = None,
-) -> Optional[Tuple[str, Any, str, Any]]:
-    """('method', typ, name, sigs) | ('func', module, name, sigs) | None.
+class _Signature(NamedTuple):
+    """A typeshed signature and its ordered call shapes (primary first).  ``owner``
+    is the receiver type of a method, or None for a free function; ``module`` is
+    the stub its annotations resolve against."""
+
+    owner: Optional[type]
+    module: str
+    name: str
+    shapes: List[Shape]
+
+
+def _signature(owner: Optional[type], module: str, name: str) -> Optional[_Signature]:
+    """The signature of ``module.name``, or of method ``name`` on receiver type
+    ``owner``.  None for a method whose receiver has no construction strategy."""
+    if owner is None:
+        return _Signature(None, module, name, _func_candidate_sigs(module, name))
+    if owner not in RECV:
+        return None
+    return _Signature(owner, module, name, _candidate_sigs(owner, name, module))
+
+
+def _sig_for(fn: Any) -> Optional[_Signature]:
+    """The signature of ``fn``, located through its runtime owner, module and name.
 
     A method whose receiver type has no construction strategy resolves to None
-    rather than to the free-function branch: a module often exports a function
-    sharing a method's name (``gettext.install`` beside
-    ``NullTranslations.install``), and borrowing that signature would bind the
-    receiver to an argument of an unrelated function.  A call spec may provide the
-    typeshed owner for a C function re-exported from another module."""
-    name = signature_name or getattr(fn, "__name__", None)
+    rather than to a free function: a module often exports a function sharing a
+    method's name (``gettext.install`` beside ``NullTranslations.install``), and
+    borrowing that signature would bind the receiver to an argument of an
+    unrelated function."""
+    name = getattr(fn, "__name__", None)
     if not name:
         return None
-    # Use metadata only when it identifies a re-export or alias; same-module
-    # callables retain runtime signature lookup.
-    runtime_module = getattr(fn, "__module__", None)
-    runtime_name = getattr(fn, "__name__", None)
-    if signature_module == runtime_module and signature_name == runtime_name:
-        signature_module = None
-        signature_name = None
     owner = _method_owner(fn)
     if owner is not None:
-        if owner not in RECV:
-            return None
-        module = signature_module or getattr(owner, "__module__", "builtins")
-        return ("method", owner, name, _candidate_sigs(owner, name, module))
-    module = signature_module or getattr(fn, "__module__", None)
-    if module:
-        return ("func", module, name, _func_candidate_sigs(module, name))
-    return None
+        return _signature(owner, getattr(owner, "__module__", "builtins"), name)
+    module = getattr(fn, "__module__", None)
+    return _signature(None, module, name) if module else None
+
+
+def _call_sig(call: CallSpec) -> Optional[_Signature]:
+    """The signature a call spec was built from."""
+    if call.signature is None:
+        return _sig_for(call.fn)
+    return _signature(*call.signature)
 
 
 def op_shapes(fn: Any) -> List[Shape]:
-    """The ordered call shapes of ``fn`` (primary first), or [] if not drivable.
-    A :class:`~crosshair.behavior_compare.CallSpec`'s ``shape`` indexes into this,
-    so building a call and regenerating its inputs pick the SAME shape."""
-    info = _sig_for(fn)
-    return info[3] if info else []
+    """The ordered call shapes of ``fn`` (primary first), or [] if not drivable."""
+    sig = _sig_for(fn)
+    return sig.shapes if sig else []
 
 
 def _candidate_specs_for(
-    fn: Any,
-    shape: int = 0,
-    signature_module: Optional[str] = None,
-    signature_name: Optional[str] = None,
+    sig: Optional[_Signature], shape: int = 0
 ) -> Optional[List[List[Any]]]:
-    """One per-arg fuzz-spec list per overload VARIANT of the op's ``shape`` (index
-    into :func:`op_shapes`), or None.  A shape's variants share a call expression but
-    may differ in argument types (str vs bytes), so each is generated and the caller
-    unions them.  Methods carry a leading receiver spec."""
-    info = _sig_for(fn, signature_module, signature_name)
-    if not info or not info[3]:
+    """One per-arg fuzz-spec list per overload VARIANT of ``sig``'s ``shape``, or
+    None.  A shape's variants share a call expression but may differ in argument
+    types (str vs bytes), so each is generated and the caller unions them.  Methods
+    carry a leading receiver spec."""
+    if not sig or shape >= len(sig.shapes):
         return None
-    kind, shapes = info[0], info[3]
-    if shape >= len(shapes):
-        return None
-    if kind == "method":
-        typ, name = info[1], info[2]
-        module = getattr(typ, "__module__", "builtins")
-        prefix = [_ann(RECV[typ][0])]
-    else:
-        module, name = info[1], info[2]
-        prefix = []
+    prefix = [] if sig.owner is None else [_ann(RECV[sig.owner][0])]
     out = [
         prefix
         + [
-            _resolve_arg(a.name, a.annotation, a.literals, module, name)
+            _resolve_arg(a.name, a.annotation, a.literals, sig.module, sig.name)
             for a in variant
             if a.fixed_callable is None
         ]
-        for variant in shapes[shape].variants
+        for variant in sig.shapes[shape].variants
     ]
     return out or None
 
@@ -1882,8 +1879,6 @@ def valid_inputs(
     size: int = 3,
     seedkey: Optional[str] = None,
     shape: int = 0,
-    signature_module: Optional[str] = None,
-    signature_name: Optional[str] = None,
 ) -> List[Tuple[Any, ...]]:
     """Up to ``k`` concrete, valid argument tuples for ``fn`` (a builtin function
     or method descriptor).  Deterministic given ``seed``.  ``develop`` drops the
@@ -1895,7 +1890,21 @@ def valid_inputs(
     funcs report ``__module__ == "_operator"``) simply omits it.  ``shape`` indexes
     :func:`op_shapes` to select the call shape to generate for (0 = primary).
     Returns [] when no signature can be resolved."""
-    specs_list = _candidate_specs_for(fn, shape, signature_module, signature_name)
+    return _generate_inputs(
+        _candidate_specs_for(_sig_for(fn), shape), k, seed, develop, size, seedkey
+    )
+
+
+def _generate_inputs(
+    specs_list: Optional[List[List[Any]]],
+    k: int,
+    seed: int,
+    develop: bool,
+    size: int,
+    seedkey: Optional[str],
+) -> List[Tuple[Any, ...]]:
+    """Up to ``k`` argument tuples drawn from the union of ``specs_list``'s
+    per-variant strategies (see :func:`valid_inputs`)."""
     if not specs_list:
         return []
     if seedkey and seedkey in CUSTOM_INPUTS:
@@ -1929,12 +1938,7 @@ def valid_inputs(
 def can_synthesize_inputs(call: CallSpec) -> bool:
     """Whether arguments for a call spec's overload shape are constructable at all.
     Static: it resolves the strategies without generating a value."""
-    return (
-        _candidate_specs_for(
-            call.fn, call.shape, call.signature_module, call.signature_name
-        )
-        is not None
-    )
+    return _candidate_specs_for(_call_sig(call), call.shape) is not None
 
 
 def inputs_for(
@@ -1947,18 +1951,10 @@ def inputs_for(
     """Up to ``k`` concrete argument tuples fitting a call spec's expression.  Tuples
     the expression can't take are dropped, so a CUSTOM_INPUTS override built for
     another overload shape can't be driven through the wrong one."""
+    specs_list = _candidate_specs_for(_call_sig(call), call.shape)
     return [
         t
-        for t in valid_inputs(
-            call.fn,
-            k=k,
-            seed=seed,
-            size=size,
-            seedkey=seedkey,
-            shape=call.shape,
-            signature_module=call.signature_module,
-            signature_name=call.signature_name,
-        )
+        for t in _generate_inputs(specs_list, k, seed, True, size, seedkey)
         if call.accepts(t)
     ]
 
@@ -1968,7 +1964,7 @@ def op_call(
 ) -> Optional[CallSpec]:
     """Call spec for a (type, method), or None if not drivable.  ``module`` is the
     type's owning module (``"builtins"`` for the builtin types).  ``shape`` indexes
-    :func:`op_shapes` to select which call shape to drive (0 = primary)."""
+    the method's call shapes to select which one to drive (0 = primary)."""
     if method in SKIP_DUNDERS:
         return None
     shapes = _candidate_sigs(typ, method, module)
@@ -1986,14 +1982,13 @@ def op_call(
         arg_names=(recv, *argnames),
         eval_globals={},
         shape=shape,
-        signature_module=module,
-        signature_name=method,
+        signature=(typ, module, method),
     )
 
 
 def func_call(module: str, name: str, shape: int = 0) -> Optional[CallSpec]:
     """Call spec for a module-level free function, or None if not drivable.
-    ``shape`` indexes :func:`op_shapes` to select which call shape to drive."""
+    ``shape`` indexes the function's call shapes to select which one to drive."""
     fn = getattr(importlib.import_module(module), name, None)
     if fn is None:
         return None
@@ -2010,8 +2005,7 @@ def func_call(module: str, name: str, shape: int = 0) -> Optional[CallSpec]:
         arg_names=tuple(argnames),
         eval_globals={"_fn": fn},
         shape=shape,
-        signature_module=module,
-        signature_name=name,
+        signature=(None, module, name),
     )
 
 
@@ -2443,6 +2437,9 @@ SIDE_EFFECT_OVERRIDES: Dict[str, str] = {
     "pydoc.tempfilepager": "writes text to a temp file and launches a pager (I/O)",
     "pydoc.pipe_pager": "pipes text to a pager subprocess (I/O)",
     "pydoc.plain_pager": "writes paged text to stdout (I/O)",
+    "calendar.prcal": "prints a year calendar to stdout (I/O)",
+    "calendar.prmonth": "prints a month calendar to stdout (I/O)",
+    "calendar.prweek": "prints a week to stdout (I/O)",
     "pydoc.tempfile_pager": "writes text to a temp file and launches a pager (I/O)",
     # --- method forms and posix twins the single-input probe misses.  The live
     # sweep (test_uncategorized_ops_probe_cleanly) probes each op with ONE fuzzed

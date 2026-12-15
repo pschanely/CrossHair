@@ -4228,11 +4228,10 @@ class AnySymbolicStr(AbcString, EmulatesTypeAttributes):
 
         else:
             raise TypeError
-        if self.__len__() == 0:
-            return ""
-        if filter(self[-1]):
-            return self[:-1].rstrip(chars)
-        return self
+        end = self.__len__()
+        while end > 0 and filter(self[end - 1]):
+            end -= 1
+        return self[:end]
 
     def split(self, sep: Optional[str] = None, maxsplit: int = -1):
         if sep is None:

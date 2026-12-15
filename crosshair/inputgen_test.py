@@ -1,6 +1,8 @@
 """Tests for crosshair.inputgen -- the operation catalog and input generation."""
 
+import array
 import ast
+import calendar
 import fractions
 import gettext
 import importlib
@@ -44,6 +46,11 @@ from crosshair.inputgen import (
     op_shapes,
     valid_inputs,
 )
+
+
+@pytest.fixture(scope="module")
+def catalog_ops():
+    return {op.key: op for op in catalog(probe=False)}
 
 
 def test_catalog_surface_is_documented_only():
@@ -103,38 +110,44 @@ def test_unresolved_annotation_keeps_dis_code_info_drivable():
 
     assert call is not None
     assert call.arg_names == ("x",)
-    assert call.signature_module == "dis"
-    assert call.signature_name == "code_info"
+    assert call.signature == (None, "dis", "code_info")
 
 
-def test_dis_stack_effect_keeps_its_resolved_signature_for_each_shape():
+def test_dis_stack_effect_jump_shape_is_synthesizable():
     call = func_call("dis", "stack_effect", 1)
     if call is None:
         pytest.skip("typeshed does not expose this optional shape")
 
-    assert call.signature_module == "dis"
-    assert call.signature_name == "stack_effect"
+    assert call.signature == (None, "dis", "stack_effect")
     assert can_synthesize_inputs(call)
 
 
-def test_reexported_non_callable_function_uses_its_resolved_signature():
+def test_reexported_function_generates_inputs_from_its_catalog_signature():
     call = func_call("builtins", "open")
     assert call is not None
-    assert call.fn.__module__ != call.signature_module
+    assert call.fn.__module__ != "builtins"
 
-    assert call.signature_module == "builtins"
-    assert call.signature_name == "open"
+    assert call.signature == (None, "builtins", "open")
     assert can_synthesize_inputs(call)
     assert inputs_for(call, k=1)
 
 
-def test_method_call_keeps_its_resolved_signature_source():
-    call = op_call(dict, "get", "builtins")
+@pytest.mark.parametrize(
+    "typ,method,module",
+    [(bool, "__add__", "builtins"), (array.array, "__str__", "array")],
+)
+def test_method_call_generates_receivers_of_its_own_type(typ, method, module):
+    call = op_call(typ, method, module)
     assert call is not None
+    assert call.signature == (typ, module, method)
+    receivers = [t[0] for t in inputs_for(call, k=3)]
+    assert receivers and all(type(r) is typ for r in receivers)
 
-    assert call.signature_module == "builtins"
-    assert call.signature_name == "get"
-    assert can_synthesize_inputs(call)
+
+def test_inherited_method_of_an_unconstructable_type_has_no_inputs():
+    call = op_call(calendar.Day, "__add__", "calendar")
+    assert call is not None
+    assert not can_synthesize_inputs(call)
 
 
 @pytest.mark.parametrize(
@@ -198,12 +211,11 @@ def test_callable_only_required_shape_does_not_hide_heapq_merge_inputs():
     assert call.expr == "_fn(iterables)"
 
 
-def test_pydoc_pager_aliases_are_classified_as_side_effects():
-    operations = {op.key: op for op in catalog(probe=False)}
+def test_pydoc_pager_aliases_are_classified_as_side_effects(catalog_ops):
     for key in ("pydoc.pipe_pager", "pydoc.tempfile_pager"):
         assert key in SIDE_EFFECT_OVERRIDES
-        if key in operations:
-            op = operations[key]
+        if key in catalog_ops:
+            op = catalog_ops[key]
             assert (
                 op.no_inputs
                 or op.out_of_scope
@@ -212,10 +224,10 @@ def test_pydoc_pager_aliases_are_classified_as_side_effects():
             )
 
 
-def test_turtle_gui_operations_are_probe_hazards():
+def test_turtle_gui_operations_are_probe_hazards(catalog_ops):
     operations = [
         op
-        for op in catalog(probe=False)
+        for op in catalog_ops.values()
         if op.seedkey.startswith("turtle.")
         and op.seedkey != "turtle.Vec2D"
         and not op.seedkey.startswith("turtle.Vec2D.")
@@ -232,19 +244,18 @@ def test_turtle_gui_operations_are_probe_hazards():
     )
 
 
-def test_fileinput_input_is_not_fuzzed():
-    (op,) = [op for op in catalog(probe=False) if op.key == "fileinput.input"]
+def test_fileinput_input_is_not_fuzzed(catalog_ops):
+    op = catalog_ops["fileinput.input"]
     assert op.side_effect == GLOBAL_STATE_OVERRIDES["fileinput.input"]
 
 
 @pytest.mark.parametrize(
     "key", ("signal.alarm", "signal.setitimer", "signal.siginterrupt")
 )
-def test_signal_configuration_mutators_are_not_fuzzed(key):
-    operations = {op.key: op for op in catalog(probe=False)}
-    if key not in operations:
+def test_signal_configuration_mutators_are_not_fuzzed(catalog_ops, key):
+    if key not in catalog_ops:
         pytest.skip(f"{key} is not available on this platform")
-    op = operations[key]
+    op = catalog_ops[key]
     assert op.side_effect == GLOBAL_STATE_OVERRIDES[key]
 
 
@@ -252,11 +263,10 @@ def test_signal_configuration_mutators_are_not_fuzzed(key):
     "key",
     ("decimal.setcontext", "pydoc.plain_pager", "pydoc.tty_pager"),
 )
-def test_newly_synthesizable_state_or_terminal_operations_are_excluded(key):
-    operations = {op.key: op for op in catalog(probe=False)}
-    if key not in operations:
+def test_state_and_terminal_operations_are_not_fuzzed(catalog_ops, key):
+    if key not in catalog_ops:
         pytest.skip(f"{key} is not available on this Python version")
-    op = operations[key]
+    op = catalog_ops[key]
     assert op.side_effect or op.probe_hazard
 
 
@@ -571,8 +581,7 @@ def test_required_callable_is_baked_into_reduce_call():
         and "lambda left, right: left + right" in call.expr
     )
     assert call.expr == "_fn(lambda left, right: left + right, iterable)"
-    assert call.signature_module == "functools"
-    assert call.signature_name == "reduce"
+    assert call.signature == (None, "functools", "reduce")
     assert call.invoke(([1, 2, 3],)) == 6
     assert inputs_for(call, k=3, seedkey="functools.reduce")
 
@@ -591,8 +600,7 @@ def test_optional_callable_is_baked_into_sorted_key_call():
     assert keyed_calls
     call = keyed_calls[0]
     assert call.invoke(([-3, 1, 2], False)) == [1, 2, -3]
-    assert call.signature_module == "builtins"
-    assert call.signature_name == "sorted"
+    assert call.signature == (None, "builtins", "sorted")
 
 
 @pytest.mark.parametrize("func", ("nlargest", "nsmallest"))
@@ -639,8 +647,8 @@ def test_two_argument_pow_reaches_negative_exponents():
     assert any(isinstance(b, (float, complex)) for b in bases)
 
 
-def test_catalog_drives_every_call_shape():
-    ops = {op.key: op for op in catalog(probe=False)}
+def test_catalog_drives_every_call_shape(catalog_ops):
+    ops = catalog_ops
     assert [c.expr for c in ops["builtins.pow"].alt_calls] == ["_fn(base, exp)"]
     assert [c.shape for c in ops["builtins.pow"].drives()] == [0, 1]
     # getattr's optional `default` lives in a 3-argument overload.
@@ -654,9 +662,8 @@ def test_catalog_drives_every_call_shape():
     ]
 
 
-def test_catalog_uses_one_callable_per_input_shape():
-    ops = {op.key: op for op in catalog(probe=False)}
-    calls = ops["builtins.sorted"].drives()
+def test_catalog_uses_one_callable_per_input_shape(catalog_ops):
+    calls = catalog_ops["builtins.sorted"].drives()
     keyed = [call.expr for call in calls if "key=" in call.expr]
     assert keyed == [
         "_fn(iterable, key=abs)",
@@ -664,11 +671,11 @@ def test_catalog_uses_one_callable_per_input_shape():
     ]
 
 
-def test_every_drive_consumes_all_of_its_arguments():
+def test_every_drive_consumes_all_of_its_arguments(catalog_ops):
     """A generated argument the expression can't place would be silently discarded,
     so every argument name must appear in the expression that drives it."""
     unplaced = []
-    for op in catalog(probe=False):
+    for op in catalog_ops.values():
         for call in op.drives():
             if any(name not in call.expr for name in call.arg_names):
                 unplaced.append((op.key, call.expr, call.arg_names))
@@ -718,7 +725,7 @@ def test_method_does_not_borrow_a_same_named_module_function():
     assert call.expr == "a.install()" and call.arg_names == ("a",)
     assert not can_synthesize_inputs(call)
     # the module-level function of the same name is itself resolvable
-    assert _sig_for(gettext.install)[0] == "func"
+    assert _sig_for(gettext.install).owner is None
     assert valid_inputs(gettext.install, k=3)
 
 
@@ -742,11 +749,11 @@ def test_local_function_has_no_method_owner():
     assert _method_owner(outer()) is None
 
 
-def test_can_synthesize_inputs_reports_unconstructable_arguments():
+def test_can_synthesize_inputs_reports_unconstructable_arguments(catalog_ops):
     assert can_synthesize_inputs(func_call("builtins", "pow"))
     # A receiver CrossHair has no construction strategy for yields no inputs.
     unconstructable = [
-        op for op in catalog(probe=False) if op.no_inputs and op.call is not None
+        op for op in catalog_ops.values() if op.no_inputs and op.call is not None
     ]
     assert unconstructable, "expected some ops with unconstructable arguments"
     assert not can_synthesize_inputs(unconstructable[0].call)

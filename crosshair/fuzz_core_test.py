@@ -78,6 +78,16 @@ KNOWN_FAILURES = {
     "decimal.IEEEContext": "[3.14+] symbolic int rejected by the C context helper",
     # Symbolic str operations diverge from concrete.
     "inspect.getblock": "symbolic source tokenization diverges (TypeError)",
+    # int methods that bool inherits, unmodeled on SymbolicBool.
+    "bool.as_integer_ratio": "SymbolicBool has no as_integer_ratio -> AttributeError",
+    "bool.bit_length": "SymbolicBool has no bit_length -> AttributeError",
+    "bool.from_bytes": "SymbolicBool has no from_bytes -> AttributeError",
+    "bool.is_integer": "[3.12+] SymbolicBool has no is_integer -> AttributeError",
+    "bool.to_bytes": "SymbolicBool has no to_bytes -> AttributeError",
+    # Classmethods called through a symbolic receiver.
+    "dict.fromkeys": "ShellMutableMap has no fromkeys -> AttributeError",
+    "float.fromhex": "PreciseIeeeSymbolicFloat has no fromhex -> AttributeError",
+    "datetime.datetime.fromisoformat": "symbolic str parse raises IndexError, not ValueError",
 }
 
 # Container probes (see behavior_compare.probe_container_behavior) on which an

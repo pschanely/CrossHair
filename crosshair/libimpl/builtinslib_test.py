@@ -2529,6 +2529,14 @@ def test_str_filter():
         assert ret == [string]
 
 
+def test_str_rstrip_of_a_long_trailing_run(space):
+    raw = "x" + " " * (sys.getrecursionlimit() * 2)
+    string = LazyIntSymbolicStr([ord(ch) for ch in raw])
+    with ResumedTracing():
+        stripped = string.rstrip()
+    assert realize(stripped) == "x"
+
+
 def test_str_filter_with_none():
     with standalone_statespace as space, NoTracing():
         string = LazyIntSymbolicStr([ord("a")])
