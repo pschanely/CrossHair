@@ -933,7 +933,6 @@ class Arg:
     annotation: str
     literals: Tuple[Any, ...]
     keyword: bool
-    callable_choices: Tuple["CallableChoice", ...] = ()
     fixed_callable: Optional["CallableChoice"] = None
 
     @property
@@ -1004,41 +1003,67 @@ def _callable_choices(annotation: str) -> Optional[Tuple[CallableChoice, ...]]:
     return tuple(choice for choice in _CALLABLE_POOL if choice.fits(parameters, result))
 
 
-def _fix_callable_choices(arguments: Tuple[Arg, ...]) -> List[Tuple[Arg, ...]]:
+@dataclass(frozen=True)
+class _ArgChoices:
+    """A mapped argument and the callable expressions its annotation accepts."""
+
+    arg: Arg
+    choices: Tuple[CallableChoice, ...] = ()
+
+
+def _fix_callable_choices(arguments: Tuple[_ArgChoices, ...]) -> List[Tuple[Arg, ...]]:
     """One copy of ``arguments`` per callable choice: the i-th copy fixes every
     Callable argument to its i-th choice (its last, when it has fewer)."""
-    count = max((len(argument.callable_choices) for argument in arguments), default=0)
+    count = max((len(argument.choices) for argument in arguments), default=0)
     if count == 0:
-        return [arguments]
+        return [tuple(argument.arg for argument in arguments)]
     return [
         tuple(
             replace(
-                argument,
-                callable_choices=(),
-                fixed_callable=argument.callable_choices[
-                    min(i, len(argument.callable_choices) - 1)
-                ],
+                argument.arg,
+                fixed_callable=argument.choices[min(i, len(argument.choices) - 1)],
             )
-            if argument.callable_choices
-            else argument
+            if argument.choices
+            else argument.arg
             for argument in arguments
         )
         for i in range(count)
     ]
 
 
+_CallKey = Tuple[Tuple[str, bool, Optional[str]], ...]
+
+
 @dataclass(frozen=True)
 class Shape:
-    """One way to call an op: an ordered argument list, plus every overload
-    ``variant`` that produces the same call expression (their per-arg types are
-    unioned when generating inputs).
+    """One way to call an op: an ordered argument list (``identity``), plus every
+    overload ``variant`` that produces the same call expression (their per-arg types
+    are unioned when generating inputs).
 
-    ``key`` is ``((name, keyword), ...)`` for the arguments CrossHair can vary.
-    Callable parameters are fixed to a source-backed choice and remain in
-    ``variants`` so the expression can render them into the call."""
+    ``identity`` is ``((name, keyword, fixed_callable_source), ...)``; a fixed
+    callable source is None for the arguments CrossHair varies.  Callable parameters
+    are fixed to a source-backed choice and remain in ``variants`` so the expression
+    can render them into the call."""
 
-    key: Tuple[Tuple[str, bool], ...]
+    identity: _CallKey
     variants: Tuple[Tuple[Arg, ...], ...]
+
+    @property
+    def key(self) -> Tuple[Tuple[str, bool], ...]:
+        """The ``(name, keyword)`` pairs for the arguments CrossHair can vary."""
+        return tuple(
+            (name, keyword)
+            for name, keyword, fixed_callable in self.identity
+            if fixed_callable is None
+        )
+
+    @property
+    def call_form(self) -> Tuple[Tuple[str, bool, bool], ...]:
+        """The argument slots, ignoring which callable choice fills fixed slots."""
+        return tuple(
+            (name, keyword, fixed_callable is not None)
+            for name, keyword, fixed_callable in self.identity
+        )
 
     @property
     def arg_names(self) -> Tuple[str, ...]:
@@ -1046,26 +1071,28 @@ class Shape:
 
     @property
     def has_fixed_callable(self) -> bool:
-        return any(arg.fixed_callable is not None for arg in self.variants[0])
+        return any(
+            fixed_callable is not None for _name, _kw, fixed_callable in self.identity
+        )
 
 
 def _arg_of(
     node: Any, binds: Dict[str, str], module: str, keyword: bool
-) -> Optional[Arg]:
-    """Map one typeshed ``ast.arg`` to an :class:`Arg`, or None if its annotation is
-    missing or unsupported."""
+) -> Optional[_ArgChoices]:
+    """Map one typeshed ``ast.arg`` to its :class:`Arg` and callable choices, or None
+    if its annotation is missing or unsupported."""
     if node.annotation is None:
         return None
     try:
         annstr, lits = _map_arg(node.annotation, binds, module)
     except _Unsupported:
         return None
-    callable_choices = _callable_choices(annstr)
-    if callable_choices is not None:
-        if not callable_choices or node.arg.startswith("_"):
+    choices = _callable_choices(annstr)
+    if choices is not None:
+        if not choices or node.arg.startswith("_"):
             return None
-        return Arg(node.arg, annstr, lits, keyword, callable_choices)
-    return Arg(node.arg, annstr, lits, keyword)
+        return _ArgChoices(Arg(node.arg, annstr, lits, keyword), choices)
+    return _ArgChoices(Arg(node.arg, annstr, lits, keyword))
 
 
 def _overload_variants(
@@ -1083,7 +1110,7 @@ def _overload_variants(
 
     Empty (an overload with an unmappable required arg is not drivable)."""
     p = params(fn, is_method=is_method)
-    base_args: List[Arg] = []
+    base_args: List[_ArgChoices] = []
     for node, keyword in [(a, False) for a in p.required_positional] + [
         (a, True) for a in p.required_kwonly
     ]:
@@ -1092,13 +1119,13 @@ def _overload_variants(
             return []
         base_args.append(arg)
     base = tuple(base_args)
-    variants: List[Tuple[Arg, ...]] = [base]
+    variants: List[Tuple[_ArgChoices, ...]] = [base]
     if p.vararg is not None and p.vararg.annotation is not None:
         va = _arg_of(p.vararg, binds, module, False)
         if va is not None:
             expanded = base + (va,)
             variants = [expanded] if not base else [base, expanded]
-    optional: List[Arg] = []
+    optional: List[_ArgChoices] = []
     for a in p.optional_positional:
         arg = _arg_of(a, binds, module, False)
         if arg is None:  # optional positionals render positionally: stop at a gap
@@ -1114,9 +1141,6 @@ def _overload_variants(
     return [fixed for variant in variants for fixed in _fix_callable_choices(variant)]
 
 
-_CallKey = Tuple[Tuple[str, bool, Optional[str]], ...]
-
-
 def _shapes(
     overloads: List[Any], binds: Dict[str, str], module: str, is_method: bool
 ) -> List[Shape]:
@@ -1126,7 +1150,6 @@ def _shapes(
     displaces it, and an op whose required forms vary no arguments keeps its first
     shape.  [] when no overload could be mapped."""
     groups: Dict[_CallKey, List[Tuple[Arg, ...]]] = {}
-    input_keys: Dict[_CallKey, Tuple[Tuple[str, bool], ...]] = {}
     order: List[_CallKey] = []
     ranks: Dict[_CallKey, Tuple[bool, bool]] = {}
     for fn in overloads:
@@ -1142,15 +1165,16 @@ def _shapes(
             )
             if key not in groups:
                 groups[key] = []
-                input_keys[key] = tuple(
-                    (a.name, a.keyword) for a in variant if a.fixed_callable is None
-                )
                 order.append(key)
             if variant not in groups[key]:
                 groups[key].append(variant)
+            has_inputs = any(fixed_callable is None for _n, _k, fixed_callable in key)
+            has_fixed_callable = any(
+                fixed_callable is not None for _n, _k, fixed_callable in key
+            )
             rank = (
-                (False, len(input_keys[key]) < len(variant))
-                if idx == 0 and input_keys[key]
+                (False, has_fixed_callable)
+                if idx == 0 and has_inputs
                 else (True, False)
             )
             ranks[key] = min(ranks.get(key, rank), rank)
@@ -1158,7 +1182,7 @@ def _shapes(
         chosen = min(order, key=ranks.__getitem__)
         order.remove(chosen)
         order.insert(0, chosen)
-    return [Shape(input_keys[key], tuple(groups[key])) for key in order]
+    return [Shape(key, tuple(groups[key])) for key in order]
 
 
 # The reflexive comparison dunders: a user reads these as "compare two of the
@@ -2983,26 +3007,12 @@ def _alt_calls(
     out = []
     seen_call_shapes = set()
     if shapes:
-        primary = shapes[0]
-        seen_call_shapes.add(
-            (
-                primary.key,
-                tuple(
-                    arg.name
-                    for arg in primary.variants[0]
-                    if arg.fixed_callable is not None
-                ),
-            )
-        )
+        seen_call_shapes.add(shapes[0].call_form)
     for idx in range(1, len(shapes)):
         shape = shapes[idx]
-        fixed_parameters = tuple(
-            arg.name for arg in shape.variants[0] if arg.fixed_callable is not None
-        )
-        identity = (shape.key, fixed_parameters)
-        if identity in seen_call_shapes:
+        if shape.call_form in seen_call_shapes:
             continue
-        seen_call_shapes.add(identity)
+        seen_call_shapes.add(shape.call_form)
         call = build(idx)
         if call is None or _out_of_scope_reason(call) is not None:
             continue

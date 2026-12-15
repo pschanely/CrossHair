@@ -226,6 +226,34 @@ def test_callable_slots_share_a_choice_rather_than_multiplying():
     assert len(_func_candidate_sigs("json", "loads")) < 10
 
 
+def test_callable_choices_keep_distinct_shape_identities():
+    shapes = _func_candidate_sigs("builtins", "sorted")
+    keyed = [
+        shape
+        for shape in shapes
+        if shape.has_fixed_callable and shape.arg_names == ("iterable", "reverse")
+    ]
+    assert len(keyed) == len({shape.identity for shape in keyed}) > 1
+    assert len({shape.call_form for shape in keyed}) == 1
+
+
+def test_every_callable_parameter_is_fixed_within_a_shape():
+    for module, name in (
+        ("builtins", "sorted"),
+        ("functools", "reduce"),
+        ("heapq", "nlargest"),
+    ):
+        callable_args = [
+            arg
+            for shape in _func_candidate_sigs(module, name)
+            for variant in shape.variants
+            for arg in variant
+            if arg.annotation.startswith("Callable[")
+        ]
+        assert callable_args
+        assert all(arg.fixed_callable is not None for arg in callable_args)
+
+
 def test_callable_only_required_shape_does_not_hide_heapq_merge_inputs():
     call = func_call("heapq", "merge")
 
