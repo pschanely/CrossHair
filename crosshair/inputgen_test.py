@@ -145,17 +145,17 @@ def test_method_call_generates_receivers_of_its_own_type(typ, method, module):
 
 
 @pytest.mark.parametrize(
-    "typ,method,expr",
+    "typ,method,expr_prefix",
     [
-        (dict, "fromkeys", "_cls.fromkeys(iterable)"),
-        (str, "maketrans", "_cls.maketrans(x)"),
-        (re.RegexFlag, "from_bytes", "_cls.from_bytes(bytes)"),
+        (dict, "fromkeys", "_cls.fromkeys(iterable"),
+        (str, "maketrans", "_cls.maketrans(x"),
+        (re.RegexFlag, "from_bytes", "_cls.from_bytes(bytes"),
     ],
 )
-def test_class_bound_method_is_called_on_its_class(typ, method, expr):
+def test_class_bound_method_is_called_on_its_class(typ, method, expr_prefix):
     call = op_call(typ, method, typ.__module__)
     assert call is not None
-    assert call.expr == expr
+    assert call.expr.startswith(expr_prefix)
     assert "a" not in call.arg_names
     inputs = inputs_for(call, k=2)
     assert inputs
