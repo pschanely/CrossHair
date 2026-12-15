@@ -408,7 +408,9 @@ class FormatStashingValue:
     def __repr__(self) -> str:
         self.conversion_name = "repr"
         with ResumedTracing():
-            formatted = self._call_special_method(self.value, "__repr__")
+            # Use CrossHair's patched repr so nested objects keep eval-friendly
+            # aliases and symbolic repr behavior.
+            formatted = repr(self.value)
         if self.conversion == 0x03 and _is_lazy_symbolic_str(formatted):
             return cast(str, cast(LazyIntSymbolicStr, formatted).__ch_realize__())
         return self._native_result(formatted)
