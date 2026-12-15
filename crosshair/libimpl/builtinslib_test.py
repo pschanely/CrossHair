@@ -1410,6 +1410,30 @@ def test_sorted() -> None:
     check_states(f, POST_FAIL)
 
 
+def test_special_methods_bind_like_native(space):
+    class NonDescriptorCallable:
+        def __call__(self, format_spec):
+            return f"called without self:{format_spec}"
+
+    class CustomDunders:
+        @staticmethod
+        def __str__():
+            return "static str"
+
+        @classmethod
+        def __repr__(cls):
+            return f"{cls.__name__} repr"
+
+        __format__ = NonDescriptorCallable()
+
+    with ResumedTracing():
+        assert str(CustomDunders()) == "static str"
+        assert repr(CustomDunders()) == "CustomDunders repr"
+    assert format(CustomDunders(), "x") == "called without self:x"
+    with ResumedTracing():
+        assert format(CustomDunders(), "x") == "called without self:x"
+
+
 def test_str___bool__() -> None:
     def f(a: str) -> str:
         """post: a"""

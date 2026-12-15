@@ -4,24 +4,25 @@ import weakref
 from collections import defaultdict
 from collections.abc import MutableMapping, Set
 from types import CodeType, FrameType
-from typing import Any, Callable, Iterable, List, Mapping, Tuple, Union, cast
+from typing import Any, Callable, Iterable, List, Mapping, Optional, Tuple, Union
 
 from crosshair import smt
 from crosshair.core import (
     ATOMIC_IMMUTABLE_TYPES,
+    realize,
     register_opcode_patch,
     with_uniform_probabilities,
 )
 from crosshair.libimpl.builtinslib import (
     AnySymbolicStr,
     AtomicSymbolicValue,
-    LazyIntSymbolicStr,
     ModelingDirector,
     SymbolicBool,
     SymbolicInt,
     SymbolicList,
     SymbolicRange,
     _repr,
+    invoke_dunder,
     python_types_using_atomic_symbolics,
 )
 from crosshair.simplestructs import LinearSet, ShellMutableSet, SimpleDict, SliceView
@@ -33,7 +34,6 @@ from crosshair.tracers import (
     TracingModule,
     frame_stack_read,
     frame_stack_write,
-    supported_opcodes,
 )
 from crosshair.util import (
     CROSSHAIR_EXTRA_ASSERTS,
@@ -60,14 +60,7 @@ BINARY_MODULO = dis.opmap.get("BINARY_MODULO", 256)
 BINARY_OP = dis.opmap.get("BINARY_OP", 256)
 LOAD_COMMON_CONSTANT = dis.opmap.get("LOAD_COMMON_CONSTANT", 256)
 
-_FORMAT_OPCODES = {
-    opcode
-    for opcode in (FORMAT_VALUE, CONVERT_VALUE, FORMAT_SIMPLE, FORMAT_WITH_SPEC)
-    if opcode < 256
-}
-_NATIVE_SUPPORTED_OPCODES = supported_opcodes()
-if _NATIVE_SUPPORTED_OPCODES is not None:
-    _FORMAT_OPCODES.intersection_update(_NATIVE_SUPPORTED_OPCODES)
+_NATIVELY_FORMATTED_TYPES = frozenset([str, int, float, bool, type(None)])
 
 
 def frame_op_arg(frame):
@@ -333,97 +326,42 @@ class DeoptimizedPercentFormatting:
 
 
 class FormatStashingValue:
-    def __init__(self, value, conversion=0):
-        self.value = value
-        self.conversion = conversion
-        self.stashed = None
+    """
+    Formats a value on behalf of the native f-string opcodes.
 
-    def _native_result(self, result):
-        if _is_lazy_symbolic_str(result):
-            self.stashed = result
-            return ""
-        if not isinstance(result, str):
-            if self.conversion_name == "format":
-                raise TypeError(
-                    f"__format__ must return a str, not {type(result).__name__}"
-                )
-            raise TypeError(
-                f"__{self.conversion_name}__ returned non-string (type {type(result).__name__})"
-            )
+    Symbolic string results are stored in `stashed`, and "" is handed to the opcode
+    in their place.
+    """
+
+    def __init__(self, value: object, is_ascii_conversion: bool) -> None:
+        self.value = value
+        self.is_ascii_conversion = is_ascii_conversion
+        self.stashed: Optional[AnySymbolicStr] = None
+
+    def _stash_if_symbolic(self, result: str) -> str:
+        with NoTracing():
+            if isinstance(result, AnySymbolicStr):
+                self.stashed = result
+                return ""
         return result
 
-    @staticmethod
-    def _special_method_descriptor(value, method_name):
-        with NoTracing():
-            value_type = type(value)
-            mro = type.__getattribute__(value_type, "__mro__")
-            return next(
-                namespace[method_name]
-                for cls in mro
-                if method_name in (namespace := type.__getattribute__(cls, "__dict__"))
-            )
+    def __str__(self) -> str:
+        return self._stash_if_symbolic(str(self.value))
 
-    @staticmethod
-    def _call_special_method(value, method_name, *args):
-        with NoTracing():
-            descriptor = FormatStashingValue._special_method_descriptor(
-                value, method_name
-            )
-            descriptor_get = getattr(type(descriptor), "__get__", None)
-            method = (
-                descriptor_get(descriptor, value, type(value))
-                if descriptor_get is not None
-                else descriptor
-            )
-        return method(*args)
-
-    def __str__(self):
-        self.conversion_name = "str"
-        if _is_lazy_symbolic_str(self.value):
-            self.stashed = self.value
-            return ""
-        with ResumedTracing():
-            formatted = self._call_special_method(self.value, "__str__")
-        return self._native_result(formatted)
-
-    def __format__(self, fmt: str):
-        if _is_lazy_symbolic_str(self.value) and fmt in ("", "s"):
-            self.stashed = self.value
-            return ""
-        self.conversion_name = "format"
-        if _is_lazy_symbolic_str(self.value):
-            return format(self.value.__ch_realize__(), fmt)
-        with NoTracing():
-            format_descriptor = self._special_method_descriptor(
-                self.value, "__format__"
-            )
-            use_str = format_descriptor is vars(object)["__format__"] and fmt == ""
-        with ResumedTracing():
-            formatted = (
-                self._call_special_method(self.value, "__str__")
-                if use_str
-                else self._call_special_method(self.value, "__format__", fmt)
-            )
-        return self._native_result(formatted)
+    def __format__(self, format_spec: str) -> str:
+        return self._stash_if_symbolic(format(self.value, format_spec))
 
     def __repr__(self) -> str:
-        self.conversion_name = "repr"
         with NoTracing():
-            repr_patch = COMPOSITE_TRACER.patching_module.overrides.get(repr, repr)
-        with ResumedTracing():
-            if repr_patch is repr or repr_patch is _repr:
-                formatted = self._call_special_method(self.value, "__repr__")
-            else:
-                formatted = repr(self.value)
-        if self.conversion == 0x03 and _is_lazy_symbolic_str(formatted):
-            return cast(str, cast(LazyIntSymbolicStr, formatted).__ch_realize__())
-        return self._native_result(formatted)
-
-
-def _is_lazy_symbolic_str(value: object) -> bool:
-    with NoTracing():
-        mro = type.__getattribute__(type(value), "__mro__")
-        return LazyIntSymbolicStr in mro
+            repr_override = COMPOSITE_TRACER.patching_module.overrides.get(repr)
+        if repr_override is None or repr_override is _repr:
+            # _repr's interceptor may short-circuit to an unconstrained str.
+            result = invoke_dunder(self.value, "__repr__")
+        else:
+            result = repr(self.value)
+        if self.is_ascii_conversion:
+            return realize(result)
+        return self._stash_if_symbolic(result)
 
 
 class BoolStashingValue:
@@ -500,41 +438,52 @@ class BuildStringInterceptor(TracingModule):
 class FormatValueInterceptor(TracingModule):
     """Avoid checks and realization during f-string formatting opcodes."""
 
-    opcodes_wanted = frozenset(_FORMAT_OPCODES)
+    opcodes_wanted = frozenset(
+        [FORMAT_VALUE, CONVERT_VALUE, FORMAT_SIMPLE, FORMAT_WITH_SPEC]
+    )
 
-    def trace_op(self, frame, codeobj, codenum):
+    def trace_op(self, frame: FrameType, codeobj: CodeType, codenum: int) -> None:
         if codenum == FORMAT_SIMPLE:
-            flags = 0
+            conversion, has_spec = 0, False
         elif codenum == FORMAT_WITH_SPEC:
-            flags = 0x04
+            conversion, has_spec = 0, True
         else:
             flags = frame_op_arg(frame)
-        value_idx = -2 if flags & 0x04 else -1
-        orig_obj = frame_stack_read(frame, value_idx)
-        format_spec = frame_stack_read(frame, -1) if flags & 0x04 else ""
-        if _is_lazy_symbolic_str(format_spec):
-            format_spec = format_spec.__ch_realize__()
-            frame_stack_write(frame, -1, format_spec)
-        if orig_obj is None:
+            conversion, has_spec = flags & 0x03, bool(flags & 0x04)
+        value_idx = -2 if has_spec else -1
+        format_spec = ""
+        if has_spec:
+            format_spec = frame_stack_read(frame, -1)
+            if isinstance(format_spec, AnySymbolicStr):
+                format_spec = realize(format_spec)
+                frame_stack_write(frame, -1, format_spec)
+        value = frame_stack_read(frame, value_idx)
+        if type(value) in _NATIVELY_FORMATTED_TYPES:
             return
-        if codenum in (FORMAT_SIMPLE, FORMAT_WITH_SPEC) and type(orig_obj) is str:
-            if codenum == FORMAT_SIMPLE and _is_lazy_symbolic_str(orig_obj):
-                frame_stack_write(frame, value_idx, "")
 
-                def restore_symbolic_string():
-                    frame_stack_write(frame, -1, orig_obj)
+        if (
+            isinstance(value, AnySymbolicStr)
+            and conversion in (0, 1)
+            and format_spec in ("", "s")
+        ):
+            # Just use the symbolic string directly (don't bother formatting at all)
+            frame_stack_write(frame, value_idx, "")
 
-                COMPOSITE_TRACER.set_postop_callback(restore_symbolic_string, frame)
-            return
-        conversion = flags & 0x03 if codenum in (FORMAT_VALUE, CONVERT_VALUE) else 0
-        wrapper = FormatStashingValue(orig_obj, conversion)
-        frame_stack_write(frame, value_idx, wrapper)
+            def post_op():
+                frame_stack_write(frame, -1, value)
 
-        def post_op():
-            if wrapper.stashed is not None:
+        else:
+            # The opcodes check that results are concrete strings. So, we format via
+            # a wrapper that stashes symbolic results to swap in later:
+            wrapper = FormatStashingValue(value, conversion == 0x03)
+            frame_stack_write(frame, value_idx, wrapper)
+
+            def post_op():
                 formatted = wrapper.stashed
-                if conversion and flags & 0x04 and format_spec not in ("", "s"):
-                    formatted = format(formatted.__ch_realize__(), format_spec)
+                if formatted is None:
+                    return
+                if conversion and format_spec not in ("", "s"):
+                    formatted = format(realize(formatted), format_spec)
                 frame_stack_write(frame, -1, formatted)
 
         COMPOSITE_TRACER.set_postop_callback(post_op, frame)
