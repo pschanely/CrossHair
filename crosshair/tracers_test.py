@@ -360,6 +360,36 @@ def test_interception_alongside_line_and_start_monitoring_tool(other_tool_result
 
 
 @needs_sys_monitoring
+def test_entering_tracer_does_not_rearm_disabled_events_of_other_tools():
+    # On Python 3.12 and 3.13, a LINE callback that returns DISABLE suppresses
+    # other tools' INSTRUCTION event at the same instruction.
+    monitoring = sys.monitoring
+    events = monitoring.events
+    other_tool = _free_monitoring_tool_id()
+
+    def call_revisiting_its_line():
+        return examplefn(
+            42,
+        )
+
+    monitoring.use_tool_id(other_tool, "test-coverage")
+    monitoring.register_callback(other_tool, events.LINE, lambda *a: monitoring.DISABLE)
+    monitoring.set_events(other_tool, events.LINE)
+    try:
+        assert call_revisiting_its_line() == 1
+        for _ in range(2):
+            with (
+                COMPOSITE_TRACER,
+                PushedModule(PatchingModule({examplefn: overridefn})),
+            ):
+                assert call_revisiting_its_line() == 2
+    finally:
+        monitoring.set_events(other_tool, 0)
+        monitoring.register_callback(other_tool, events.LINE, None)
+        monitoring.free_tool_id(other_tool)
+
+
+@needs_sys_monitoring
 def test_falls_back_to_global_events_beside_instruction_monitoring_tool():
     monitoring = sys.monitoring
     events = monitoring.events
