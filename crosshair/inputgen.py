@@ -783,33 +783,19 @@ def normalize(name: str, binds: Dict[str, str]) -> Optional[str]:
 
 
 def _map_union_ann(
-    members: Sequence[Any],
-    binds: Dict[str, str],
-    *,
-    callable_only: bool,
-    unsupported_message: str,
-    skip_unsupported_members: bool = True,
-    skip_none_members: bool = True,
+    members: Sequence[Any], binds: Dict[str, str], *, callable_only: bool
 ) -> str:
-    """Map union members using the policy of their annotation syntax.
+    """Map the first union member that is mappable, skipping ``None``.
 
-    ``typing.Union`` and ``Optional`` are used here only for callable arguments.
-    PEP 604 unions keep their first mappable member, skipping callables with no
-    supported choices. ``Optional`` maps only its first argument and propagates an
-    unsupported member's error.
+    Callable members are skipped when they have no supported choices. With
+    ``callable_only``, non-callable members are skipped too.
     """
     for member in members:
-        if (
-            skip_none_members
-            and isinstance(member, _ast.Constant)
-            and member.value is None
-        ):
+        if isinstance(member, _ast.Constant) and member.value is None:
             continue
         try:
             mapped = _map_ann(member, binds)
         except _Unsupported:
-            if not skip_unsupported_members:
-                raise
             continue
         if mapped.startswith("Callable["):
             if _callable_choices(mapped):
@@ -817,7 +803,7 @@ def _map_union_ann(
             continue
         if not callable_only:
             return mapped
-    raise _Unsupported(unsupported_message)
+    raise _Unsupported("union")
 
 
 def _map_ann(node: Any, binds: Dict[str, str]) -> str:
@@ -834,12 +820,7 @@ def _map_ann(node: Any, binds: Dict[str, str]) -> str:
             raise _Unsupported("None")
         return _map_ann(_ast.Name(id=type(node.value).__name__), binds)
     if isinstance(node, _ast.BinOp) and isinstance(node.op, _ast.BitOr):  # unions
-        return _map_union_ann(
-            (node.left, node.right),
-            binds,
-            callable_only=False,
-            unsupported_message="union",
-        )
+        return _map_union_ann((node.left, node.right), binds, callable_only=False)
     if isinstance(node, _ast.Subscript):
         base = (
             node.value.id
@@ -866,22 +847,10 @@ def _map_ann(node: Any, binds: Dict[str, str]) -> str:
             else:
                 raise _Unsupported("Callable parameters")
             return f"Callable[{mapped_parameters}, {_map_callback_ann(result, binds)}]"
-        if base == "Optional":
-            return _map_union_ann(
-                (elts[0],),
-                binds,
-                callable_only=True,
-                unsupported_message="Optional without a supported callable",
-                skip_unsupported_members=False,
-                skip_none_members=False,
-            )
-        if base == "Union":
-            return _map_union_ann(
-                elts,
-                binds,
-                callable_only=True,
-                unsupported_message="Union without a callable",
-            )
+        if base == "Optional" and len(elts) != 1:
+            raise _Unsupported("Optional")
+        if base in ("Optional", "Union"):
+            return _map_union_ann(elts, binds, callable_only=True)
         if base in (
             "Iterable",
             "Sequence",
