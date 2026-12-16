@@ -82,7 +82,10 @@ def check_with_name(p: AnyPurePath, name: str) -> ResultComparison:
 
 
 def check_with_stem(p: AnyPurePath, stem: str) -> ResultComparison:
-    """post: _"""
+    """
+    pre: p.name
+    post: _
+    """
     return compare_results(_invoker("with_stem"), p, stem)
 
 
