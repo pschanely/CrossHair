@@ -29,7 +29,7 @@ The repo ships a **devcontainer** (`.devcontainer/`) that matches CI (dev deps, 
 
 - **Formatting**: ruff (lint, import sorting, and formatting; 88 chars)
 - **Tests**: pytest; run with `PYTHONHASHSEED=0` for reproducibility
-- **Pre-commit** runs ruff, mypy, and pytest
+- **Pre-commit**: stage your changes, then run `pre-commit run` (it checks staged files). It runs ruff (auto-fixing), mypy, doctests in `.rst` files, a check that CLI help in the docs is current, and smoke tests. Hooks may rewrite files; re-stage and re-run when they do.
 - **Type annotations**: Required for all non-test code. Generally avoid type annotations in tests.
 - **Naming**: Name functions and parameters by what they **do**, not by how they're used. Rename as function behaviors evolve.
 - **Doc strings**:  Drop anything that requires (or refers to) external context. Describe current behaviors only - no rationales. Must make sense when read by fresh eyes.
