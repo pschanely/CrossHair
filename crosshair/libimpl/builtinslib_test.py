@@ -5252,6 +5252,14 @@ def test_memoryview_cast():
         assert mv.cast("b")[0] == -2
 
 
+def test_memoryview_context_manager():
+    with standalone_statespace as space:
+        data = proxy_for_type(bytes, "data")
+        space.add(data.__len__() == 1)
+        with memoryview(data) as mv:
+            assert mv[0] == data[0]
+
+
 def test_memoryview_toreadonly():
     """post: _"""
     with standalone_statespace as space:
