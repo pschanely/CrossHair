@@ -84,30 +84,16 @@ def test_catalog_surface_is_documented_only():
 @pytest.mark.parametrize(
     "annotation, message",
     [
-        ("Optional[bool]", "Optional without a supported callable"),
-        ("Union[int, None]", "Union without a callable"),
+        ("Optional[bool]", "union"),
+        ("Union[int, None]", "union"),
+        ("Optional[NotSupported]", "union"),
+        ("Optional[None]", "union"),
+        ("Union[NotSupported]", "union"),
+        ("Optional[()]", "Optional"),
+        ("Optional[int, Callable[[int], bool]]", "Optional"),
     ],
 )
 def test_typing_unions_do_not_admit_non_callable_arguments(annotation, message):
-    node = ast.parse(annotation, mode="eval").body
-
-    with pytest.raises(_Unsupported, match=message):
-        _map_ann(node, {})
-
-
-@pytest.mark.parametrize(
-    "annotation, message",
-    [
-        ("Optional[NotSupported]", "NotSupported"),
-        ("Optional[None]", "None"),
-        (
-            "Optional[int, Callable[[int], bool]]",
-            "Optional without a supported callable",
-        ),
-        ("Union[NotSupported]", "Union without a callable"),
-    ],
-)
-def test_typing_unions_preserve_unmapped_member_errors(annotation, message):
     node = ast.parse(annotation, mode="eval").body
 
     with pytest.raises(_Unsupported, match=message):
@@ -164,12 +150,9 @@ def test_union_annotation_mapping_preserves_syntax_policies(annotation, expected
 @pytest.mark.parametrize(
     "annotation, message",
     [
-        (
-            "Optional[Callable[[int], bytes]]",
-            "Optional without a supported callable",
-        ),
+        ("Optional[Callable[[int], bytes]]", "union"),
         ("Callable[[int], bytes] | None", "union"),
-        ("Union[int, Callable[[int], bytes]]", "Union without a callable"),
+        ("Union[int, Callable[[int], bytes]]", "union"),
     ],
 )
 def test_union_annotations_without_supported_callable_remain_unsupported(
