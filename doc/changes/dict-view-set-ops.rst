@@ -3,9 +3,10 @@
   The same now holds for tuples that contain symbolic values. This also lets
   CrossHair reason about comparisons between symbolic and concrete dict views,
   like ``d.keys() == {1: 2}.keys()``.
-* ``isdisjoint()`` on a concrete ``set``, ``frozenset``, or dict view, and
-  ``&``, ``|``, ``-``, and ``^`` with a concrete dict view on the left, no
-  longer force symbolic values in the other operand to be concrete.
+* ``isdisjoint()`` on a concrete ``set``, ``frozenset``, or dict view no longer
+  forces symbolic values in the other operand to be concrete. Neither do ``&``,
+  ``|``, ``-``, and ``^`` with a concrete dict view on the left, when the right
+  operand is symbolic or is a list or tuple containing symbolic values.
 * Symbolic dict views now report the native view types from ``type()`` and
   ``isinstance()``, have the ``mapping`` attribute (Python 3.10+), and
   realize to native views.
