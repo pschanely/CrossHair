@@ -789,15 +789,21 @@ def _map_union_ann(
     callable_only: bool,
     unsupported_message: str,
     skip_unsupported_members: bool = True,
+    skip_none_members: bool = True,
 ) -> str:
     """Map union members using the policy of their annotation syntax.
 
     ``typing.Union`` and ``Optional`` are used here only for callable arguments.
     PEP 604 unions keep their first mappable member, skipping callables with no
-    supported choices.
+    supported choices. ``Optional`` maps only its first argument and propagates an
+    unsupported member's error.
     """
     for member in members:
-        if isinstance(member, _ast.Constant) and member.value is None:
+        if (
+            skip_none_members
+            and isinstance(member, _ast.Constant)
+            and member.value is None
+        ):
             continue
         try:
             mapped = _map_ann(member, binds)
@@ -862,11 +868,12 @@ def _map_ann(node: Any, binds: Dict[str, str]) -> str:
             return f"Callable[{mapped_parameters}, {_map_callback_ann(result, binds)}]"
         if base == "Optional":
             return _map_union_ann(
-                elts,
+                (elts[0],),
                 binds,
                 callable_only=True,
                 unsupported_message="Optional without a supported callable",
                 skip_unsupported_members=False,
+                skip_none_members=False,
             )
         if base == "Union":
             return _map_union_ann(

@@ -99,6 +99,11 @@ def test_typing_unions_do_not_admit_non_callable_arguments(annotation, message):
     "annotation, message",
     [
         ("Optional[NotSupported]", "NotSupported"),
+        ("Optional[None]", "None"),
+        (
+            "Optional[int, Callable[[int], bool]]",
+            "Optional without a supported callable",
+        ),
         ("Union[NotSupported]", "Union without a callable"),
     ],
 )
