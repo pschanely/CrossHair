@@ -337,7 +337,7 @@ class CompositeTracer:
             else:
                 monitoring.set_events(tool_id, events.INSTRUCTION)
                 ctracer.set_monitoring_tool(-1)
-                monitoring.restart_events()
+            monitoring.restart_events()
             ctracer.start()
             assert not ctracer.is_handling()
             assert ctracer.enabled()
