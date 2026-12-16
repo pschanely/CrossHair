@@ -443,6 +443,26 @@ def smt_is_title() -> CharMask:
 
 
 @smt_mask
+def smt_is_cased() -> CharMask:
+    return get_char_set("islower").union(
+        get_char_set("isupper").union(get_char_set("istitle"))
+    )
+
+
+@smt_mask
+def smt_is_case_ignorable() -> CharMask:
+    punctuation = get_unicode_mask("Pc", "Pd", "Pe", "Pf", "Pi", "Po", "Ps")
+    # Punctuation with Word_Break MidLetter, MidNumLet, or Single_Quote, detected
+    # by its effect on final sigma:
+    word_internal = make_mask(
+        cp
+        for cp in punctuation.codepoints()
+        if ("A" + chr(cp) + "\u03a3").lower()[-1] == "\u03c2"
+    )
+    return get_unicode_mask("Cf", "Lm", "Me", "Mn", "Sk").union(word_internal)
+
+
+@smt_mask
 def smt_is_printable() -> CharMask:
     printable = get_unicode_mask(
         "Cc", "Co", "Cn", "Cf", "Cs", "Zs", "Zl", "Zp", "Zs"
