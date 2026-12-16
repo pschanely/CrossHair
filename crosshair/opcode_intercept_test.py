@@ -657,6 +657,53 @@ def test_dict_view_operator_with_symbolic_right_operand(view, op):
     check_states(f, POST_FAIL)
 
 
+@pytest.mark.parametrize("op", _SET_OPERATORS.keys())
+def test_dict_view_operator_with_symbolic_list_right_operand(op):
+    apply_op = _SET_OPERATORS[op]
+    concrete = {12345: 6, 67890: 8}.keys()
+    expected = apply_op(concrete, [12345])
+
+    def f(xs: List[int]) -> bool:
+        """
+        post: _
+        """
+        return apply_op(concrete, xs) != expected
+
+    check_states(f, POST_FAIL)
+
+
+@pytest.mark.parametrize("op", _SET_OPERATORS.keys())
+@pytest.mark.parametrize(
+    "view,make_right",
+    [
+        ("keys", lambda x: [x]),
+        ("keys", lambda x: (x,)),
+        ("items", lambda x: [(x, 6)]),
+    ],
+    ids=["keys-list", "keys-tuple", "items-list"],
+)
+def test_dict_view_operator_with_concrete_container_of_symbolics(op, view, make_right):
+    apply_op = _SET_OPERATORS[op]
+    concrete = getattr({12345: 6, 67890: 8}, view)()
+    expected = apply_op(concrete, make_right(12345))
+
+    def f(x: int) -> bool:
+        """
+        post: _
+        """
+        return apply_op(concrete, make_right(x)) != expected
+
+    check_states(f, POST_FAIL)
+
+
+def test_dict_view_operator_with_symbolic_non_iterable_right_operand():
+    with standalone_statespace:
+        with NoTracing():
+            x = proxy_for_type(int, "x")
+        with pytest.raises(TypeError):
+            {1: 2}.keys() & x
+
+
 def test_dict_comprehension_basic():
     with standalone_statespace as space:
         with NoTracing():
