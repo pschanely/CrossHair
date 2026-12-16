@@ -1045,10 +1045,14 @@ class Shape:
     ``identity`` is ``((name, keyword, fixed_callable_source), ...)``; a fixed
     callable source is None for the arguments CrossHair varies.  Callable parameters
     are fixed to a source-backed choice and remain in ``variants`` so the expression
-    can render them into the call."""
+    can render them into the call.
+
+    ``required`` is true when at least one overload offers this shape without
+    filling its optional tail.  Only primary selection reads it."""
 
     identity: _CallKey
     variants: Tuple[Tuple[Arg, ...], ...]
+    required: bool
 
     @property
     def key(self) -> Tuple[Tuple[str, bool], ...]:
@@ -1143,19 +1147,38 @@ def _overload_variants(
     return [fixed for variant in variants for fixed in _fix_callable_choices(variant)]
 
 
+def _primary_rank(shape: Shape) -> Tuple[bool, bool]:
+    """Rank a shape for primary selection; lower ranks are preferred.
+
+    A required shape that varies an argument comes first, preferring one without
+    a fixed callable.  Optional (maximal) and argument-free shapes follow."""
+    if shape.required and shape.arg_names:
+        return (False, shape.has_fixed_callable)
+    return (True, False)
+
+
+def _primary_shape(shapes: Sequence[Shape]) -> Optional[Shape]:
+    """The primary shape among ``shapes`` in overload order, or None when empty.
+
+    The primary is a required shape that varies an argument; among those, a shape
+    without a fixed callable wins.  Ties keep overload order.  A required
+    argument-free shape (``list.sort()``) stays primary, while optional-filled
+    (maximal) shapes follow the required forms."""
+    if not shapes:
+        return None
+    return min(shapes, key=_primary_rank)
+
+
 def _shapes(
     overloads: List[Any], binds: Dict[str, str], module: str, is_method: bool
 ) -> List[Shape]:
     """The ordered, de-duplicated call shapes across an op's overloads, the primary
-    shape first.  The primary is the first REQUIRED shape with arguments to vary,
-    preferring one with no fixed callable.  A maximal (optional-filled) shape never
-    displaces it, and an op whose required forms vary no arguments keeps its first
-    shape.  [] when no overload could be mapped."""
+    shape first (see :func:`_primary_shape`).  [] when no overload could be mapped."""
     groups: Dict[_CallKey, List[Tuple[Arg, ...]]] = {}
+    required: Dict[_CallKey, bool] = {}
     order: List[_CallKey] = []
-    ranks: Dict[_CallKey, Tuple[bool, bool]] = {}
     for fn in overloads:
-        # variants[0] is the required shape; a maximal shape (idx > 0) is never primary.
+        # variants[0] is the required shape; a maximal shape (idx > 0) is optional.
         for idx, variant in enumerate(_overload_variants(fn, binds, module, is_method)):
             key = tuple(
                 (
@@ -1167,24 +1190,18 @@ def _shapes(
             )
             if key not in groups:
                 groups[key] = []
+                required[key] = idx == 0
                 order.append(key)
+            elif idx == 0:
+                required[key] = True
             if variant not in groups[key]:
                 groups[key].append(variant)
-            has_inputs = any(fixed_callable is None for _n, _k, fixed_callable in key)
-            has_fixed_callable = any(
-                fixed_callable is not None for _n, _k, fixed_callable in key
-            )
-            rank = (
-                (False, has_fixed_callable)
-                if idx == 0 and has_inputs
-                else (True, False)
-            )
-            ranks[key] = min(ranks.get(key, rank), rank)
-    if order:
-        chosen = min(order, key=ranks.__getitem__)
-        order.remove(chosen)
-        order.insert(0, chosen)
-    return [Shape(key, tuple(groups[key])) for key in order]
+    shapes = [Shape(key, tuple(groups[key]), required[key]) for key in order]
+    primary = _primary_shape(shapes)
+    if primary is not None:
+        shapes.remove(primary)
+        shapes.insert(0, primary)
+    return shapes
 
 
 # The reflexive comparison dunders: a user reads these as "compare two of the

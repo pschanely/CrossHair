@@ -236,23 +236,22 @@ def test_inherited_method_of_an_unconstructable_type_has_no_inputs():
 
 
 @pytest.mark.parametrize(
-    "module,name,expect_expr",
+    "call,expect_expr",
     [
-        ("os", "listdir", "_fn(path)"),
-        ("heapq", "nlargest", "_fn(n, iterable)"),
-        ("builtins", "sorted", "_fn(iterable)"),
+        (lambda: func_call("os", "listdir"), "_fn(path)"),
+        (lambda: op_call(list, "sort"), "a.sort()"),
+        (lambda: func_call("heapq", "nlargest"), "_fn(n, iterable)"),
+        (
+            lambda: func_call("functools", "reduce"),
+            "_fn(lambda left, right: left + right, iterable, initial)",
+        ),
+        (lambda: func_call("builtins", "sorted"), "_fn(iterable)"),
     ],
+    ids=["os.listdir", "list.sort", "heapq.nlargest", "functools.reduce", "sorted"],
 )
-def test_primary_shape_varies_arguments_without_a_fixed_callable(
-    module, name, expect_expr
-):
-    call = func_call(module, name)
-    assert call is not None and call.expr == expect_expr
-
-
-def test_callable_only_overload_does_not_displace_an_empty_primary():
-    call = op_call(list, "sort")
-    assert call is not None and call.expr == "a.sort()"
+def test_primary_shape(call, expect_expr):
+    spec = call()
+    assert spec is not None and spec.expr == expect_expr
 
 
 @pytest.mark.parametrize(
