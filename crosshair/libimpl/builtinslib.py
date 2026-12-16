@@ -3945,7 +3945,7 @@ class AnySymbolicStr(AbcString, EmulatesTypeAttributes):
         if self.__len__() == 0:
             return ""
         return self[0].title() + "".join(
-            [self._lower_at(idx) for idx in range(1, realize(len(self)))]
+            [self._lower_at(idx) for idx in range(1, len(self))]
         )
 
     def casefold(self):
@@ -4118,7 +4118,7 @@ class AnySymbolicStr(AbcString, EmulatesTypeAttributes):
         return self + fillchar * max(0, width - len(self))
 
     def lower(self):
-        return "".join([self._lower_at(idx) for idx in range(realize(len(self)))])
+        return "".join([self._lower_at(idx) for idx in range(len(self))])
 
     def _lower_at(self, idx: int):
         """Lowercase the character at `idx`, as a part of lowercasing this string."""
@@ -4151,10 +4151,14 @@ class AnySymbolicStr(AbcString, EmulatesTypeAttributes):
             cased = self._char_at_matches(before, smt_is_cased)
             cased_before = (ignorable & cased_before) | (smt_not(ignorable) & cased)
         cased_after = False
-        for after in reversed(range(idx + 1, realize(len(self)))):
+        all_ignorable_so_far = True
+        for after in range(idx + 1, len(self)):
             ignorable = self._char_at_matches(after, smt_is_case_ignorable)
             cased = self._char_at_matches(after, smt_is_cased)
-            cased_after = (ignorable & cased_after) | (smt_not(ignorable) & cased)
+            cased_after = cased_after | (
+                all_ignorable_so_far & smt_not(ignorable) & cased
+            )
+            all_ignorable_so_far = all_ignorable_so_far & ignorable
         return cased_before & smt_not(cased_after)
 
     def _char_at_matches(self, idx: int, maskfn: SmtFn) -> bool:
