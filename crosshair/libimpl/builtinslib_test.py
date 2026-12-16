@@ -2737,6 +2737,31 @@ def test_str_title():
         assert lja_b.title() == chr_Lj + "a_B"
 
 
+@pytest.mark.parametrize("method_name", ["capitalize", "lower", "swapcase", "title"])
+@pytest.mark.parametrize(
+    "concrete",
+    [
+        "\u03a3",
+        "\u03a3\u03a3",
+        "A\u03a3",
+        "a\u03a3 b",
+        "A\u03a3b",
+        "1\u03a3",
+        "\ua7c9\u03a3",  # cased letter added in Unicode 14
+        "A'\u0301\u03a3",  # case-ignorable punctuation and combining mark
+        "A\u03a3.b",
+        "A\u03a3.\u0301",
+        "\u02b0\u03a3",  # cased, but also case-ignorable
+    ],
+)
+def test_str_final_sigma(method_name, concrete):
+    with standalone_statespace:
+        with NoTracing():
+            symbolic = LazyIntSymbolicStr(list(map(ord, concrete)))
+        expected = getattr(concrete, method_name)()
+        assert getattr(symbolic, method_name)() == expected
+
+
 @pytest.mark.parametrize(
     "method_name",
     [
