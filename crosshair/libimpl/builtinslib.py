@@ -3945,7 +3945,7 @@ class AnySymbolicStr(AbcString, EmulatesTypeAttributes):
         if self.__len__() == 0:
             return ""
         return self[0].title() + "".join(
-            [self._lower_at(idx) for idx in range(1, len(self))]
+            [self._lower_at(idx) for idx in range(1, realize(len(self)))]
         )
 
     def casefold(self):
@@ -4118,7 +4118,7 @@ class AnySymbolicStr(AbcString, EmulatesTypeAttributes):
         return self + fillchar * max(0, width - len(self))
 
     def lower(self):
-        return "".join([self._lower_at(idx) for idx in range(len(self))])
+        return "".join([self._lower_at(idx) for idx in range(realize(len(self)))])
 
     def _lower_at(self, idx: int):
         """Lowercase the character at `idx`, as a part of lowercasing this string."""
@@ -4131,7 +4131,8 @@ class AnySymbolicStr(AbcString, EmulatesTypeAttributes):
                 return char
             if space.smt_fork(smt.eq(smt_codepoint, smt.int_val(0x3A3))):
                 with ResumedTracing():
-                    return "\u03c2" if self._is_final_sigma_at(idx) else "\u03c3"
+                    lower_sigma = 0x3C3 - self._is_final_sigma_at(idx)
+                return LazyIntSymbolicStr([lower_sigma])
             smt_1st = smt_lower_1st(smt_codepoint)
             if not space.smt_fork(smt_lower_has_2nd(smt_codepoint)):
                 return LazyIntSymbolicStr([SymbolicInt(smt_1st)])
@@ -4139,23 +4140,28 @@ class AnySymbolicStr(AbcString, EmulatesTypeAttributes):
             return LazyIntSymbolicStr([SymbolicInt(smt_1st), SymbolicInt(smt_2nd)])
 
     def _is_final_sigma_at(self, idx: int) -> bool:
-        """Whether the capital sigma at `idx` is at the end of a word."""
-        before = idx - 1
-        while before >= 0 and self._char_at_matches(before, smt_is_case_ignorable):
-            before -= 1
-        if before < 0 or not self._char_at_matches(before, smt_is_cased):
-            return False
-        after = idx + 1
-        mylen = len(self)
-        while after < mylen and self._char_at_matches(after, smt_is_case_ignorable):
-            after += 1
-        return after == mylen or not self._char_at_matches(after, smt_is_cased)
+        """
+        Whether the capital sigma at `idx` is at the end of a word.
+
+        The result is symbolic rather than a branch.
+        """
+        cased_before = False
+        for before in range(idx):
+            ignorable = self._char_at_matches(before, smt_is_case_ignorable)
+            cased = self._char_at_matches(before, smt_is_cased)
+            cased_before = (ignorable & cased_before) | (smt_not(ignorable) & cased)
+        cased_after = False
+        for after in reversed(range(idx + 1, realize(len(self)))):
+            ignorable = self._char_at_matches(after, smt_is_case_ignorable)
+            cased = self._char_at_matches(after, smt_is_cased)
+            cased_after = (ignorable & cased_after) | (smt_not(ignorable) & cased)
+        return cased_before & smt_not(cased_after)
 
     def _char_at_matches(self, idx: int, maskfn: SmtFn) -> bool:
         codepoint = ord(self[idx])
         with NoTracing():
             smt_codepoint = SymbolicInt._coerce_to_smt_sort(codepoint)
-            return context_statespace().smt_fork(maskfn(smt_codepoint))
+            return SymbolicBool(maskfn(smt_codepoint))  # type: ignore
 
     def lstrip(self, chars=None):
         if chars is None:

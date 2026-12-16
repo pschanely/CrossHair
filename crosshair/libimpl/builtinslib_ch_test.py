@@ -30,6 +30,7 @@ _TRICKY_UNICODE = (
     "\ua770",  # Lm, lower (superscript "9")
     "\u01f2",  # Lt, title-cased but not upper (compound "Dz" like char)
     "\u2165",  # Nl (roman numeral "VI")
+    "A\u03a3",  # capital sigma that lowercases to a final sigma
 )
 
 
