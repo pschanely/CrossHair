@@ -2175,7 +2175,7 @@ def test_bytes_method_solves_for_argument(typ, method, args):
 def test_bytes_join_solves_for_separator(typ):
     def f(sep: typ):
         """post: _ != b'a-+b-+c'"""
-        return sep.join([b"a", b"b", b"c"])
+        return sep.join([b"a", b"b", b"c"])  # type: ignore
 
     check_states(f, POST_FAIL)
 
@@ -2737,7 +2737,7 @@ _SYMBOLIC_TEXT_TYPES = {
 
 def _symbolic_text(typ, text: str):
     raw = text if typ is str else typ(text.encode("latin-1"))
-    return raw, _SYMBOLIC_TEXT_TYPES[typ]._ch_create_from_literal(raw)
+    return raw, _SYMBOLIC_TEXT_TYPES[typ]._ch_create_from_literal(raw)  # type: ignore
 
 
 @pytest.mark.parametrize("maxsplit", (-1, 0, 1, 2, 5))
