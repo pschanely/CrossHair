@@ -5,6 +5,7 @@ set -euo pipefail
 sudo chown -R "$(id -u):$(id -g)" /home/vscode/.commandhistory
 sudo chown -R "$(id -u):$(id -g)" /home/vscode/.claude
 
+bash "$(dirname "$0")/link-shared-memory.sh"
 
 pyenv update
 pyenv install -s 3.13
