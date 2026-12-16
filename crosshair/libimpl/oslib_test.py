@@ -1,4 +1,5 @@
 import ntpath
+import os
 import posixpath
 import sys
 
@@ -30,6 +31,8 @@ _NT_PATHS = [
     "..\\a",
     "\\..",
 ]
+if os.name == "nt":
+    _NT_PATHS.append("\U000104b0:a")
 
 needs_splitroot = pytest.mark.skipif(
     sys.version_info < (3, 12),
@@ -58,6 +61,10 @@ def test_nt_splitroot_matches_native(path):
     assert _nt_splitroot(path) == ntpath.splitroot(path)
     bpath = path.encode()
     assert _nt_splitroot(bpath) == ntpath.splitroot(bpath)
+
+
+def test_nt_splitroot_finds_no_drive_after_non_bmp_character():
+    assert _nt_splitroot("\U000104b0:a") == ("", "", "\U000104b0:a")
 
 
 @needs_splitroot

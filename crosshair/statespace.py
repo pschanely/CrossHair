@@ -39,7 +39,7 @@ from crosshair.copyext import (
     memoize_copy,
     note_lazy_copy_source,
 )
-from crosshair.tracers import COMPOSITE_TRACER, NoTracing, ResumedTracing, is_tracing
+from crosshair.tracers import NoTracing, ResumedTracing, is_tracing
 from crosshair.util import (
     CROSSHAIR_EXTRA_ASSERTS,
     CROSSHAIR_SMT_RLIMIT,
@@ -289,13 +289,11 @@ class StateSpaceContext:
         space = self.space
         _THREAD_LOCALS.space = space
         space.mark_all_parent_frames()
-        COMPOSITE_TRACER.set_deadline_check(space.check_timeout)
 
     def __exit__(self, exc_type, exc_value, tb):
         prev = real_getattr(_THREAD_LOCALS, "space", None)
         if prev is not self.space:
             raise CrossHairInternal("State space was altered in context")
-        COMPOSITE_TRACER.set_deadline_check(None)
         _THREAD_LOCALS.space = None
         return False
 

@@ -281,14 +281,6 @@ class CompositeTracer:
     def set_postop_callback(self, callback, frame):
         self.ctracer.push_postop_callback(frame, callback)
 
-    def set_deadline_check(self, check: Optional[Callable[[], None]]) -> None:
-        """
-        Call ``check`` periodically while handling traced opcodes.
-
-        ``check`` may raise to interrupt the traced code; it is then cleared.
-        """
-        self.ctracer.set_deadline_check(check)
-
     if sys.version_info >= (3, 12):
 
         def push_module(self, module: TracingModule) -> None:
@@ -461,6 +453,24 @@ class PushedModule:
 
     def __exit__(self, *a):
         COMPOSITE_TRACER.pop_config(self.module)
+        return False
+
+
+class DeadlineCheck:
+    """
+    Call ``check`` periodically while handling traced opcodes.
+
+    ``check`` may raise to interrupt the traced code; it is then not called again.
+    """
+
+    def __init__(self, check: Callable[[], None]):
+        self.check = check
+
+    def __enter__(self):
+        COMPOSITE_TRACER.ctracer.set_deadline_check(self.check)
+
+    def __exit__(self, *a):
+        COMPOSITE_TRACER.ctracer.set_deadline_check(None)
         return False
 
 

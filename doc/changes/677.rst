@@ -4,3 +4,5 @@
   (`see #677 <https://github.com/pschanely/CrossHair/issues/677>`__)
 * Added ``StateSpace.abort()``, which ends the current path with a timeout at
   the next opportunity. It is safe to call from a signal handler.
+* Fixed Windows path parsing on symbolic strings treating a character outside
+  the Basic Multilingual Plane, followed by a colon, as a drive.

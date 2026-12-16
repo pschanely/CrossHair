@@ -16,7 +16,7 @@ from crosshair.statespace import (
     VerificationStatus,
     prefer_true,
 )
-from crosshair.tracers import COMPOSITE_TRACER, NoTracing, ResumedTracing
+from crosshair.tracers import COMPOSITE_TRACER, DeadlineCheck, NoTracing, ResumedTracing
 from crosshair.util import (
     CrossHairInternal,
     PathTimeout,
@@ -64,7 +64,7 @@ def test_timeout_during_nonbranching_traced_code() -> None:
         return x
 
     def run():
-        with ResumedTracing():
+        with DeadlineCheck(space.check_timeout), ResumedTracing():
             space.execution_deadline = time.process_time() - 1
             for i in range(10_000):
                 noop(i)
