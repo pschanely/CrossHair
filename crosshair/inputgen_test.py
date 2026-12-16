@@ -34,6 +34,7 @@ from crosshair.inputgen import (
     _literal_values,
     _map_ann,
     _method_owner,
+    _shapes,
     _sig_for,
     _Unsupported,
     call_expr,
@@ -252,6 +253,14 @@ def test_inherited_method_of_an_unconstructable_type_has_no_inputs():
 def test_primary_shape(call, expect_expr):
     spec = call()
     assert spec is not None and spec.expr == expect_expr
+
+
+def test_varargs_expansion_is_primary_when_required_args_are_all_callables():
+    overload = ast.parse(
+        "def f(func: Callable[[int], int], *values: int) -> int: ..."
+    ).body[0]
+    primary = _shapes([overload], {}, "builtins", False)[0]
+    assert primary.arg_names == ("values",)
 
 
 @pytest.mark.parametrize(

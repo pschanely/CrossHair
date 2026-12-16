@@ -1045,14 +1045,10 @@ class Shape:
     ``identity`` is ``((name, keyword, fixed_callable_source), ...)``; a fixed
     callable source is None for the arguments CrossHair varies.  Callable parameters
     are fixed to a source-backed choice and remain in ``variants`` so the expression
-    can render them into the call.
-
-    ``required`` is true when at least one overload offers this shape without
-    filling its optional tail.  Only primary selection reads it."""
+    can render them into the call."""
 
     identity: _CallKey
     variants: Tuple[Tuple[Arg, ...], ...]
-    required: bool
 
     @property
     def key(self) -> Tuple[Tuple[str, bool], ...]:
@@ -1103,8 +1099,9 @@ def _arg_of(
 
 def _overload_variants(
     fn: Any, binds: Dict[str, str], module: str, is_method: bool
-) -> List[Tuple[Arg, ...]]:
-    """The call-argument lists one overload offers (receiver excluded):
+) -> List[Tuple[Tuple[Arg, ...], bool]]:
+    """The call-argument lists one overload offers (receiver excluded), each paired
+    with whether it is a required form (rather than the maximal shape):
 
     * the REQUIRED shape -- required positionals (rendered positionally) followed by
       required keyword-only args (rendered ``name=name``);
@@ -1114,6 +1111,7 @@ def _overload_variants(
       of optional positionals (positionally) plus every mappable optional keyword-only
       arg (``name=name``), or nothing when no optional is mappable.
 
+    Every form is expanded per callable choice (see :func:`_fix_callable_choices`).
     Empty (an overload with an unmappable required arg is not drivable)."""
     p = params(fn, is_method=is_method)
     base_args: List[_ArgChoices] = []
@@ -1125,12 +1123,13 @@ def _overload_variants(
             return []
         base_args.append(arg)
     base = tuple(base_args)
-    variants: List[Tuple[_ArgChoices, ...]] = [base]
+    required: List[Tuple[_ArgChoices, ...]] = [base]
     if p.vararg is not None and p.vararg.annotation is not None:
         va = _arg_of(p.vararg, binds, module, False)
         if va is not None:
             expanded = base + (va,)
-            variants = [expanded] if not base else [base, expanded]
+            required = [expanded] if not base else [base, expanded]
+    variants = [(variant, True) for variant in required]
     optional: List[_ArgChoices] = []
     for a in p.optional_positional:
         arg = _arg_of(a, binds, module, False)
@@ -1143,43 +1142,35 @@ def _overload_variants(
         if (arg := _arg_of(a, binds, module, True)) is not None
     ]
     if optional:
-        variants.append(base + tuple(optional))
-    return [fixed for variant in variants for fixed in _fix_callable_choices(variant)]
+        variants.append((base + tuple(optional), False))
+    return [
+        (fixed, is_required)
+        for variant, is_required in variants
+        for fixed in _fix_callable_choices(variant)
+    ]
 
 
-def _primary_rank(shape: Shape) -> Tuple[bool, bool]:
+def _primary_rank(shape: Shape, required: bool) -> Tuple[bool, bool]:
     """Rank a shape for primary selection; lower ranks are preferred.
 
     A required shape that varies an argument comes first, preferring one without
-    a fixed callable.  Optional (maximal) and argument-free shapes follow."""
-    if shape.required and shape.arg_names:
+    a fixed callable.  Maximal and argument-free shapes follow."""
+    if required and shape.arg_names:
         return (False, shape.has_fixed_callable)
     return (True, False)
-
-
-def _primary_shape(shapes: Sequence[Shape]) -> Optional[Shape]:
-    """The primary shape among ``shapes`` in overload order, or None when empty.
-
-    The primary is a required shape that varies an argument; among those, a shape
-    without a fixed callable wins.  Ties keep overload order.  A required
-    argument-free shape (``list.sort()``) stays primary, while optional-filled
-    (maximal) shapes follow the required forms."""
-    if not shapes:
-        return None
-    return min(shapes, key=_primary_rank)
 
 
 def _shapes(
     overloads: List[Any], binds: Dict[str, str], module: str, is_method: bool
 ) -> List[Shape]:
     """The ordered, de-duplicated call shapes across an op's overloads, the primary
-    shape first (see :func:`_primary_shape`).  [] when no overload could be mapped."""
+    shape first.  The primary is the first shape (in overload order) with the best
+    :func:`_primary_rank`, so an op whose required forms vary no arguments keeps its
+    first shape.  [] when no overload could be mapped."""
     groups: Dict[_CallKey, List[Tuple[Arg, ...]]] = {}
     required: Dict[_CallKey, bool] = {}
-    order: List[_CallKey] = []
     for fn in overloads:
-        # variants[0] is the required shape; a maximal shape (idx > 0) is optional.
-        for idx, variant in enumerate(_overload_variants(fn, binds, module, is_method)):
+        for variant, is_required in _overload_variants(fn, binds, module, is_method):
             key = tuple(
                 (
                     a.name,
@@ -1188,19 +1179,17 @@ def _shapes(
                 )
                 for a in variant
             )
-            if key not in groups:
-                groups[key] = []
-                required[key] = idx == 0
-                order.append(key)
-            elif idx == 0:
-                required[key] = True
-            if variant not in groups[key]:
-                groups[key].append(variant)
-    shapes = [Shape(key, tuple(groups[key]), required[key]) for key in order]
-    primary = _primary_shape(shapes)
-    if primary is not None:
-        shapes.remove(primary)
-        shapes.insert(0, primary)
+            group = groups.setdefault(key, [])
+            required[key] = required.get(key, False) or is_required
+            if variant not in group:
+                group.append(variant)
+    shapes = [Shape(key, tuple(variants)) for key, variants in groups.items()]
+    if shapes:
+        primary = min(
+            range(len(shapes)),
+            key=lambda i: _primary_rank(shapes[i], required[shapes[i].identity]),
+        )
+        shapes.insert(0, shapes.pop(primary))
     return shapes
 
 
