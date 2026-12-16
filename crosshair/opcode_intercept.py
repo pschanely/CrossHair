@@ -694,13 +694,39 @@ class ModuloInterceptor(TracingModule):
             frame_stack_write(frame, -2, DeoptimizedPercentFormatting(left))
 
 
+@assert_tracing(True)
+def _as_set_operand(x: object) -> Set:
+    if isinstance(x, Set):
+        return x
+    elements = LinearSet.check_unique_and_create(x)
+    with NoTracing():
+        return ShellMutableSet(elements)
+
+
+class IterableOperandSet(ShellMutableSet):
+    """A set whose ``&``, ``|``, ``-``, and ``^`` accept any iterable, like a dict view."""
+
+    def __and__(self, x):
+        return super().__and__(_as_set_operand(x))
+
+    def __or__(self, x):
+        return super().__or__(_as_set_operand(x))
+
+    def __sub__(self, x):
+        return super().__sub__(_as_set_operand(x))
+
+    def __xor__(self, x):
+        return super().__xor__(_as_set_operand(x))
+
+
 class DictViewOperatorInterceptor(TracingModule):
     """
     Avoid hashing CrossHair values in set operators with a real dict view on the left.
 
     The real views implement these operators in C, accepting any iterable on the
-    right and hashing its elements. We replace the real view with an equivalent
-    set that does not hash.
+    right and hashing its elements. When the right operand is a CrossHair value, or
+    a list or tuple containing one, we replace the real view with an equivalent set
+    that does not hash.
     """
 
     opcodes_wanted = _SET_OPERATOR_OPCODES | {BINARY_OP}
@@ -713,9 +739,14 @@ class DictViewOperatorInterceptor(TracingModule):
         if type(left) is not _DICT_KEYS_TYPE and type(left) is not _DICT_ITEMS_TYPE:
             return
         right = frame_stack_read(frame, -1)
-        if not isinstance(right, (CrossHairValue, dict_keys, dict_items)):
+        if isinstance(right, (CrossHairValue, dict_keys, dict_items)):
+            pass
+        elif type(right) is list or type(right) is tuple:
+            if not any(map(_contains_symbolic, right)):
+                return
+        else:
             return
-        frame_stack_write(frame, -2, ShellMutableSet(LinearSet(list(left))))
+        frame_stack_write(frame, -2, IterableOperandSet(LinearSet(list(left))))
 
 
 def make_registrations():
