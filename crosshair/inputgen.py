@@ -46,7 +46,7 @@ from typing import (
     Tuple,
 )
 
-from hypothesis import HealthCheck, given, settings
+from hypothesis import HealthCheck, Phase, given, settings
 from hypothesis import seed as hyp_seed
 from hypothesis import strategies as st
 
@@ -1937,6 +1937,9 @@ def _generate_inputs(
         database=None,
         deadline=None,
         suppress_health_check=list(HealthCheck),
+        # The explain phase traces lines with sys.monitoring, which can make
+        # CrossHair miss calls on Python 3.12 and 3.13.
+        phases=[phase for phase in Phase if phase.name != "explain"],
     )
     @given(strat)
     def run(t):
