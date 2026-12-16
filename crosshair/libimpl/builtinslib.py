@@ -5197,6 +5197,12 @@ class SymbolicMemoryView(BytesLike):
         # The mechanism by which objects track "exports" all happens at the C level.
         pass
 
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc_info):
+        self.release()
+
     def cast(self, *a):
         return realize(self).cast(*map(realize, a))
 

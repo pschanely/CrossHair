@@ -12,6 +12,7 @@ from crosshair.tracers import (
     SYS_MONITORING_TOOL_ID,
     CompositeTracer,
     CoverageTracingModule,
+    DeadlineCheck,
     NoTracing,
     PatchingModule,
     PushedModule,
@@ -431,3 +432,26 @@ def test_tracer_propagates_errors():
     else:
         assert mod.was_called
     COMPOSITE_TRACER.pop_config(mod)
+
+
+def test_deadline_check_runs_periodically_until_it_raises():
+    calls = 0
+
+    def check():
+        nonlocal calls
+        calls += 1
+        if calls == 3:
+            raise Explode
+
+    def noop(x):
+        return x
+
+    with DeadlineCheck(check):
+        with pytest.raises(Explode):
+            with COMPOSITE_TRACER:
+                for i in range(10_000):
+                    noop(i)
+        with COMPOSITE_TRACER:
+            for i in range(10_000):
+                noop(i)
+    assert calls == 3

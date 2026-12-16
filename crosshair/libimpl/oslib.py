@@ -59,12 +59,16 @@ def _nt_splitroot(p: Any) -> Tuple[Any, Any, Any]:
         colon: Any = b":"
         unc_prefix: Any = b"\\\\?\\UNC\\"
         empty: Any = b""
+        max_drive_letter: Any = b"\xff"
     else:
         sep = "\\"
         altsep = "/"
         colon = ":"
         unc_prefix = "\\\\?\\UNC\\"
         empty = ""
+        # The native function indexes UTF-16 code units, so a character outside the
+        # BMP is followed by a surrogate, never by a drive colon.
+        max_drive_letter = "\uffff"
     normp = p.replace(altsep, sep)
     if normp[:1] == sep:
         if normp[1:2] == sep:
@@ -78,7 +82,7 @@ def _nt_splitroot(p: Any) -> Tuple[Any, Any, Any]:
             return p[:index2], p[index2 : index2 + 1], p[index2 + 1 :]
         else:
             return empty, p[:1], p[1:]
-    elif normp[1:2] == colon:
+    elif normp[1:2] == colon and normp[:1] <= max_drive_letter:
         if normp[2:3] == sep:
             return p[:2], p[2:3], p[3:]
         else:

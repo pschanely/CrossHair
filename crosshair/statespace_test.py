@@ -5,7 +5,7 @@ import time
 import pytest
 
 from crosshair import smt
-from crosshair.core import CallAnalysis, Patched, proxy_for_type
+from crosshair.core import CallAnalysis, Patched, deep_realize, proxy_for_type
 from crosshair.statespace import (
     HeapRef,
     RootNode,
@@ -16,9 +16,10 @@ from crosshair.statespace import (
     VerificationStatus,
     prefer_true,
 )
-from crosshair.tracers import COMPOSITE_TRACER, NoTracing
+from crosshair.tracers import COMPOSITE_TRACER, DeadlineCheck, NoTracing, ResumedTracing
 from crosshair.util import (
     CrossHairInternal,
+    PathTimeout,
     UnknownSatisfiability,
 )
 
@@ -54,6 +55,88 @@ def test_timeout() -> None:
 def test_infinite_timeout() -> None:
     space = StateSpace(time.monotonic() + 1000, float("+inf"), RootNode())
     assert space.solver.is_sat(smt.true)
+
+
+def test_timeout_during_nonbranching_traced_code() -> None:
+    space = StateSpace(time.process_time() + 10_000, 10, RootNode())
+
+    def noop(x):
+        return x
+
+    def run():
+        with DeadlineCheck(space.check_timeout), ResumedTracing():
+            space.execution_deadline = time.process_time() - 1
+            for i in range(10_000):
+                noop(i)
+
+    with pytest.raises(PathTimeout):
+        _run_in_space(space, run)
+
+
+def test_timeout_during_realization() -> None:
+    space = StateSpace(time.process_time() + 10_000, 10, RootNode())
+
+    def run():
+        with ResumedTracing():
+            ints = [proxy_for_type(int, f"i{i}") for i in range(10)]
+        space.execution_deadline = time.process_time() - 1
+        deep_realize(ints)
+
+    with pytest.raises(PathTimeout):
+        _run_in_space(space, run)
+
+
+def test_abort_survives_timeout_extension() -> None:
+    space = StateSpace(time.process_time() + 10_000, 10, RootNode())
+    space.check_timeout()
+    space.abort()
+    space.extend_timeouts(constant_factor=10_000, smt_multiple=10)
+    with pytest.raises(PathTimeout):
+        space.check_timeout()
+
+
+def test_aborted_space_cuts_solver_checks_short() -> None:
+    space = StateSpace(time.process_time() + 10_000, 10_000, RootNode())
+    x, y, z = (smt.const(name, smt.int_sort) for name in "xyz")
+    space.solver.assert_(
+        smt.eq(
+            smt.add(smt.mul(x, smt.mul(x, x)), smt.mul(y, smt.mul(y, y))),
+            smt.mul(z, smt.mul(z, z)),
+        ),
+        smt.gt(x, smt.int_val(0)),
+        smt.gt(y, smt.int_val(0)),
+    )
+    space.abort()
+    start = time.monotonic()
+    with pytest.raises(UnknownSatisfiability):
+        space.solver.is_sat()
+    assert time.monotonic() - start < 1
+
+
+def test_interrupted_path_does_not_extend_timeouts() -> None:
+    space = StateSpace(time.process_time() + 60, 10, RootNode())
+    deadline = space.execution_deadline
+    with StateSpaceContext(space), COMPOSITE_TRACER:
+        space.detach_path(PathTimeout())
+    assert space.execution_deadline == deadline
+
+
+def test_timeout_away_from_frontier_leaves_tree_unchanged() -> None:
+    root = RootNode()
+    x = smt.const("x", smt.bool_sort)
+    space = StateSpace(time.process_time() + 60, 10, root)
+    with StateSpaceContext(space):
+        space.choose_possible(x)
+        space.bubble_status(VerificationStatus.CONFIRMED)
+    stats_before = root.stats()
+    space = StateSpace(time.process_time() + 60, 10, root)
+    with StateSpaceContext(space):
+        space.abort()
+        with pytest.raises(PathTimeout):
+            space.check_timeout()
+        _, exhausted = space.bubble_status(VerificationStatus.UNKNOWN)
+    assert not exhausted
+    assert root.stats() == stats_before
 
 
 def test_heap_deepcopy() -> None:

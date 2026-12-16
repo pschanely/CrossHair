@@ -727,6 +727,38 @@ def debug_path_tree(node, highlights, prefix="") -> List[str]:
             return [f"{prefix} -> {str(node)} {node.stats()}"]
 
 
+_LONGEST_SMT_TIMEOUT = 2**31 - 1
+
+
+class DeadlineSolver(smt.Solver):
+    """
+    A solver whose checks also stop near a deadline.
+
+    Each check's time limit is the configured timeout, or the time remaining (as
+    reported by ``remaining_time``, in seconds) rounded up to a power of two
+    milliseconds, whichever is less.
+    """
+
+    def __init__(self, remaining_time: Callable[[], float]) -> None:
+        super().__init__()
+        self._remaining_time = remaining_time
+        self._timeout = _LONGEST_SMT_TIMEOUT
+        self._applied_timeout: Optional[int] = None
+
+    def set_timeout(self, milliseconds: int) -> None:
+        self._timeout = milliseconds
+
+    def is_sat(self, *assumptions: smt.ExprRef) -> bool:
+        timeout = self._timeout
+        remaining_ms = int(max(self._remaining_time(), 0.0) * 1000) + 1
+        if remaining_ms < timeout:
+            timeout = 1 << (remaining_ms - 1).bit_length()
+        if timeout != self._applied_timeout:
+            super().set_timeout(timeout)
+            self._applied_timeout = timeout
+        return super().is_sat(*assumptions)
+
+
 class StateSpace:
     """Holds various information about the SMT solver's current state."""
 
@@ -740,7 +772,7 @@ class StateSpace:
         model_check_timeout: float,  # supplied to Z3, so wall clock time
         search_root: RootNode,
     ):
-        self.solver = smt.Solver()
+        self.solver = DeadlineSolver(self.remaining_time)
         if model_check_timeout < 1 << 63:
             self.smt_timeout: Optional[int] = int(model_check_timeout * 1000 + 1)
             self.solver.set_timeout(self.smt_timeout)
@@ -769,6 +801,7 @@ class StateSpace:
         self._model_version = -1
 
         self.execution_deadline = execution_deadline
+        self._aborted = False
         self._root = search_root
         self._random = search_root._random
         _, _, self._search_position = search_root.choose(self)
@@ -956,14 +989,43 @@ class StateSpace:
         # PRECALL and CALL opcodes, triggering our nondeterminism check.
         return tuple(f"{f.f_code.co_filename}:{f.f_lineno}" for f in frames)
 
-    def check_timeout(self):
-        if process_time() > self.execution_deadline:
-            debug(
-                "Path execution timeout after making ",
-                len(self.choices_made),
-                " choices.",
-            )
-            raise PathTimeout
+    def abort(self) -> None:
+        """
+        End the current path with ``PathTimeout`` at the next opportunity.
+
+        Only sets a flag, so it is safe to call from a signal handler running on
+        the path's thread. Extending timeouts does not undo it.
+        """
+        self._aborted = True
+
+    def remaining_time(self) -> float:
+        """Return the seconds (of process time) left before the path times out."""
+        if self._aborted:
+            return float("-inf")
+        return self.execution_deadline - process_time()
+
+    def check_timeout(self) -> None:
+        """
+        Raise ``PathTimeout`` if the path is out of time or aborted.
+
+        Away from the search tree's frontier, first detaches the path from the
+        tree, so that the timeout is not recorded as a result for the nodes ahead.
+        """
+        if self.remaining_time() > 0:
+            return
+        debug(
+            "Path execution timeout after making ",
+            len(self.choices_made),
+            " choices.",
+        )
+        if not isinstance(self._search_position, NodeStem):
+            self._leave_search_tree()
+        raise PathTimeout
+
+    def _leave_search_tree(self) -> None:
+        node = DetachedPathNode()
+        self.choices_made.append(node)
+        self._search_position = node.child
 
     @assert_tracing(False)
     def choose_possible(
@@ -998,8 +1060,6 @@ class StateSpace:
                     node, not_deterministic_reason, expr=expr, stacktail=stacktail
                 )
         else:
-            # We only allow time outs at stems - that's because we don't want
-            # to think about how mutating an existing path branch would work:
             self.check_timeout()
             forced_path, pos_model, neg_model = self._fork_witnesses(expr)
             node = self.grow_into(WorstResultNode(self._random, expr, forced_path))
@@ -1115,6 +1175,7 @@ class StateSpace:
     def find_model_value(self, expr: smt.ExprRef, choice_conformity=1.0) -> Any:
         with NoTracing():
             while True:
+                self.check_timeout()
                 pos_model = neg_model = None
                 if isinstance(self._search_position, NodeStem):
                     model = self.witness()
@@ -1333,16 +1394,14 @@ class StateSpace:
         with NoTracing():
             if self.is_detached:
                 return
-            # Give ourselves a time extension for deferred assumptions and
-            # (likely) counterexample generation to follow.
-            self.extend_timeouts(constant_factor=4.0, smt_multiple=2.0)
             self.is_detached = True
             if isinstance(currently_handling, _INTERRUPTING_EXCEPTIONS):
                 # These exceptions can happen at any time; we may not be at a stem node.
-                node = DetachedPathNode()
-                self.choices_made.append(node)
-                self._search_position = node.child
+                self._leave_search_tree()
                 return
+            # Give ourselves a time extension for deferred assumptions and
+            # (likely) counterexample generation to follow.
+            self.extend_timeouts(constant_factor=4.0, smt_multiple=2.0)
             for description, checker in self._deferred_assumptions:
                 with ResumedTracing():
                     check_ret = checker()
@@ -1418,8 +1477,8 @@ class StateSpace:
                 ):
                     debug(line)
         # debug('Path summary:', self.choices_made)
-        first = self.choices_made[0]
-        return (first.get_status(), first.is_exhausted())
+        top = self._root.child
+        return (top.get_status(), top.is_exhausted())
 
 
 class SimpleStateSpace(StateSpace):

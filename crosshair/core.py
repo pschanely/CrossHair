@@ -98,6 +98,7 @@ from crosshair.statespace import (
 from crosshair.tracers import (
     COMPOSITE_TRACER,
     CompositeTracer,
+    DeadlineCheck,
     NoTracing,
     PatchingModule,
     ResumedTracing,
@@ -1680,6 +1681,7 @@ class Exploration(Generic[_T]):
             COMPOSITE_TRACER,
             NoTracing(),
             StateSpaceContext(space),
+            DeadlineCheck(space.check_timeout),
         ):
             return self._attempt(lambda: self.run_path(space, args)).candidate
 
@@ -1715,6 +1717,7 @@ class Exploration(Generic[_T]):
                         COMPOSITE_TRACER,
                         NoTracing(),
                         StateSpaceContext(space),
+                        DeadlineCheck(space.check_timeout),
                     ):
                         args: Optional[BoundArguments] = None
 

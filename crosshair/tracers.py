@@ -456,6 +456,24 @@ class PushedModule:
         return False
 
 
+class DeadlineCheck:
+    """
+    Call ``check`` periodically while handling traced opcodes.
+
+    ``check`` may raise to interrupt the traced code; it is then not called again.
+    """
+
+    def __init__(self, check: Callable[[], None]):
+        self.check = check
+
+    def __enter__(self):
+        COMPOSITE_TRACER.ctracer.set_deadline_check(self.check)
+
+    def __exit__(self, *a):
+        COMPOSITE_TRACER.ctracer.set_deadline_check(None)
+        return False
+
+
 def is_tracing():
     return COMPOSITE_TRACER.ctracer.enabled()
 
