@@ -742,6 +742,16 @@ def test_required_callable_is_baked_into_reduce_call():
     assert inputs_for(call, k=3, seedkey="functools.reduce")
 
 
+def test_catalog_drives_filter_with_a_fixed_predicate(catalog_ops):
+    op = catalog_ops["builtins.filter"]
+    assert op.drivable and op.call is not None
+    assert op.call.arg_names == ("iterable",)
+    assert op.call.expr == "list(_fn(bool, iterable))"
+    assert op.call.invoke(([0, -2, 0, 3],)) == [-2, 3]
+    assert op.call.invoke(([],)) == []
+    assert inputs_for(op.call, k=3, seedkey=op.seedkey)
+
+
 def test_optional_callable_is_baked_into_sorted_key_call():
     shapes = _func_candidate_sigs("builtins", "sorted")
     keyed_calls = []
