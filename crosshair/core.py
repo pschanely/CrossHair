@@ -480,20 +480,21 @@ def with_checked_self(pytype, method_name):
 def with_symbolic_self(symbolic_cls: Type, fn: Callable):
     def call_with_symbolic_self(self, *args, **kwargs):
         with NoTracing():
+            symbolic_self = None
             if isinstance(self, symbolic_cls):
                 # Handles (unlikely!) cases like str.isspace(<symbolic string>)
-                target_fn = getattr(symbolic_cls, fn.__name__)
+                symbolic_self = self
             elif any(isinstance(a, CrossHairValue) for a in args) or (
                 kwargs and any(isinstance(a, CrossHairValue) for a in kwargs.values())
             ):
-                # NOTE: _ch_create_from_literal is suppoerted for very few types right now
-                self = symbolic_cls._ch_create_from_literal(self)
-                target_fn = getattr(symbolic_cls, fn.__name__)
-            else:
+                symbolic_self = symbolic_cls._ch_create_from_literal(self)
+            if symbolic_self is None:
                 args = map(realize, args)
                 kwargs = {k: realize(v) for (k, v) in kwargs.items()}
-                target_fn = fn
-        return target_fn(self, *args, **kwargs)
+                target_fn, receiver = fn, self
+            else:
+                target_fn, receiver = getattr(symbolic_cls, fn.__name__), symbolic_self
+        return target_fn(receiver, *args, **kwargs)
 
     functools.update_wrapper(call_with_symbolic_self, fn)
     return call_with_symbolic_self

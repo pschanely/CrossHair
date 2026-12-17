@@ -3788,8 +3788,6 @@ class SymbolicBoundedIntTuple(collections.abc.Sequence):
 
 _ASCII_IDENTIFIER_RE = re.compile("[a-zA-Z_][a-zA-Z0-9_]*")
 
-_WS_SPLIT = re.compile(r"\s+")
-
 
 @assert_tracing(True)
 def split_parts_lazy(
@@ -3830,29 +3828,6 @@ def split_parts_lazy(
         if pos == n:
             parts.append(empty_tail)
             break
-    return parts
-
-
-@assert_tracing(True)
-def rsplit_parts_lazy(patt: re.Pattern, string: str, maxsplit: int) -> List:
-    """Right-split *string* on matches of *patt* (no capturing groups), same
-    idea as ``str.rsplit(None, maxsplit)`` with a whitespace-like pattern.
-    """
-    matches = list(patt.finditer(string))
-    num_matches = len(matches)
-    if num_matches == 0:
-        return [string]
-    end = realize(len(string))
-    parts: List = []
-    for match in reversed(matches):
-        if maxsplit <= 0:
-            break
-        maxsplit -= 1
-        parts.append(string[match.end() : end])
-        end = match.start()
-
-    parts.append(string[:end])
-    parts.reverse()
     return parts
 
 
@@ -3969,29 +3944,8 @@ class AnySymbolicStr(AbcString, EmulatesTypeAttributes):
                 [SymbolicInt(smt_1st), SymbolicInt(smt_2nd), SymbolicInt(smt_3rd)]
             )
 
-    def center(self, width, fillchar=" "):
-        if not isinstance(width, int):
-            raise TypeError
-        if (not isinstance(fillchar, str)) or len(fillchar) != 1:
-            raise TypeError
-        mylen = self.__len__()
-        if mylen >= width:
-            return self
-        remainder = width - mylen
-        smaller_half = remainder // 2
-        larger_half = remainder - smaller_half
-        if width % 2 == 1:
-            return (fillchar * larger_half) + self + (fillchar * smaller_half)
-        else:
-            return (fillchar * smaller_half) + self + (fillchar * larger_half)
-
     def encode(self, encoding="utf-8", errors="strict"):
         return codecs.encode(self, encoding, errors)
-
-    def expandtabs(self, tabsize=8):
-        if not isinstance(tabsize, int):
-            raise TypeError
-        return self.replace("\t", " " * tabsize)
 
     def _chars_in_maskfn(self, maskfn: smt.ExprRef, ret_if_empty=False):
         # Holds common logic behind the str.is* methods
@@ -4108,15 +4062,6 @@ class AnySymbolicStr(AbcString, EmulatesTypeAttributes):
     def join(self, itr):
         return _join(self, itr, self_type=str, item_type=str)
 
-    def ljust(self, width, fillchar=" "):
-        if not isinstance(fillchar, str):
-            raise TypeError
-        if not isinstance(width, int):
-            raise TypeError
-        if len(fillchar) != 1:
-            raise TypeError
-        return self + fillchar * max(0, width - len(self))
-
     def lower(self):
         return "".join([self._lower_at(idx) for idx in range(len(self))])
 
@@ -4185,94 +4130,6 @@ class AnySymbolicStr(AbcString, EmulatesTypeAttributes):
                 return self[idx:]
         return ""
 
-    def splitlines(self, keepends=False):
-        if version_info < (3, 12):
-            if not isinstance(keepends, int):
-                raise TypeError
-        mylen = self.__len__()
-        if mylen == 0:
-            return []
-        for idx, ch in enumerate(self):
-            codepoint = ord(ch)
-            with NoTracing():
-                space = context_statespace()
-                smt_codepoint = SymbolicInt._coerce_to_smt_sort(codepoint)
-                if not space.smt_fork(smt_is_newline(smt_codepoint)):
-                    continue
-            if codepoint == ord("\r"):
-                if idx + 1 < mylen and self[idx + 1] == "\n":
-                    token = self[: idx + 2] if keepends else self[:idx]
-                    return [token] + self[idx + 2 :].splitlines(keepends)
-            token = self[: idx + 1] if keepends else self[:idx]
-            return [token] + self[idx + 1 :].splitlines(keepends)
-        return [self]
-
-    def rjust(self, width, fillchar=" "):
-        if not isinstance(fillchar, str):
-            raise TypeError
-        if not isinstance(width, int):
-            raise TypeError
-        if len(fillchar) != 1:
-            raise TypeError
-        mylen = self.__len__()
-        if mylen >= width:
-            return self
-        return fillchar * (width - mylen) + self
-
-    def _split_whitespace_default(self, maxsplit: int) -> List:
-        if not isinstance(maxsplit, Integral):
-            raise TypeError
-
-        # Convert str.split's maxsplit into re.split's maxsplit:
-        #  maxsplit value | str.split | re.split
-        # ----------------+-----------+----------
-        #           <= -2 | unlimited | no splits
-        #              -1 | unlimited | no splits
-        #               0 | no splits | unlimited
-        if maxsplit < 0:
-            maxsplit = 0
-        elif maxsplit == 0:
-            left = self.lstrip()
-            return [] if len(left) == 0 else [left]
-        stripped = self.strip()
-        if len(stripped) == 0:
-            return []
-        return split_parts_lazy(_WS_SPLIT, stripped, maxsplit)
-
-    def _rsplit_whitespace_default(self, maxsplit: int) -> List:
-        if not isinstance(maxsplit, Integral):
-            raise TypeError
-        if maxsplit == 0:
-            right = self.rstrip()
-            return [] if len(right) == 0 else [right]
-        stripped = self.strip()
-        if len(stripped) == 0:
-            return []
-        if maxsplit < 0:
-            return rsplit_parts_lazy(_WS_SPLIT, stripped, sys.maxsize)
-        return rsplit_parts_lazy(_WS_SPLIT, stripped, maxsplit)
-
-    def rsplit(self, sep: Optional[str] = None, maxsplit: int = -1):
-        if not isinstance(sep, (str, NoneType)):
-            raise TypeError
-        if not isinstance(maxsplit, Integral):
-            raise TypeError
-        maxsplit = realize(maxsplit)
-        if sep is None:
-            return self._rsplit_whitespace_default(maxsplit)
-        if len(sep) == 0:
-            raise ValueError("empty separator")
-        if maxsplit == 0:
-            return [self]
-        last_occurence = self.rfind(sep)
-        if last_occurence == -1:
-            return [self]
-        new_maxsplit = -1 if maxsplit < 0 else maxsplit - 1
-        ret = self[:last_occurence].rsplit(sep, new_maxsplit)
-        index_after = len(sep) + last_occurence
-        ret.append(self[index_after:])
-        return ret
-
     def rstrip(self, chars=None):
         if chars is None:
 
@@ -4290,27 +4147,6 @@ class AnySymbolicStr(AbcString, EmulatesTypeAttributes):
         while end > 0 and filter(self[end - 1]):
             end -= 1
         return self[:end]
-
-    def split(self, sep: Optional[str] = None, maxsplit: int = -1):
-        if sep is None:
-            return self._split_whitespace_default(maxsplit)
-        if not isinstance(sep, str):
-            raise TypeError
-        if not isinstance(maxsplit, Integral):
-            raise TypeError
-        if len(sep) == 0:
-            raise ValueError("empty separator")
-        if maxsplit == 0:
-            return [self]
-        first_occurance = self.find(sep)
-        if first_occurance == -1:
-            return [self]
-        ret = [self[: cast(int, first_occurance)]]
-        new_maxsplit = -1 if maxsplit < 0 else maxsplit - 1
-        ret.extend(
-            self[first_occurance + len(sep) :].split(sep=sep, maxsplit=new_maxsplit)
-        )
-        return ret
 
     def strip(self, chars=None):
         return self.lstrip(chars).rstrip(chars)
@@ -4408,15 +4244,6 @@ class AnySymbolicStr(AbcString, EmulatesTypeAttributes):
             return LazyIntSymbolicStr(
                 [SymbolicInt(smt_1st), SymbolicInt(smt_2nd), SymbolicInt(smt_3rd)]
             )
-
-    def zfill(self, width):
-        if not isinstance(width, int):
-            raise TypeError
-        fill_length = max(0, width - len(self))
-        if self.startswith("+") or self.startswith("-"):
-            return self[0] + "0" * fill_length + self[1:]
-        else:
-            return "0" * fill_length + self
 
 
 class LazyIntSymbolicStr(AnySymbolicStr, CrossHairValue):
@@ -4570,6 +4397,16 @@ class LazyIntSymbolicStr(AnySymbolicStr, CrossHairValue):
             raise TypeError
         return [ord(ch) for ch in operand]
 
+    def _ch_is_space(self, point):
+        with NoTracing():
+            smt_point = SymbolicInt._coerce_to_smt_sort(point)
+            return context_statespace().smt_fork(smt_is_space(smt_point))
+
+    def _ch_is_line_break(self, point):
+        with NoTracing():
+            smt_point = SymbolicInt._coerce_to_smt_sort(point)
+            return context_statespace().smt_fork(smt_is_newline(smt_point))
+
 
 def buffer_to_byte_seq(obj: object) -> Optional[Sequence[int]]:
     if isinstance(obj, (bytes, bytearray)):
@@ -4633,6 +4470,18 @@ def parse_hex_digit(char_ordinal: int) -> Optional[int]:
     if all([_ORD_OF_UPPERCASE_A <= char_ordinal, char_ordinal <= _ORD_OF_UPPERCASE_F]):
         return char_ordinal - _ORD_OF_UPPERCASE_A_MINUS_TEN
     return None
+
+
+def _is_ascii_upper(byte: int) -> bool:
+    return (0x41 <= byte) & (byte <= 0x5A)
+
+
+def _is_ascii_lower(byte: int) -> bool:
+    return (0x61 <= byte) & (byte <= 0x7A)
+
+
+def _is_ascii_digit(byte: int) -> bool:
+    return (0x30 <= byte) & (byte <= 0x39)
 
 
 def is_ascii_space_ord(char_ord: int):
@@ -4702,9 +4551,9 @@ class BytesLike(Buffer, AbcString, CrossHairValue):
         # them is a normal Python choice, not a state-space fork.)
         delta = 0
         if do_lower:
-            delta = delta + 0x20 * ((0x41 <= byte) & (byte <= 0x5A))
+            delta = delta + 0x20 * _is_ascii_upper(byte)
         if do_upper:
-            delta = delta - 0x20 * ((0x61 <= byte) & (byte <= 0x7A))
+            delta = delta - 0x20 * _is_ascii_lower(byte)
         return byte + delta
 
     def lower(self):
@@ -4721,6 +4570,86 @@ class BytesLike(Buffer, AbcString, CrossHairValue):
         return self._ch_make(
             [self._ch_swap_ascii_case(b, True, True) for b in self._ch_codepoints]
         )
+
+    def capitalize(self):
+        return self._ch_make(
+            [
+                self._ch_swap_ascii_case(b, idx > 0, idx == 0)
+                for idx, b in enumerate(self._ch_codepoints)
+            ]
+        )
+
+    def title(self):
+        ret = []
+        previous_is_cased = False
+        for byte in self._ch_codepoints:
+            is_upper = _is_ascii_upper(byte)
+            is_lower = _is_ascii_lower(byte)
+            delta = 0x20 * (is_upper & previous_is_cased) - 0x20 * (
+                is_lower & (previous_is_cased ^ True)
+            )
+            ret.append(byte + delta)
+            previous_is_cased = is_upper | is_lower
+        return self._ch_make(ret)
+
+    def _ch_all_bytes(self, predicate, if_empty=False):
+        points = self._ch_codepoints
+        if len(points) == 0:
+            return if_empty
+        return all([predicate(b) for b in points])
+
+    def isalnum(self):
+        return self._ch_all_bytes(
+            lambda b: any([_is_ascii_upper(b), _is_ascii_lower(b), _is_ascii_digit(b)])
+        )
+
+    def isalpha(self):
+        return self._ch_all_bytes(
+            lambda b: any([_is_ascii_upper(b), _is_ascii_lower(b)])
+        )
+
+    def isascii(self):
+        return self._ch_all_bytes(lambda b: b < 0x80, if_empty=True)
+
+    def isdigit(self):
+        return self._ch_all_bytes(_is_ascii_digit)
+
+    def isspace(self):
+        return self._ch_all_bytes(is_ascii_space_ord)
+
+    def islower(self):
+        points = self._ch_codepoints
+        return any([_is_ascii_lower(b) for b in points]) & (
+            any([_is_ascii_upper(b) for b in points]) ^ True
+        )
+
+    def isupper(self):
+        points = self._ch_codepoints
+        return any([_is_ascii_upper(b) for b in points]) & (
+            any([_is_ascii_lower(b) for b in points]) ^ True
+        )
+
+    def istitle(self):
+        cased = False
+        previous_is_cased = False
+        for byte in self._ch_codepoints:
+            if _is_ascii_upper(byte):
+                if previous_is_cased:
+                    return False
+                previous_is_cased = cased = True
+            elif _is_ascii_lower(byte):
+                if not previous_is_cased:
+                    return False
+                previous_is_cased = cased = True
+            else:
+                previous_is_cased = False
+        return cased
+
+    def _ch_is_space(self, point):
+        return is_ascii_space_ord(point)
+
+    def _ch_is_line_break(self, point):
+        return any([point == 10, point == 13])
 
     def _ch_strip_targets(self, chars):
         # None means "ASCII whitespace"; otherwise chars must be a bytes-like
@@ -4860,6 +4789,12 @@ class SymbolicBytes(BytesLike):
             inner = buffer_to_byte_seq(inner)
         self.inner = inner
 
+    @classmethod
+    def _ch_create_from_literal(cls, val: object) -> Optional["SymbolicBytes"]:
+        if isinstance(val, bytes):
+            return SymbolicBytes(list(val))
+        return None
+
     def __deepcopy__(self, memo):
         return self
 
@@ -4884,6 +4819,9 @@ class SymbolicBytes(BytesLike):
     def _ch_make(self, codepoints):
         with NoTracing():
             return SymbolicBytes(codepoints)
+
+    def join(self, itr):
+        return _join(self, itr, self_type=bytes, item_type=Buffer)
 
     def __ch_realize__(self):
         return bytes(tracing_iter(self.inner))
@@ -5026,6 +4964,12 @@ class SymbolicByteArray(BytesLike, ShellMutableSequence):  # type: ignore
     __hash__ = None  # type: ignore
     data = property(_bytearray_data_prop)
 
+    @classmethod
+    def _ch_create_from_literal(cls, val: object) -> Optional["SymbolicByteArray"]:
+        if isinstance(val, bytearray):
+            return SymbolicByteArray(list(val))
+        return None
+
     @property
     def _ch_codepoints(self):
         return self.inner
@@ -5033,6 +4977,9 @@ class SymbolicByteArray(BytesLike, ShellMutableSequence):  # type: ignore
     def _ch_make(self, codepoints):
         with NoTracing():
             return SymbolicByteArray(codepoints)
+
+    def join(self, itr):
+        return _join(self, itr, self_type=bytearray, item_type=Buffer)
 
     def __ch_realize__(self):
         return bytearray(tracing_iter(self.inner))
@@ -6223,9 +6170,6 @@ def make_registrations():
         assert hasattr(str, name), f"'{name}' not on str"
         orig_impl = getattr(str, name)
         register_patch(orig_impl, with_symbolic_self(LazyIntSymbolicStr, orig_impl))
-        if hasattr(bytes, name):
-            bytes_orig_impl = getattr(bytes, name)
-            register_patch(bytes_orig_impl, with_realized_args(bytes_orig_impl))
 
     register_patch(str, _str)
     register_patch(sys.intern, _sys_intern)
@@ -6241,7 +6185,52 @@ def make_registrations():
     register_patch(bytes.__mod__, _make_percent_format(bytes))
     register_patch(bytearray.__mod__, _make_percent_format(bytearray))
 
-    # Patches on bytes
+    # Patches on bytes and bytearray
+    # A receiver may only be lifted into a symbolic method that never delegates
+    # to the concrete implementation; delegating would re-enter this patch.
+    bytes_names_to_lift = [
+        "capitalize",
+        "center",
+        "count",
+        "endswith",
+        "expandtabs",
+        "find",
+        "index",
+        "isalnum",
+        "isalpha",
+        "isascii",
+        "isdigit",
+        "islower",
+        "isspace",
+        "istitle",
+        "isupper",
+        "ljust",
+        "lower",
+        "lstrip",
+        "partition",
+        "removeprefix",
+        "removesuffix",
+        "replace",
+        "rfind",
+        "rindex",
+        "rjust",
+        "rpartition",
+        "rsplit",
+        "rstrip",
+        "split",
+        "splitlines",
+        "startswith",
+        "strip",
+        "swapcase",
+        "title",
+        "translate",
+        "upper",
+        "zfill",
+    ]
+    for typ, symbolic_cls in ((bytes, SymbolicBytes), (bytearray, SymbolicByteArray)):
+        for name in bytes_names_to_lift:
+            orig_impl = getattr(typ, name)
+            register_patch(orig_impl, with_symbolic_self(symbolic_cls, orig_impl))
     register_patch(bytes.join, _bytes_join)
     register_patch(bytes.fromhex, SymbolicBytes.fromhex)
     register_patch(bytes.maketrans, with_realized_args(bytes.maketrans, deep=True))
