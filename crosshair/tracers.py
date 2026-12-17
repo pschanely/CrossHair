@@ -320,6 +320,7 @@ class CompositeTracer:
             monitoring.register_callback(
                 tool_id, events.INSTRUCTION, ctracer.instruction_monitor
             )
+            monitoring.register_callback(tool_id, events.JUMP, ctracer.jump_monitor)
             if self.uses_local_instruction_events():
                 monitoring.register_callback(
                     tool_id, events.PY_START, ctracer.frame_start_monitor
@@ -335,7 +336,7 @@ class CompositeTracer:
                 )
                 ctracer.set_monitoring_tool(tool_id)
             else:
-                monitoring.set_events(tool_id, events.INSTRUCTION)
+                monitoring.set_events(tool_id, events.INSTRUCTION | events.JUMP)
                 ctracer.set_monitoring_tool(-1)
             monitoring.restart_events()
             ctracer.start()
@@ -352,6 +353,7 @@ class CompositeTracer:
             monitoring.set_events(tool_id, 0)
             for event in (
                 events.INSTRUCTION,
+                events.JUMP,
                 events.PY_START,
                 events.PY_RESUME,
                 events.PY_THROW,
@@ -458,9 +460,11 @@ class PushedModule:
 
 class DeadlineCheck:
     """
-    Call ``check`` periodically while handling traced opcodes.
+    Call ``check`` periodically while tracing, at backward jumps in loops.
 
     ``check`` may raise to interrupt the traced code; it is then not called again.
+    It is not called from straight-line code, so it does not interrupt ``with``
+    exits or ``finally`` blocks unless they run loops.
     """
 
     def __init__(self, check: Callable[[], None]):
