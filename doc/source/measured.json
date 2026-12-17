@@ -342,12 +342,12 @@
     "verdict": "handled at every size"
   },
   "builtins.dict_items_method": {
-    "color": "red",
-    "verdict": "only the trivial case"
+    "color": "green",
+    "verdict": "handled at every size"
   },
   "builtins.dict_keys_method": {
-    "color": "red",
-    "verdict": "only the trivial case"
+    "color": "green",
+    "verdict": "handled at every size"
   },
   "builtins.dict_pop_method": {
     "color": "green",
@@ -472,13 +472,13 @@
   },
   "builtins.frozenset___or___method": {
     "color": "green",
-    "example": "from typing import *\n\ndef f(a: FrozenSet[int], value: Set[int]):\n    \"\"\"\n    pre: a == frozenset({0, 1, 2, 3, -8})\n    post: _ != frozenset({0, 1, 2, 3, 4, -8})\n    \"\"\"\n    return a | value",
+    "example": "from typing import *\n\ndef f(a: FrozenSet[int], value: Set[int]):\n    \"\"\"\n    pre: a == frozenset({0, 1, 2, 3, -10})\n    post: _ != frozenset({0, 1, 2, 3, 4, -10})\n    \"\"\"\n    return a | value",
     "verdict": "handled at every size"
   },
   "builtins.frozenset___sub___method": {
-    "color": "red",
-    "example": "from typing import *\n\ndef f(a: FrozenSet[int], value: Set[int]):\n    \"\"\"\n    CrossHair is unlikely to find a solution to this within its time budget.\n    \n    pre: a == frozenset({0, 1, 2, 3, 4})\n    post: _ != frozenset()\n    \"\"\"\n    return a - value",
-    "verdict": "only the trivial case"
+    "color": "green",
+    "example": "from typing import *\n\ndef f(a: FrozenSet[int], value: Set[int]):\n    \"\"\"\n    pre: a == frozenset({0, 1, 2, 3, 4})\n    post: _ != frozenset()\n    \"\"\"\n    return a - value",
+    "verdict": "handled at every size"
   },
   "builtins.getattr": {
     "color": "green",
@@ -822,9 +822,9 @@
     "verdict": "handled at every size"
   },
   "builtins.set___contains___method": {
-    "color": "yellow",
-    "example": "from typing import *\n\ndef f(a: Set[int], o: int):\n    \"\"\"\n    pre: o == 0\n    post: _ != True\n    \"\"\"\n    return o in a",
-    "verdict": "slows down past size 4"
+    "color": "green",
+    "example": "from typing import *\n\ndef f(a: Set[int], o: int):\n    \"\"\"\n    pre: a == {0, 1, 2, 3, 4}\n    post: _ != True\n    \"\"\"\n    return o in a",
+    "verdict": "handled at every size"
   },
   "builtins.set___eq___method": {
     "color": "green",

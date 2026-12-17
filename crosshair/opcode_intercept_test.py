@@ -4,7 +4,7 @@ import math
 import sys
 import weakref
 from abc import ABCMeta
-from typing import List, Set
+from typing import Dict, List, Set
 
 import pytest
 
@@ -570,6 +570,138 @@ def test_dict_key_containment():
         return x not in abc
 
     check_states(numstr, POST_FAIL)
+
+
+@pytest.mark.parametrize(
+    "container",
+    [
+        frozenset(["two", "four"]),
+        {"two": 2, "four": 4}.keys(),
+    ],
+)
+def test_hashed_container_containment(container):
+    def f(x: str) -> bool:
+        """
+        post: _
+        """
+        return x not in container
+
+    check_states(f, POST_FAIL)
+
+
+def test_dict_items_containment():
+    items = {"two": 2, "four": 4}.items()
+
+    def f(x: str, y: int) -> bool:
+        """
+        post: _
+        """
+        return (x, y) not in items
+
+    check_states(f, POST_FAIL)
+
+
+def test_dict_items_containment_with_unhashable_value():
+    items = {"two": []}.items()
+
+    def f(x: str) -> bool:
+        """
+        post: _
+        """
+        return (x, []) not in items
+
+    check_states(f, POST_FAIL)
+
+
+def test_dict_keys_equality():
+    def f(d: Dict[int, int]) -> bool:
+        """
+        post: _
+        """
+        return d.keys() != {12345: 0, 67890: 0}.keys()
+
+    check_states(f, POST_FAIL)
+
+
+def test_dict_items_equality():
+    def f(d: Dict[int, int]) -> bool:
+        """
+        post: _
+        """
+        return d.items() != {12345: 6, 67890: 8}.items()
+
+    check_states(f, POST_FAIL)
+
+
+_SET_OPERATORS = {
+    "&": lambda a, b: a & b,
+    "|": lambda a, b: a | b,
+    "-": lambda a, b: a - b,
+    "^": lambda a, b: a ^ b,
+}
+
+
+@pytest.mark.parametrize("op", _SET_OPERATORS.keys())
+@pytest.mark.parametrize("view", ["keys", "items"])
+def test_dict_view_operator_with_symbolic_right_operand(view, op):
+    apply_op = _SET_OPERATORS[op]
+    concrete = getattr({12345: 6, 67890: 8}, view)()
+    expected = apply_op(concrete, getattr({12345: 6, 11111: 2}, view)())
+
+    def f(d: Dict[int, int]) -> bool:
+        """
+        post: _
+        """
+        return apply_op(concrete, getattr(d, view)()) != expected
+
+    check_states(f, POST_FAIL)
+
+
+@pytest.mark.parametrize("op", _SET_OPERATORS.keys())
+def test_dict_view_operator_with_symbolic_list_right_operand(op):
+    apply_op = _SET_OPERATORS[op]
+    concrete = {12345: 6, 67890: 8}.keys()
+    expected = apply_op(concrete, [12345])
+
+    def f(xs: List[int]) -> bool:
+        """
+        post: _
+        """
+        return apply_op(concrete, xs) != expected
+
+    check_states(f, POST_FAIL)
+
+
+@pytest.mark.parametrize("op", _SET_OPERATORS.keys())
+@pytest.mark.parametrize(
+    "view,make_right",
+    [
+        ("keys", lambda x: [x]),
+        ("keys", lambda x: (x,)),
+        ("items", lambda x: [(x, 6)]),
+    ],
+    ids=["keys-list", "keys-tuple", "items-list"],
+)
+def test_dict_view_operator_with_concrete_container_of_symbolics(op, view, make_right):
+    apply_op = _SET_OPERATORS[op]
+    concrete = getattr({12345: 6, 67890: 8}, view)()
+    expected = apply_op(concrete, make_right(12345))
+
+    def f(x: int) -> bool:
+        """
+        post: _
+        """
+        return apply_op(concrete, make_right(x)) != expected
+
+    check_states(f, POST_FAIL)
+
+
+def test_dict_view_operator_with_symbolic_non_iterable_right_operand():
+    with standalone_statespace:
+        with NoTracing():
+            x = proxy_for_type(int, "x")
+        with pytest.raises(TypeError):
+            {1: 2}.keys() & x
 
 
 def test_dict_comprehension_basic():
