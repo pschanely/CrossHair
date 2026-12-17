@@ -655,10 +655,18 @@ def _internal_match_patterns(
         if arg in (AT_END, AT_END_STRING):
             if ends_string:
                 return continue_matching(_MatchPart([(offset, offset)]), captures)
-            if arg is AT_END and re.MULTILINE & flags:
+            if arg is AT_END:
                 with ResumedTracing():
                     next_char = ord(string[offset])
-                return fork_on(_is_newline(next_char), 0)
+                if re.MULTILINE & flags:
+                    return fork_on(_is_newline(next_char), 0)
+                trailing_newline = smt.and_(
+                    smt.eq(
+                        SymbolicInt._coerce_to_smt_sort(remaining_len), smt.int_val(1)
+                    ),
+                    _is_newline(next_char),
+                )
+                return fork_on(trailing_newline, 0)
             return None
         elif arg in (AT_BOUNDARY, AT_NON_BOUNDARY):
             if ends_string or offset == 0:
