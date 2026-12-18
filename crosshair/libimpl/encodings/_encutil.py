@@ -16,6 +16,9 @@ class ChunkError:
     def reason(self) -> str:
         raise NotImplementedError
 
+    def length(self) -> int:
+        return 1
+
 
 class UnexpectedEndError(ChunkError):
     def reason(self) -> str:
@@ -25,10 +28,13 @@ class UnexpectedEndError(ChunkError):
 @dataclass
 class MidChunkError(ChunkError):
     _reason: str
+    _length: int = 1
 
-    # _errlen: int = 1
     def reason(self) -> str:
         return self._reason
+
+    def length(self) -> int:
+        return self._length
 
 
 class _UnicodeDecodeError(UnicodeDecodeError):
@@ -51,6 +57,10 @@ class _UnicodeDecodeError(UnicodeDecodeError):
 
 class StemEncoder:
     encoding_name: str
+
+    @classmethod
+    def exception_encoding_name(cls) -> str:
+        return cls.encoding_name
 
     @classmethod
     def _encode_chunk(
@@ -80,7 +90,11 @@ class StemEncoder:
                 realized_input = realize(input)  # TODO: avoid realization here.
                 # (which possibly requires implementing the error handlers in python)
                 exc = UnicodeEncodeError(
-                    cls.encoding_name, realized_input, idx, idx + 1, err.reason()
+                    cls.exception_encoding_name(),
+                    realized_input,
+                    idx,
+                    idx + err.length(),
+                    err.reason(),
                 )
                 replacement, idx = codecs.lookup_error(errors)(exc)
                 if isinstance(replacement, str):
@@ -142,7 +156,13 @@ def _getregentry(stem_encoder: Type[StemEncoder]):
                 return (out, idx)
             if isinstance(err, UnexpectedEndError) or not final:
                 return (out, idx)
-            exc = UnicodeEncodeError(enc_name, input, idx, idx + 1, err.reason())
+            exc = UnicodeEncodeError(
+                stem_encoder.exception_encoding_name(),
+                input,
+                idx,
+                idx + err.length(),
+                err.reason(),
+            )
             replacement, idx = codecs.lookup_error(errors)(exc)
             if isinstance(replacement, str):
                 replacement = codecs.encode(replacement, enc_name)

@@ -41,8 +41,18 @@ class Utf8StemEncoder(StemEncoder):
         cls, string: str, start: int
     ) -> Tuple[Union[bytes, SymbolicBytes], int, Optional[ChunkError]]:
         byte_ints: List[int] = []
-        for ch in string[start:]:
-            byte_ints.extend(_encode_codepoint(ord(ch)))
+        for idx in range(start, len(string)):
+            cp = ord(string[idx])
+            if 0xD800 <= cp <= 0xDFFF:
+                end = idx + 1
+                while end < len(string) and 0xD800 <= ord(string[end]) <= 0xDFFF:
+                    end += 1
+                return (
+                    SymbolicBytes(byte_ints),
+                    idx,
+                    MidChunkError("surrogates not allowed", end - idx),
+                )
+            byte_ints.extend(_encode_codepoint(cp))
         return (SymbolicBytes(byte_ints), len(string), None)
 
     @classmethod

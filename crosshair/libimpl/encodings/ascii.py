@@ -17,10 +17,13 @@ class AsciiStemEncoder(StemEncoder):
             ch = string[idx]
             cp = ord(ch)
             if cp >= 0x80:
+                end = idx + 1
+                while end < len(string) and ord(string[end]) >= 0x80:
+                    end += 1
                 return (
                     SymbolicBytes(byte_ints),
                     idx,
-                    MidChunkError("ordinal not in range"),
+                    MidChunkError("ordinal not in range(128)", end - idx),
                 )
             else:
                 byte_ints.append(cp)

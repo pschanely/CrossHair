@@ -36,6 +36,16 @@ def check_encode_utf8(string: str, errors: str) -> ResultComparison:
     return compare_results(lambda s, e: s.encode("utf8", e), string, errors)
 
 
+def check_encode_utf8_surrogates(string: str, errors: str) -> ResultComparison:
+    """
+    pre: errors in _ERROR_HANDLERS + ["surrogateescape", "surrogatepass"]
+    pre: any(0xD800 <= ord(c) <= 0xDFFF for c in string)
+    post: _
+    """
+    # crosshair: max_iterations=100
+    return compare_results(lambda s, e: s.encode("utf8", e), string, errors)
+
+
 def check_decode_ascii(bytestring: bytes, errors: str) -> ResultComparison:
     """
     pre: errors in _ERROR_HANDLERS
