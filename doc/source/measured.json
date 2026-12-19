@@ -390,11 +390,6 @@
     "color": "?",
     "verdict": "no valid input found"
   },
-  "builtins.filter": {
-    "color": "green",
-    "example": "import builtins\nfrom typing import *\n\ndef f(iterable: List[int]):\n    \"\"\"\n    post: _ != []\n    \"\"\"\n    return list(builtins.filter(bool, iterable))",
-    "verdict": "handled at every size"
-  },
   "builtins.float___add___method": {
     "color": "green",
     "example": "from typing import *\n\ndef f(a: float, value: float):\n    \"\"\"\n    pre: a == 0.25\n    post: _ != 0.25\n    \"\"\"\n    return a + value",

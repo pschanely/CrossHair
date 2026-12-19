@@ -57,6 +57,7 @@ PIN_TIMEOUT = 4.0
 # (XPASS) and prune this list.
 KNOWN_FAILURES = {
     "str.__format__": "format(symbolic_str) diverges from concrete",
+    "csv.DictReader": "the C csv reader rejects symbolic str lines",
     # Exact reals don't absorb small values the way IEEE rounding does:
     # `(x - 0.5) + 0.5` is 0.0 under IEEE but stays x under reals.
     "statistics.median_grouped": "real-based symbolic floats diverge from concrete on cancellation",

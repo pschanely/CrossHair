@@ -18,6 +18,14 @@ def test_keyfn_is_intercepted():
         assert ret == [(int, (1, 2)), (float, (3.0,))]
 
 
+def test_permutations_accepts_a_symbolic_length():
+    with standalone_statespace as space:
+        with NoTracing():
+            r = proxy_for_type(int, "r")
+        space.add(r == 2)
+        assert list(itertools.permutations([1, 2], r)) == [(1, 2), (2, 1)]
+
+
 @pytest.mark.demo
 def test_accumulate():
     def f(x: int) -> List[int]:

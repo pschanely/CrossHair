@@ -742,14 +742,28 @@ def test_required_callable_is_baked_into_reduce_call():
     assert inputs_for(call, k=3, seedkey="functools.reduce")
 
 
-def test_catalog_drives_filter_with_a_fixed_predicate(catalog_ops):
-    op = catalog_ops["builtins.filter"]
+@pytest.mark.parametrize(
+    "key,expr,args,result",
+    [
+        ("builtins.filter", "list(_fn(abs, iterable))", ([0, -2, 3],), [-2, 3]),
+        ("builtins.enumerate", "list(_fn(iterable))", ([7],), [(0, 7)]),
+        ("itertools.pairwise", "list(_fn(iterable))", ([1, 2, 3],), [(1, 2), (2, 3)]),
+    ],
+)
+def test_catalog_drives_iterator_class_constructors(
+    catalog_ops, key, expr, args, result
+):
+    op = catalog_ops[key]
     assert op.drivable and op.call is not None
-    assert op.call.arg_names == ("iterable",)
-    assert op.call.expr == "list(_fn(bool, iterable))"
-    assert op.call.invoke(([0, -2, 0, 3],)) == [-2, 3]
-    assert op.call.invoke(([],)) == []
+    assert op.call.expr == expr
+    assert op.call.invoke(args) == result
     assert inputs_for(op.call, k=3, seedkey=op.seedkey)
+
+
+def test_catalog_lists_only_iterator_classes_as_functions(catalog_ops):
+    assert "itertools.chain" in catalog_ops
+    assert "builtins.range" not in catalog_ops
+    assert "builtins.int" not in catalog_ops
 
 
 def test_optional_callable_is_baked_into_sorted_key_call():

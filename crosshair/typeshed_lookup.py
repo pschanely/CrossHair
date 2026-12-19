@@ -219,6 +219,21 @@ def method_funcdefs(
     return ([], module)
 
 
+def constructor_funcdefs(
+    class_name: str, module: str = "builtins"
+) -> Tuple[List[FunctionDef], str]:
+    """(overloads, defining module) for a class's constructor: the ``__new__`` or
+    ``__init__`` of the first class in typeshed's MRO that declares either (its
+    ``__new__`` when it declares both).  ``([], module)`` when none does."""
+    for name_info, found_module in class_chain(class_name, module):
+        children = name_info.child_nodes or {}
+        for method in ("__new__", "__init__"):
+            defs = funcdefs(children.get(method), found_module)
+            if defs:
+                return (defs, found_module)
+    return ([], module)
+
+
 def qualname_funcdefs(
     module: str, path: Sequence[str]
 ) -> Tuple[List[FunctionDef], str]:

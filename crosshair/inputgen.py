@@ -29,6 +29,7 @@ import sys
 import types
 import typing
 from collections.abc import Callable as ABCCallable
+from collections.abc import Iterator as ABCIterator
 from collections.abc import Sized
 from dataclasses import dataclass, replace
 from typing import (
@@ -53,6 +54,7 @@ from hypothesis import strategies as st
 from crosshair.auditwall import SideEffectDetected, enabled_auditwall
 from crosshair.behavior_compare import CallSpec
 from crosshair.typeshed_lookup import (
+    constructor_funcdefs,
     method_funcdefs,
     module_funcdefs,
     params,
@@ -1744,7 +1746,6 @@ def _resolve_arg(
 # bind, so binds={} -- bare type params fall back via _NAME_MAP).
 # ---------------------------------------------------------------------------
 _MODULE_FUNCS: Dict[str, Dict[str, List[Any]]] = {}
-_ITERATOR_CONSTRUCTORS = {("builtins", "filter"): "bool"}
 
 
 def _module_funcs(module: str) -> Dict[str, List[Any]]:
@@ -1755,15 +1756,22 @@ def _module_funcs(module: str) -> Dict[str, List[Any]]:
 
 
 @functools.lru_cache(maxsize=None)
+def is_iterator_class(module: str, name: str) -> bool:
+    """Whether ``module.name`` is a class whose instances are iterators."""
+    try:
+        obj = getattr(importlib.import_module(module), name, None)
+    except Exception:
+        return False
+    return isinstance(obj, type) and issubclass(obj, ABCIterator)
+
+
+@functools.lru_cache(maxsize=None)
 def _func_candidate_sigs(module: str, func: str) -> List[Shape]:
-    """The call shapes of module.func, one per distinct call form (see :func:`_shapes`)."""
-    if (predicate := _ITERATOR_CONSTRUCTORS.get((module, func))) is not None:
-        overloads, defining_module = method_funcdefs(func, "__new__", module)
-        return [
-            shape
-            for shape in _shapes(overloads, {}, defining_module, True)
-            if any(source == predicate for _, _, source in shape.identity)
-        ]
+    """The call shapes of module.func, one per distinct call form (see :func:`_shapes`).
+    An iterator class contributes its constructor's shapes."""
+    if is_iterator_class(module, func):
+        overloads, defining_module = constructor_funcdefs(func, module)
+        return _shapes(overloads, {}, defining_module, True)
     binds = (
         {"object": "object", "Any": "object"} if (module, func) in KIND_TESTS else {}
     )
@@ -2057,13 +2065,14 @@ def op_call(
 
 
 def func_expr(module: str, name: str, callee: str, args: Sequence[Arg]) -> str:
-    """Render a call, materializing the result of a measured iterator constructor."""
+    """Render a call to ``module.name`` as ``callee``, consuming an iterator class's
+    instance into a list."""
     expr = f"{callee}({render_args(args)})"
-    return f"list({expr})" if (module, name) in _ITERATOR_CONSTRUCTORS else expr
+    return f"list({expr})" if is_iterator_class(module, name) else expr
 
 
 def func_call(module: str, name: str, shape: int = 0) -> Optional[CallSpec]:
-    """Call spec for a module-level function or measured iterator constructor.
+    """Call spec for a module-level function or iterator class constructor.
     ``shape`` selects which call form to drive."""
     fn = getattr(importlib.import_module(module), name, None)
     if fn is None:
@@ -2086,24 +2095,25 @@ def func_call(module: str, name: str, shape: int = 0) -> Optional[CallSpec]:
 
 
 def func_surface(module: str) -> List[str]:
-    """Public, typeshed-known functions and selected iterator constructors."""
+    """Public, typeshed-known functions and iterator classes of ``module``.  Other
+    classes belong to the type surface."""
     try:
         mod = importlib.import_module(module)
     except Exception:
         return []
-    names = set(_module_funcs(module))
-    names.update(name for owner, name in _ITERATOR_CONSTRUCTORS if owner == module)
-    out = []
-    for name in sorted(names):
-        if name.startswith("_"):
-            continue
-        obj = getattr(mod, name, None)
-        if not callable(obj):
-            continue
-        if isinstance(obj, type) and (module, name) not in _ITERATOR_CONSTRUCTORS:
-            continue
-        out.append(name)
-    return out
+    funcs = [
+        name
+        for name in _module_funcs(module)
+        if not name.startswith("_")
+        and callable(obj := getattr(mod, name, None))
+        and not isinstance(obj, type)
+    ]
+    iterator_classes = [
+        typ.__name__
+        for typ in _module_classes(module)
+        if is_iterator_class(module, typ.__name__)
+    ]
+    return sorted(funcs + iterator_classes)
 
 
 @dataclass
@@ -2425,6 +2435,7 @@ SIDE_EFFECT_OVERRIDES: Dict[str, str] = {
     "asyncio.gather": "creates an event loop (opens a socket pair)",
     "logging.basicConfig": "opens a log file (I/O)",
     "tempfile.TemporaryFile": "creates a temporary file (I/O)",
+    "tempfile.SpooledTemporaryFile": "creates a temporary file (I/O)",
     "cProfile.runctx": "writes profile stats to a file (I/O)",
     "profile.runctx": "writes profile stats to a file (I/O)",
     "shutil.copy": "filesystem I/O",
@@ -2733,6 +2744,11 @@ PROBE_HAZARD_OVERRIDES: Dict[str, str] = {
     "gzip.open": "opens a file (blocks the probe)",
     "bz2.open": "opens a file (blocks the probe)",
     "lzma.open": "opens a file (blocks the probe)",
+    "gzip.GzipFile": "opens a file (blocks the probe)",
+    "bz2.BZ2File": "opens a file (blocks the probe)",
+    "fileinput.FileInput": "opens files or reads stdin (blocks the probe)",
+    "itertools.cycle": "an endless iterator (consuming it never ends)",
+    "itertools.repeat": "an endless iterator (consuming it never ends)",
     "codecs.open": "opens a file (blocks the probe)",
     "tokenize.open": "opens a file (blocks the probe)",
     "mimetypes.read_mime_types": "opens a file (blocks the probe)",
@@ -3426,7 +3442,7 @@ def catalog(*, probe: Any = False) -> Iterator[Operation]:
     :func:`catalog_modules` (``builtins`` included, no special case): each module
     contributes its public classes' methods (:func:`_module_classes`, which yields
     the builtin value types int/str/list/... alongside range/slice/exceptions/...)
-    and its module-level functions and selected iterator constructors
+    and its module-level functions and iterator class constructors
     (:func:`func_surface`).
 
     ``probe`` selects the LIVE side-effect probe per drivable op (static
