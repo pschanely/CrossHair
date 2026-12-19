@@ -1744,6 +1744,7 @@ def _resolve_arg(
 # bind, so binds={} -- bare type params fall back via _NAME_MAP).
 # ---------------------------------------------------------------------------
 _MODULE_FUNCS: Dict[str, Dict[str, List[Any]]] = {}
+_ITERATOR_CONSTRUCTORS = {("builtins", "filter"): "bool"}
 
 
 def _module_funcs(module: str) -> Dict[str, List[Any]]:
@@ -1756,6 +1757,13 @@ def _module_funcs(module: str) -> Dict[str, List[Any]]:
 @functools.lru_cache(maxsize=None)
 def _func_candidate_sigs(module: str, func: str) -> List[Shape]:
     """The call shapes of module.func, one per distinct call form (see :func:`_shapes`)."""
+    if (predicate := _ITERATOR_CONSTRUCTORS.get((module, func))) is not None:
+        overloads, defining_module = method_funcdefs(func, "__new__", module)
+        return [
+            shape
+            for shape in _shapes(overloads, {}, defining_module, True)
+            if any(source == predicate for _, _, source in shape.identity)
+        ]
     binds = (
         {"object": "object", "Any": "object"} if (module, func) in KIND_TESTS else {}
     )
@@ -2048,9 +2056,15 @@ def op_call(
     )
 
 
+def func_expr(module: str, name: str, callee: str, args: Sequence[Arg]) -> str:
+    """Render a call, materializing the result of a measured iterator constructor."""
+    expr = f"{callee}({render_args(args)})"
+    return f"list({expr})" if (module, name) in _ITERATOR_CONSTRUCTORS else expr
+
+
 def func_call(module: str, name: str, shape: int = 0) -> Optional[CallSpec]:
-    """Call spec for a module-level free function, or None if not drivable.
-    ``shape`` indexes the function's call shapes to select which one to drive."""
+    """Call spec for a module-level function or measured iterator constructor.
+    ``shape`` selects which call form to drive."""
     fn = getattr(importlib.import_module(module), name, None)
     if fn is None:
         return None
@@ -2063,7 +2077,7 @@ def func_call(module: str, name: str, shape: int = 0) -> Optional[CallSpec]:
         return None
     return CallSpec(
         fn=fn,
-        expr=f"_fn({render_args(call_shape.variants[0])})",
+        expr=func_expr(module, name, "_fn", call_shape.variants[0]),
         arg_names=tuple(argnames),
         eval_globals={"_fn": fn},
         shape=shape,
@@ -2072,19 +2086,21 @@ def func_call(module: str, name: str, shape: int = 0) -> Optional[CallSpec]:
 
 
 def func_surface(module: str) -> List[str]:
-    """Public free-function names of ``module`` that the catalog targets:
-    typeshed-known, public, present + callable at runtime, and not a type (type
-    constructors belong to the type surface, not here)."""
+    """Public, typeshed-known functions and selected iterator constructors."""
     try:
         mod = importlib.import_module(module)
     except Exception:
         return []
+    names = set(_module_funcs(module))
+    names.update(name for owner, name in _ITERATOR_CONSTRUCTORS if owner == module)
     out = []
-    for name in sorted(_module_funcs(module)):
+    for name in sorted(names):
         if name.startswith("_"):
             continue
         obj = getattr(mod, name, None)
-        if obj is None or not callable(obj) or isinstance(obj, type):
+        if not callable(obj):
+            continue
+        if isinstance(obj, type) and (module, name) not in _ITERATOR_CONSTRUCTORS:
             continue
         out.append(name)
     return out
@@ -3410,7 +3426,8 @@ def catalog(*, probe: Any = False) -> Iterator[Operation]:
     :func:`catalog_modules` (``builtins`` included, no special case): each module
     contributes its public classes' methods (:func:`_module_classes`, which yields
     the builtin value types int/str/list/... alongside range/slice/exceptions/...)
-    and its module-level free functions (:func:`func_surface`).
+    and its module-level functions and selected iterator constructors
+    (:func:`func_surface`).
 
     ``probe`` selects the LIVE side-effect probe per drivable op (static
     classification -- skip / out_of_scope / hardcoded hazard -- always applies):

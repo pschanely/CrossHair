@@ -117,6 +117,12 @@ def test_support_measurement_keeps_the_callable_pool():
     assert "builtins.sorted(iterable, key=lambda value: -value)" in key_exprs
 
 
+def test_filter_measurement_consumes_the_iterator():
+    [(params, expr)] = _func_candidates("builtins", "filter")
+    assert [name for name, _, _ in params] == ["iterable"]
+    assert expr == "list(builtins.filter(bool, iterable))"
+
+
 def test_synth_candidates_place_keyword_arguments_after_positional_ones():
     for _params, expr, _header in _synth_candidates(
         argparse.ArgumentParser, "add_argument_group", "argparse"

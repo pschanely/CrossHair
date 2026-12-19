@@ -86,11 +86,11 @@ from crosshair.inputgen import (  # shared surface + valid-input generation
     call_expr,
     catalog,
     func_call,
+    func_expr,
     inputs_for,
     is_deterministic,
     op_call,
     receiver_name,
-    render_args,
     surface,
     tuple_strategy,
 )
@@ -616,7 +616,7 @@ def _func_candidates(module: str, func: str) -> List[Tuple[Any, str]]:
     ``params`` as in :func:`_synth_candidates` (no receiver)."""
     cands = []
     for shape in _func_candidate_sigs(module, func):
-        expr = f"{module}.{func}({render_args(shape.variants[0])})"
+        expr = func_expr(module, func, f"{module}.{func}", shape.variants[0])
         for params in _variant_params(shape, module, func):
             cands.append((params, expr))
     return cands
