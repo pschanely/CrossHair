@@ -1,0 +1,3 @@
+* Fixed the Bash example for ``diffbehavior`` to preserve the comparison's
+  exit status and return control to the shell if worktree setup fails.
+  (`see #724 <https://github.com/pschanely/CrossHair/issues/724>`__)
