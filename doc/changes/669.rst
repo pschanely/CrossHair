@@ -1,0 +1,5 @@
+* Fixed encoding symbolic strings that contain lone surrogates as UTF-8: this now
+  raises ``UnicodeEncodeError`` or calls the error handler, as CPython does.
+  Encoding errors for UTF-8, ASCII, and Latin-1 now have the same positions,
+  reason, and codec name as in CPython.
+  (`see #669 <https://github.com/pschanely/CrossHair/issues/669>`__)

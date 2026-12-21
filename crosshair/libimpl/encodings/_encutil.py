@@ -51,6 +51,7 @@ class _UnicodeDecodeError(UnicodeDecodeError):
 
 class StemEncoder:
     encoding_name: str
+    error_encoding_name: Optional[str] = None
 
     @classmethod
     def _encode_chunk(
@@ -65,6 +66,19 @@ class StemEncoder:
         raise NotImplementedError
 
     @classmethod
+    def _encode_error(
+        cls, string: str, start: int, err: ChunkError
+    ) -> UnicodeEncodeError:
+        """Describe the run of unencodable characters that begins at `start`."""
+        string = realize(string)  # TODO: avoid realization here.
+        # (which possibly requires implementing the error handlers in python)
+        end = start + 1
+        while end < len(string) and cls._encode_chunk(string[end], 0)[2] is not None:
+            end += 1
+        name = cls.error_encoding_name or cls.encoding_name
+        return UnicodeEncodeError(name, string, start, end, err.reason())
+
+    @classmethod
     def encode(
         cls, input: str, errors: str = "strict"
     ) -> Tuple[Union[bytes, SymbolicBytes], int]:
@@ -77,11 +91,7 @@ class StemEncoder:
             out, idx, err = cls._encode_chunk(input, idx)
             parts.append(out)  # type: ignore
             if err is not None:
-                realized_input = realize(input)  # TODO: avoid realization here.
-                # (which possibly requires implementing the error handlers in python)
-                exc = UnicodeEncodeError(
-                    cls.encoding_name, realized_input, idx, idx + 1, err.reason()
-                )
+                exc = cls._encode_error(input, idx, err)
                 replacement, idx = codecs.lookup_error(errors)(exc)
                 if isinstance(replacement, str):
                     replacement = codecs.encode(replacement, cls.encoding_name)
@@ -142,7 +152,7 @@ def _getregentry(stem_encoder: Type[StemEncoder]):
                 return (out, idx)
             if isinstance(err, UnexpectedEndError) or not final:
                 return (out, idx)
-            exc = UnicodeEncodeError(enc_name, input, idx, idx + 1, err.reason())
+            exc = stem_encoder._encode_error(input, idx, err)
             replacement, idx = codecs.lookup_error(errors)(exc)
             if isinstance(replacement, str):
                 replacement = codecs.encode(replacement, enc_name)

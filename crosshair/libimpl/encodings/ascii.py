@@ -20,7 +20,7 @@ class AsciiStemEncoder(StemEncoder):
                 return (
                     SymbolicBytes(byte_ints),
                     idx,
-                    MidChunkError("ordinal not in range"),
+                    MidChunkError("ordinal not in range(128)"),
                 )
             else:
                 byte_ints.append(cp)
@@ -34,7 +34,7 @@ class AsciiStemEncoder(StemEncoder):
         for idx in range(start, len(byts)):
             cp = byts[idx]
             if cp >= 0x80:
-                return ("".join(chars), idx, MidChunkError("ordinal not in range"))
+                return ("".join(chars), idx, MidChunkError("ordinal not in range(128)"))
             else:
                 chars.append(chr(cp))
         return ("".join(chars), len(byts), None)  # type: ignore

@@ -11,6 +11,7 @@ from crosshair.libimpl.encodings._encutil import (
 
 
 def _encode_codepoint(codepoint: int) -> Tuple[int, ...]:
+    """Return the UTF-8 bytes for a codepoint, or no bytes for a surrogate."""
     if codepoint <= 0b01111111:
         return (codepoint,)
     elif codepoint <= 0b111_11111111:
@@ -19,6 +20,8 @@ def _encode_codepoint(codepoint: int) -> Tuple[int, ...]:
             (0b10000000 + (codepoint & 0b00111111)),
         )
     elif codepoint <= 0b11111111_11111111:
+        if (codepoint >= 0xD800) & (codepoint <= 0xDFFF):
+            return ()
         return (
             (0b11100000 + ((codepoint >> 12) & 0b00001111)),
             (0b10000000 + ((codepoint >> 6) & 0b00111111)),
@@ -41,8 +44,15 @@ class Utf8StemEncoder(StemEncoder):
         cls, string: str, start: int
     ) -> Tuple[Union[bytes, SymbolicBytes], int, Optional[ChunkError]]:
         byte_ints: List[int] = []
-        for ch in string[start:]:
-            byte_ints.extend(_encode_codepoint(ord(ch)))
+        for idx, ch in enumerate(string[start:], start):
+            encoded = _encode_codepoint(ord(ch))
+            if not encoded:
+                return (
+                    SymbolicBytes(byte_ints),
+                    idx,
+                    MidChunkError("surrogates not allowed"),
+                )
+            byte_ints.extend(encoded)
         return (SymbolicBytes(byte_ints), len(string), None)
 
     @classmethod
