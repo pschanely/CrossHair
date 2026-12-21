@@ -23,6 +23,38 @@ def test_encode_utf8_literal(space):
         assert codecs.encode("Â", "utf-8") == b"\xc3\x82"
 
 
+@pytest.mark.parametrize(
+    "encoding,string",
+    [
+        ("utf-8", "a\ud800\udfffb"),
+        ("ascii", "a\x80\ud800b"),
+        ("latin-1", "a\u0100\ud800b"),
+    ],
+)
+def test_encode_error_matches_cpython(space, encoding, string):
+    with pytest.raises(UnicodeEncodeError) as expected:
+        codecs.encode(string, encoding)
+    with ResumedTracing():
+        with pytest.raises(UnicodeEncodeError) as actual:
+            codecs.encode(string, encoding)
+    assert actual.value.args == expected.value.args
+
+
+def test_encode_utf8_symbolic_surrogate(space):
+    cp = SymbolicInt("cp")
+    with ResumedTracing():
+        space.add(cp >= 0xD800)
+        space.add(cp <= 0xDFFF)
+        with pytest.raises(UnicodeEncodeError):
+            codecs.encode(chr(cp), "utf-8")
+
+
+def test_encode_utf8_surrogateescape(space):
+    with ResumedTracing():
+        encoded = codecs.encode("a\udcffb", "utf-8", "surrogateescape")
+        assert encoded == b"a\xffb"
+
+
 def test_encode_utf8_symbolic_char(space):
     cp = SymbolicInt("cp")
     with ResumedTracing():

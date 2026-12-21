@@ -7,6 +7,7 @@ from crosshair.libimpl.encodings._encutil import ChunkError, MidChunkError, Stem
 
 class Latin1StemEncoder(StemEncoder):
     encoding_name = "iso8859-1"
+    error_encoding_name = "latin-1"
 
     @classmethod
     def _encode_chunk(
@@ -22,7 +23,7 @@ class Latin1StemEncoder(StemEncoder):
                 return (
                     SymbolicBytes(byte_ints),
                     idx,
-                    MidChunkError("bytes must be in range(0, 256)"),
+                    MidChunkError("ordinal not in range(256)"),
                 )
         return (SymbolicBytes(byte_ints), len(string), None)
 
