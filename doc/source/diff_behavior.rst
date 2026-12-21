@@ -139,8 +139,8 @@ For example, you might put this function in your ``~/.bashrc`` file:
     diffbehavior() {
         local result=0
         git worktree add --detach _clean || return 2
-        crosshair diffbehavior "$1" "_clean.$1" || result=$?
-        git worktree remove _clean || return 2
+        crosshair diffbehavior "$1" "_clean.$1" "${@:2}" || result=$?
+        git worktree remove --force _clean || return 2
         return "$result"
     }
 
