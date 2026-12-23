@@ -649,25 +649,22 @@ def _internal_match_patterns(
             return None
         with ResumedTracing():
             remaining_len = len(string) - offset
-        ends_string = space.smt_fork(
-            smt.le(SymbolicInt._coerce_to_smt_sort(remaining_len), smt.int_val(0))
-        )
+        smt_remaining_len = SymbolicInt._coerce_to_smt_sort(remaining_len)
+        ends_string = space.smt_fork(smt.le(smt_remaining_len, smt.int_val(0)))
         if arg in (AT_END, AT_END_STRING):
             if ends_string:
                 return continue_matching(_MatchPart([(offset, offset)]), captures)
-            if arg is AT_END:
-                with ResumedTracing():
-                    next_char = ord(string[offset])
-                if re.MULTILINE & flags:
-                    return fork_on(_is_newline(next_char), 0)
-                trailing_newline = smt.and_(
-                    smt.eq(
-                        SymbolicInt._coerce_to_smt_sort(remaining_len), smt.int_val(1)
-                    ),
-                    _is_newline(next_char),
-                )
-                return fork_on(trailing_newline, 0)
-            return None
+            if arg is AT_END_STRING:
+                return None
+            multiline = bool(re.MULTILINE & flags)
+            if not multiline and isinstance(remaining_len, int) and remaining_len != 1:
+                return None
+            with ResumedTracing():
+                next_char = ord(string[offset])
+            at_end = _is_newline(next_char)
+            if not multiline:
+                at_end = smt.and_(smt.eq(smt_remaining_len, smt.int_val(1)), at_end)
+            return fork_on(at_end, 0)
         elif arg in (AT_BOUNDARY, AT_NON_BOUNDARY):
             if ends_string or offset == 0:
                 if arg == AT_BOUNDARY:
