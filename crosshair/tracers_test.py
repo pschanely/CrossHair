@@ -294,8 +294,7 @@ def test_only_traced_code_gets_local_events():
             helper(1)
             assert _local_events_for(helper) == 0
         helper(1)
-        events = sys.monitoring.events
-        assert _local_events_for(helper) == events.INSTRUCTION | events.JUMP
+        assert _local_events_for(helper) == sys.monitoring.events.INSTRUCTION
 
 
 @needs_sys_monitoring

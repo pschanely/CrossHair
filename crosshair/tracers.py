@@ -320,7 +320,6 @@ class CompositeTracer:
             monitoring.register_callback(
                 tool_id, events.INSTRUCTION, ctracer.instruction_monitor
             )
-            monitoring.register_callback(tool_id, events.JUMP, ctracer.jump_monitor)
             if self.uses_local_instruction_events():
                 monitoring.register_callback(
                     tool_id, events.PY_START, ctracer.frame_start_monitor
@@ -336,7 +335,7 @@ class CompositeTracer:
                 )
                 ctracer.set_monitoring_tool(tool_id)
             else:
-                monitoring.set_events(tool_id, events.INSTRUCTION | events.JUMP)
+                monitoring.set_events(tool_id, events.INSTRUCTION)
                 ctracer.set_monitoring_tool(-1)
             monitoring.restart_events()
             ctracer.start()
@@ -353,7 +352,6 @@ class CompositeTracer:
             monitoring.set_events(tool_id, 0)
             for event in (
                 events.INSTRUCTION,
-                events.JUMP,
                 events.PY_START,
                 events.PY_RESUME,
                 events.PY_THROW,

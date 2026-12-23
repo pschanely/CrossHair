@@ -84,10 +84,9 @@ typedef struct CTracer {
     int thread_id;
     int monitoring_tool_id;
     PyObject *set_local_events;
-    int local_events;
+    int instruction_event;
     PyObject *deadline_check;
     int deadline_check_countdown;
-    BOOL deadline_check_due;
 } CTracer;
 
 extern PyTypeObject CTracerType;

@@ -146,10 +146,9 @@ CTracer_init(CTracer *self, PyObject *args_unused, PyObject *kwds_unused)
     self->trace_all_opcodes = FALSE;
     self->monitoring_tool_id = -1;
     self->set_local_events = NULL;
-    self->local_events = 0;
+    self->instruction_event = 0;
     self->deadline_check = NULL;
     self->deadline_check_countdown = CH_DEADLINE_CHECK_INTERVAL;
-    self->deadline_check_due = FALSE;
     return RET_OK;
 }
 
@@ -418,27 +417,14 @@ static void repr_print(PyObject *obj) {
     Py_XDECREF(str);
 }
 
-static int
-CTracer_run_deadline_check(CTracer *self)
-{
-    self->deadline_check_due = FALSE;
-    self->deadline_check_countdown = CH_DEADLINE_CHECK_INTERVAL;
-    PyObject* result = PyObject_CallObject(self->deadline_check, NULL);
-    if (result == NULL) {
-        Py_CLEAR(self->deadline_check);
-        return RET_ERROR;
-    }
-    Py_DECREF(result);
-    return RET_OK;
-}
-
-#if PY_VERSION_HEX < 0x030C0000
 // Whether the instruction at `lasti` can jump backward.
 static BOOL
 is_loop_back_edge(const unsigned char *code_bytes, int lasti)
 {
     int opcode = code_bytes[lasti];
-#if PY_VERSION_HEX >= 0x030B0000
+#if PY_VERSION_HEX >= 0x030C0000
+    return opcode == JUMP_BACKWARD;
+#elif PY_VERSION_HEX >= 0x030B0000
     return (opcode == JUMP_BACKWARD ||
             opcode == POP_JUMP_BACKWARD_IF_FALSE ||
             opcode == POP_JUMP_BACKWARD_IF_TRUE ||
@@ -460,31 +446,33 @@ is_loop_back_edge(const unsigned char *code_bytes, int lasti)
     return target <= lasti;
 #endif
 }
-#endif
 
 static int
 CTracer_handle_opcode(CTracer *self, PyCodeObject* pCode, int lasti)
 {
+    PyObject* code_bytes_object = PyCode_GetCode(pCode);
+    unsigned char * code_bytes = (unsigned char *)PyBytes_AS_STRING(code_bytes_object);
+    BOOL at_loop_back_edge = is_loop_back_edge(code_bytes, lasti);
 
 #if CH_STACK_COMPUTATION
-if (!self->trace_all_opcodes) {
-    int64_t *stacks = _ch_get_stacks(pCode);
-    uint8_t at_enabled_position = stacks[lasti / 2] & 1;
-    if (!at_enabled_position) {
-        return RET_DISABLE_TRACING;
+    if (!self->trace_all_opcodes && !at_loop_back_edge) {
+        int64_t *stacks = _ch_get_stacks(pCode);
+        uint8_t at_enabled_position = stacks[lasti / 2] & 1;
+        if (!at_enabled_position) {
+            Py_DECREF(code_bytes_object);
+            return RET_DISABLE_TRACING;
+        }
     }
-}
 #elif PY_VERSION_HEX >= 0x030E0000
 // Python 3.14+
-    if (!self->trace_all_opcodes) {
-        PyBytesObject *code_bytes = (PyBytesObject *)PyCode_GetCode(pCode);
-        int opcode = code_bytes->ob_sval[lasti];
+    if (!self->trace_all_opcodes && !at_loop_back_edge) {
+        int opcode = code_bytes[lasti];
         int last_opcode = 255;
         uint8_t at_enabled_position = _ch_TRACABLE_INSTRUCTIONS[opcode];
         uint8_t last_instr_enabled = 0;
         if (lasti > 1) {
             // TODO: This seems wrong; it doesn't account for extended args or cache entries;
-            last_opcode = code_bytes->ob_sval[lasti - 2];
+            last_opcode = code_bytes[lasti - 2];
             last_instr_enabled = _ch_TRACABLE_INSTRUCTIONS[last_opcode];
         }
         // printf("lasti: %d, func: %s, opcode: %s, last opcode (%s) enabled: %d -> %d\n",  lasti,
@@ -496,6 +484,7 @@ if (!self->trace_all_opcodes) {
         //     );
 
         if ((!last_instr_enabled) && (!at_enabled_position)) {
+            Py_DECREF(code_bytes_object);
             return RET_DISABLE_TRACING;
         }
     }
@@ -504,8 +493,6 @@ if (!self->trace_all_opcodes) {
     int ret = RET_OK;
 
     PyFrameObject* frame = PyEval_GetFrame();
-    PyObject* code_bytes_object = PyCode_GetCode(pCode);
-    unsigned char * code_bytes = (unsigned char *)PyBytes_AS_STRING(code_bytes_object);
 
     self->handling = TRUE;
 
@@ -575,19 +562,21 @@ if (!self->trace_all_opcodes) {
         }
     }
 
-    if (self->deadline_check != NULL && !self->deadline_check_due
-            && --self->deadline_check_countdown <= 0) {
-        self->deadline_check_due = TRUE;
+    if (self->deadline_check_countdown > 0) {
+        self->deadline_check_countdown--;
     }
-#if PY_VERSION_HEX < 0x030C0000
-    if (self->deadline_check_due && is_loop_back_edge(code_bytes, lasti)) {
-        if (CTracer_run_deadline_check(self) == RET_ERROR) {
+    if (self->deadline_check != NULL && self->deadline_check_countdown == 0
+            && at_loop_back_edge) {
+        self->deadline_check_countdown = CH_DEADLINE_CHECK_INTERVAL;
+        PyObject* result = PyObject_CallObject(self->deadline_check, NULL);
+        if (result == NULL) {
+            Py_CLEAR(self->deadline_check);
             self->handling = FALSE;
             Py_XDECREF(code_bytes_object);
             return RET_ERROR;
         }
+        Py_DECREF(result);
     }
-#endif
 
     int opcode = code_bytes[lasti];
 
@@ -843,7 +832,7 @@ CTracer_enable_code_events(CTracer *self, PyCodeObject *code)
     }
     PyObject *result = PyObject_CallFunction(
         self->set_local_events, "iOi",
-        self->monitoring_tool_id, (PyObject*)code, self->local_events);
+        self->monitoring_tool_id, (PyObject*)code, self->instruction_event);
     if (result == NULL) {
         return -1;
     }
@@ -979,24 +968,19 @@ CTracer_set_monitoring_tool(CTracer *self, PyObject *args)
             return NULL;
         }
         PyObject* instruction = PyObject_GetAttrString(events, "INSTRUCTION");
-        PyObject* jump = PyObject_GetAttrString(events, "JUMP");
         Py_DECREF(events);
-        if (instruction == NULL || jump == NULL) {
-            Py_XDECREF(instruction);
-            Py_XDECREF(jump);
+        if (instruction == NULL) {
             Py_DECREF(set_local_events);
             return NULL;
         }
         int instruction_event = (int)PyLong_AsLong(instruction);
-        int jump_event = (int)PyLong_AsLong(jump);
         Py_DECREF(instruction);
-        Py_DECREF(jump);
-        if (PyErr_Occurred()) {
+        if (instruction_event == -1 && PyErr_Occurred()) {
             Py_DECREF(set_local_events);
             return NULL;
         }
         Py_XSETREF(self->set_local_events, set_local_events);
-        self->local_events = instruction_event | jump_event;
+        self->instruction_event = instruction_event;
     }
     self->monitoring_tool_id = tool_id;
     Py_RETURN_NONE;
@@ -1042,29 +1026,6 @@ static PyObject *
 CTracer_frame_throw_monitor(CTracer *self, PyObject *args)
 {
     return CTracer_frame_start_monitor_internal(self, args, FALSE);
-}
-
-static PyObject *
-CTracer_jump_monitor(CTracer *self, PyObject *args)
-{
-    PyObject *code;
-    int offset, destination;
-    if (!PyArg_ParseTuple(args, "Oii", &code, &offset, &destination)) {
-        return NULL;
-    }
-    if (destination >= offset) {
-        return ch_monitoring_disable();
-    }
-    if (!self->deadline_check_due || !self->enabled || self->handling) {
-        Py_RETURN_NONE;
-    }
-    if (PyThreadState_GetID(PyThreadState_Get()) != self->thread_id) {
-        Py_RETURN_NONE;
-    }
-    if (CTracer_run_deadline_check(self) == RET_ERROR) {
-        return NULL;
-    }
-    Py_RETURN_NONE;
 }
 #endif
 
@@ -1121,7 +1082,6 @@ CTracer_set_deadline_check(CTracer *self, PyObject *args)
     Py_XINCREF(check);
     Py_XSETREF(self->deadline_check, check);
     self->deadline_check_countdown = CH_DEADLINE_CHECK_INTERVAL;
-    self->deadline_check_due = FALSE;
     Py_RETURN_NONE;
 }
 
@@ -1160,11 +1120,8 @@ CTracer_methods[] = {
     {"frame_throw_monitor", (PyCFunction) CTracer_frame_throw_monitor, METH_VARARGS,
             PyDoc_STR("Callback for sys.monitoring PY_THROW events") },
 
-    {"jump_monitor", (PyCFunction) CTracer_jump_monitor, METH_VARARGS,
-            PyDoc_STR("Callback for sys.monitoring JUMP events") },
-
     {"set_monitoring_tool", (PyCFunction) CTracer_set_monitoring_tool, METH_VARARGS,
-            PyDoc_STR("Set the sys.monitoring tool id used for local instruction and jump events (-1 for none)") },
+            PyDoc_STR("Set the sys.monitoring tool id used for local instruction events (-1 for none)") },
 #endif
 
     { "enabled", (PyCFunction) CTracer_enabled, METH_VARARGS,
