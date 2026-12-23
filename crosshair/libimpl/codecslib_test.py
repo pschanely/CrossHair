@@ -1,10 +1,9 @@
 import codecs
 import io
-import sys
 
 import pytest
 
-from crosshair.core import proxy_for_type
+from crosshair.core import deep_realize, proxy_for_type
 from crosshair.core_and_libs import ResumedTracing, standalone_statespace
 from crosshair.libimpl.builtinslib import LazyIntSymbolicStr, SymbolicBytes, SymbolicInt
 from crosshair.options import AnalysisOptionSet
@@ -23,21 +22,117 @@ def test_encode_utf8_literal(space):
         assert codecs.encode("Â", "utf-8") == b"\xc3\x82"
 
 
+def _replace_with_surrogate(exc):
+    return ("\ud800", exc.end)
+
+
+codecs.register_error("crosshair_test_surrogate", _replace_with_surrogate)
+
+_ERROR_HANDLERS = [
+    "strict",
+    "ignore",
+    "replace",
+    "backslashreplace",
+    "surrogateescape",
+    "surrogatepass",
+    "crosshair_test_surrogate",
+]
+_ENCODINGS = ["utf-8", "ascii", "latin-1"]
+
+
+def _outcome(fn, *args):
+    try:
+        return fn(*args)
+    except UnicodeError as exc:
+        return (type(exc), exc.args)
+
+
+def _encode_incrementally(chunks, encoding, errors):
+    encoder = codecs.getincrementalencoder(encoding)(errors)
+    return [encoder.encode(c, i == len(chunks)) for i, c in enumerate(chunks, 1)]
+
+
+def _decode_incrementally(chunks, encoding, errors):
+    decoder = codecs.getincrementaldecoder(encoding)(errors)
+    return [decoder.decode(c, i == len(chunks)) for i, c in enumerate(chunks, 1)]
+
+
+class _Sink:
+    def __init__(self):
+        self.written = []
+
+    def write(self, data):
+        self.written.append(data)
+
+
+def _write_stream(chunks, encoding, errors):
+    sink = _Sink()
+    writer = codecs.getwriter(encoding)(sink, errors)
+    for chunk in chunks:
+        writer.write(chunk)
+    return sink.written
+
+
+def _read_stream(chunks, encoding, errors):
+    return codecs.getreader(encoding)(io.BytesIO(b"".join(chunks)), errors).read()
+
+
+@pytest.mark.parametrize("errors", _ERROR_HANDLERS)
+@pytest.mark.parametrize("encoding", _ENCODINGS)
 @pytest.mark.parametrize(
-    "encoding,string",
+    "chunks",
     [
-        ("utf-8", "a\ud800\udfffb"),
-        ("ascii", "a\x80\ud800b"),
-        ("latin-1", "a\u0100\ud800b"),
+        ["abc", "é€😀"],
+        ["a\ud800\udfffb", "zz"],
+        ["a\x80\ud800b"],
+        ["a\u0100\ud800b"],
+        ["a\udcff\x80b"],
+        ["a\udcff\ud800b"],
+        ["a", "\udcff"],
     ],
 )
-def test_encode_error_matches_cpython(space, encoding, string):
-    with pytest.raises(UnicodeEncodeError) as expected:
-        codecs.encode(string, encoding)
-    with ResumedTracing():
-        with pytest.raises(UnicodeEncodeError) as actual:
-            codecs.encode(string, encoding)
-    assert actual.value.args == expected.value.args
+def test_encode_matches_native(space, chunks, encoding, errors):
+    for fn, arg in [
+        (codecs.encode, "".join(chunks)),
+        (_encode_incrementally, chunks),
+        (_write_stream, chunks),
+    ]:
+        expected = _outcome(fn, arg, encoding, errors)
+        with ResumedTracing():
+            actual = _outcome(fn, arg, encoding, errors)
+        assert deep_realize(actual) == expected
+
+
+@pytest.mark.parametrize("errors", _ERROR_HANDLERS)
+@pytest.mark.parametrize("encoding", _ENCODINGS)
+@pytest.mark.parametrize(
+    "chunks",
+    [
+        [b"abc", b"\xc3\xa9\xe2\x82\xac\xf0\x9f\x98\x80"],
+        [b"ab\xe2\x82", b"\xacz"],
+        [b"a\xe2\x82"],
+        [b"\xe2\x82x"],
+        [b"abc\xffd", b"e"],
+        [b"\xed\xa0\x80"],
+        [b"\xed\xa0", b"\x80"],
+        [b"\xc0", b"\x80"],
+        [b"\xe0\x80", b"\x80"],
+        [b"\xf0\x80", b"\x80\x80"],
+        [b"\xf4\x90", b"\x80\x80"],
+        [b"\xf5", b"\x80\x80\x80"],
+        [b"\x80"],
+    ],
+)
+def test_decode_matches_native(space, chunks, encoding, errors):
+    for fn, arg in [
+        (codecs.decode, b"".join(chunks)),
+        (_decode_incrementally, chunks),
+        (_read_stream, chunks),
+    ]:
+        expected = _outcome(fn, arg, encoding, errors)
+        with ResumedTracing():
+            actual = _outcome(fn, arg, encoding, errors)
+        assert deep_realize(actual) == expected
 
 
 def test_encode_utf8_symbolic_surrogate(space):
@@ -47,12 +142,6 @@ def test_encode_utf8_symbolic_surrogate(space):
         space.add(cp <= 0xDFFF)
         with pytest.raises(UnicodeEncodeError):
             codecs.encode(chr(cp), "utf-8")
-
-
-def test_encode_utf8_surrogateescape(space):
-    with ResumedTracing():
-        encoded = codecs.encode("a\udcffb", "utf-8", "surrogateescape")
-        assert encoded == b"a\xffb"
 
 
 def test_encode_utf8_symbolic_char(space):
@@ -93,20 +182,17 @@ def test_unsupported_codec_streamwriter(space):
         codecs.getwriter("cp858")(io.BytesIO(buf)).write(s)
 
 
-@pytest.mark.xfail(reason="not yet implemented")
 def test_supported_codec_streamwriter(space):
     s = proxy_for_type(str, "s")
+    sink = _Sink()
     with ResumedTracing():
         space.add(len(s) == 1)
-        buf = bytearray()
-        codecs.getwriter("ascii")(io.BytesIO(buf)).write(s)
-        space.is_possible(buf[0] == ord("x"))
+        space.add(ord(s[0]) < 0x80)
+        codecs.getwriter("ascii")(sink).write(s)
+        assert space.is_possible(sink.written[0][0] == ord("x"))
+        assert space.is_possible(sink.written[0][0] != ord("x"))
 
 
-@pytest.mark.skipif(
-    sys.version_info >= (3, 13),
-    reason="Need to intercept UnicodeDecodeError.str in 3.13+",
-)
 def test_decode_e2e():
     def f(byts: bytes) -> str:
         """
