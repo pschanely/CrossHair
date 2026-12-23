@@ -5103,6 +5103,15 @@ def test_map() -> None:
     check_states(f, POST_FAIL)
 
 
+def test_map_forwards_keyword_arguments() -> None:
+    with standalone_statespace:
+        if sys.version_info >= (3, 14):
+            assert list(map(abs, [-1], strict=True)) == [1]
+        else:
+            with pytest.raises(TypeError):
+                map(abs, [-1], strict=True)  # type: ignore
+
+
 def test_max_fail() -> None:
     def f(ls: List[int]) -> int:
         """
