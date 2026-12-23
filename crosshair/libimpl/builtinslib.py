@@ -5736,10 +5736,10 @@ def _len(ls):
         raise TypeError(f"object of type '{name_of_type(type(ls))}' has no len()")
 
 
-def _map(fn, *iters):
+def _map(fn, *iters, **kw):
     # Wrap the `map` callback in a pure Python lambda.
     # This de-optimization ensures that the callback can be intercepted.
-    return map(lambda *a: fn(*a), *iters)
+    return map(lambda *a: fn(*a), *iters, **kw)
 
 
 def _memoryview(source):
