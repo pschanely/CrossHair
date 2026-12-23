@@ -137,10 +137,16 @@ For example, you might put this function in your ``~/.bashrc`` file:
 .. code-block:: bash
 
     diffbehavior() {
-        git worktree add --detach _clean || exit 1
-        crosshair diffbehavior "$1" "_clean.$@"
-        git worktree remove _clean
+        local result=0
+        git worktree add --detach _clean || return 2
+        crosshair diffbehavior "$1" "_clean.$1" "${@:2}" || result=$?
+        git worktree remove --force _clean || return 2
+        return "$result"
     }
+
+The function returns 0 if CrossHair found no differences, 1 if it found
+a difference, and 2 if analysis or worktree setup or cleanup failed.
+A zero exit status does not prove equivalence.
 
 Then, you can diff your uncommitted changes very easily:
 

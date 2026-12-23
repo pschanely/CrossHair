@@ -1,16 +1,12 @@
 import codecs
-from typing import List, Optional, Tuple, Union
+from typing import List, Optional, Tuple
 
 from crosshair.libimpl.builtinslib import SymbolicBytes
-from crosshair.libimpl.encodings._encutil import (
-    ChunkError,
-    MidChunkError,
-    StemEncoder,
-    UnexpectedEndError,
-)
+from crosshair.libimpl.encodings._encutil import Buffer, StemEncoder
 
 
-def _encode_codepoint(codepoint: int) -> Tuple[int, ...]:
+def _encode_codepoint(codepoint: int) -> Optional[Tuple[int, ...]]:
+    """Return the UTF-8 bytes for a codepoint, or None for a surrogate."""
     if codepoint <= 0b01111111:
         return (codepoint,)
     elif codepoint <= 0b111_11111111:
@@ -19,6 +15,8 @@ def _encode_codepoint(codepoint: int) -> Tuple[int, ...]:
             (0b10000000 + (codepoint & 0b00111111)),
         )
     elif codepoint <= 0b11111111_11111111:
+        if (codepoint >= 0xD800) & (codepoint <= 0xDFFF):
+            return None
         return (
             (0b11100000 + ((codepoint >> 12) & 0b00001111)),
             (0b10000000 + ((codepoint >> 6) & 0b00111111)),
@@ -35,58 +33,63 @@ def _encode_codepoint(codepoint: int) -> Tuple[int, ...]:
 
 class Utf8StemEncoder(StemEncoder):
     encoding_name = "utf-8"
+    native_encode = staticmethod(codecs.utf_8_encode)
+    native_decode = staticmethod(codecs.utf_8_decode)
 
     @classmethod
-    def _encode_chunk(
-        cls, string: str, start: int
-    ) -> Tuple[Union[bytes, SymbolicBytes], int, Optional[ChunkError]]:
+    def _encode_valid(cls, string: str) -> Optional[bytes]:
         byte_ints: List[int] = []
-        for ch in string[start:]:
-            byte_ints.extend(_encode_codepoint(ord(ch)))
-        return (SymbolicBytes(byte_ints), len(string), None)
+        for ch in string:
+            encoded = _encode_codepoint(ord(ch))
+            if encoded is None:
+                return None
+            byte_ints.extend(encoded)
+        return SymbolicBytes(byte_ints)  # type: ignore
 
     @classmethod
-    def _decode_chunk(
-        cls, byts: bytes, start: int
-    ) -> Tuple[str, int, Optional[ChunkError]]:
-        num_bytes = len(byts)
-        byt = byts[start]
-        end = start + 1
-        if byt >= 0b11000000:
-            end += 1
-            if byt >= 0b11100000:
-                end += 1
-                if byt >= 0b11110000:
-                    if byt > 0b11110111:
-                        return ("", start, MidChunkError(f"can't decode byte"))
-                    end += 1
-                    cp = byt & 0b00000111
-                    mincp, maxcp = 0x10000, 0x10FFFF
-                else:
-                    if byt > 0b11101111:
-                        return ("", start, MidChunkError(f"can't decode byte"))
-                    cp = byt & 0b00001111
-                    mincp, maxcp = 0x0800, 0xFFFF
-            else:
-                if byt > 0b11011111:
-                    return ("", start, MidChunkError(f"can't decode byte"))
-                cp = byt & 0b00011111
+    def _decode_valid(cls, byts: Buffer) -> Optional[Tuple[str, int]]:
+        chars: List[str] = []
+        num_bytes = len(byts)  # type: ignore
+        start = 0
+        while start < num_bytes:
+            byt = byts[start]  # type: ignore
+            if byt < 0b10000000:
+                chars.append(chr(byt))
+                start += 1
+                continue
+            elif byt < 0b11000000:
+                return None
+            elif byt < 0b11100000:
+                length, cp = 2, byt - 0b11000000
                 mincp, maxcp = 0x0080, 0x07FF
-        else:
-            cp = byt
-            mincp, maxcp = 0, 0x007F
-        if end > num_bytes:
-            return ("", start, UnexpectedEndError())
-        for idx in range(start + 1, end):
-            byt = byts[idx]
-            if 0b10_000000 <= byt <= 0b10_111111:
-                cp = (cp * 64) + (byts[idx] - 0b10_000000)
+            elif byt < 0b11110000:
+                length, cp = 3, byt - 0b11100000
+                mincp, maxcp = 0x0800, 0xFFFF
+            elif byt < 0b11111000:
+                length, cp = 4, byt - 0b11110000
+                mincp, maxcp = 0x10000, 0x10FFFF
             else:
-                return ("", start, MidChunkError(f"can't decode byte"))
-        if mincp <= cp <= maxcp:
-            return (chr(cp), end, None)
-        else:
-            return ("", start, MidChunkError(f"invalid start byte"))
+                return None
+            end = start + length
+            available_end = min(end, num_bytes)
+            for idx in range(start + 1, available_end):
+                byt = byts[idx]  # type: ignore
+                if not (0b10_000000 <= byt <= 0b10_111111):
+                    return None
+                cp = (cp * 64) + (byt - 0b10_000000)
+            # The codepoints that the available bytes could begin:
+            span = 64 ** (end - available_end)
+            low = cp * span
+            high = low + (span - 1)
+            if high < mincp or low > maxcp:
+                return None
+            if available_end < end:
+                break
+            if 0xD800 <= cp <= 0xDFFF:
+                return None
+            chars.append(chr(cp))
+            start = end
+        return ("".join(chars), start)
 
 
 def getregentry() -> codecs.CodecInfo:

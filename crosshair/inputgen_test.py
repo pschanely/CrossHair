@@ -34,6 +34,7 @@ from crosshair.inputgen import (
     _literal_values,
     _map_ann,
     _method_owner,
+    _shapes,
     _sig_for,
     _Unsupported,
     call_expr,
@@ -81,11 +82,22 @@ def test_catalog_surface_is_documented_only():
         assert public in tops, f"expected documented module {public} on the surface"
 
 
-@pytest.mark.parametrize("annotation", ["Optional[bool]", "Union[int, None]"])
-def test_typing_unions_do_not_admit_non_callable_arguments(annotation):
+@pytest.mark.parametrize(
+    "annotation, message",
+    [
+        ("Optional[bool]", "union"),
+        ("Union[int, None]", "union"),
+        ("Optional[NotSupported]", "union"),
+        ("Optional[None]", "union"),
+        ("Union[NotSupported]", "union"),
+        ("Optional[()]", "Optional"),
+        ("Optional[int, Callable[[int], bool]]", "Optional"),
+    ],
+)
+def test_typing_unions_do_not_admit_non_callable_arguments(annotation, message):
     node = ast.parse(annotation, mode="eval").body
 
-    with pytest.raises(_Unsupported):
+    with pytest.raises(_Unsupported, match=message):
         _map_ann(node, {})
 
 
@@ -100,6 +112,57 @@ def test_typing_unions_admit_optional_callable_arguments(annotation):
     node = ast.parse(annotation, mode="eval").body
 
     assert _map_ann(node, {}) == "Callable[[int], bool]"
+
+
+@pytest.mark.parametrize(
+    "annotation, expected",
+    [
+        ("int | None", "int"),
+        ("int | Callable[[int], bool]", "int"),
+        ("Callable[[int], bool] | int", "Callable[[int], bool]"),
+        ("Callable[[int], bool] | None", "Callable[[int], bool]"),
+        ("None | Callable[[int], bool]", "Callable[[int], bool]"),
+        ("Callable[[int], bytes] | int", "int"),
+        (
+            "Union[int, Callable[[int], bool], None]",
+            "Callable[[int], bool]",
+        ),
+        (
+            "typing.Union[int, typing.Callable[[int], bool], None]",
+            "Callable[[int], bool]",
+        ),
+        (
+            "Callable[[int], bytes] | Callable[[int], int]",
+            "Callable[[int], int]",
+        ),
+        (
+            "Union[int, Optional[Callable[[int], bool]]]",
+            "Callable[[int], bool]",
+        ),
+        ("int | (Callable[[int], bool] | None)", "int"),
+    ],
+)
+def test_union_annotation_mapping_preserves_syntax_policies(annotation, expected):
+    node = ast.parse(annotation, mode="eval").body
+
+    assert _map_ann(node, {}) == expected
+
+
+@pytest.mark.parametrize(
+    "annotation, message",
+    [
+        ("Optional[Callable[[int], bytes]]", "union"),
+        ("Callable[[int], bytes] | None", "union"),
+        ("Union[int, Callable[[int], bytes]]", "union"),
+    ],
+)
+def test_union_annotations_without_supported_callable_remain_unsupported(
+    annotation, message
+):
+    node = ast.parse(annotation, mode="eval").body
+
+    with pytest.raises(_Unsupported, match=message):
+        _map_ann(node, {})
 
 
 def test_unresolved_non_callable_annotation_does_not_look_like_a_callable():
@@ -174,23 +237,30 @@ def test_inherited_method_of_an_unconstructable_type_has_no_inputs():
 
 
 @pytest.mark.parametrize(
-    "module,name,expect_expr",
+    "call,expect_expr",
     [
-        ("os", "listdir", "_fn(path)"),
-        ("heapq", "nlargest", "_fn(n, iterable)"),
-        ("builtins", "sorted", "_fn(iterable)"),
+        (lambda: func_call("os", "listdir"), "_fn(path)"),
+        (lambda: op_call(list, "sort"), "a.sort()"),
+        (lambda: func_call("heapq", "nlargest"), "_fn(n, iterable)"),
+        (
+            lambda: func_call("functools", "reduce"),
+            "_fn(lambda left, right: left + right, iterable, initial)",
+        ),
+        (lambda: func_call("builtins", "sorted"), "_fn(iterable)"),
     ],
+    ids=["os.listdir", "list.sort", "heapq.nlargest", "functools.reduce", "sorted"],
 )
-def test_primary_shape_varies_arguments_without_a_fixed_callable(
-    module, name, expect_expr
-):
-    call = func_call(module, name)
-    assert call is not None and call.expr == expect_expr
+def test_primary_shape(call, expect_expr):
+    spec = call()
+    assert spec is not None and spec.expr == expect_expr
 
 
-def test_callable_only_overload_does_not_displace_an_empty_primary():
-    call = op_call(list, "sort")
-    assert call is not None and call.expr == "a.sort()"
+def test_varargs_expansion_is_primary_when_required_args_are_all_callables():
+    overload = ast.parse(
+        "def f(func: Callable[[int], int], *values: int) -> int: ..."
+    ).body[0]
+    primary = _shapes([overload], {}, "builtins", False)[0]
+    assert primary.arg_names == ("values",)
 
 
 @pytest.mark.parametrize(

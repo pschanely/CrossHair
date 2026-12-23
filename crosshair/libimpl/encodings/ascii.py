@@ -1,43 +1,36 @@
 import codecs
-from typing import List, Optional, Tuple, Union
+from typing import List, Optional, Tuple
 
 from crosshair.libimpl.builtinslib import SymbolicBytes
-from crosshair.libimpl.encodings._encutil import ChunkError, MidChunkError, StemEncoder
+from crosshair.libimpl.encodings._encutil import Buffer, StemEncoder
 
 
 class AsciiStemEncoder(StemEncoder):
     encoding_name = "ascii"
+    native_encode = staticmethod(codecs.ascii_encode)
+
+    @staticmethod
+    def native_decode(byts: Buffer, errors: str, final: bool) -> Tuple[str, int]:
+        return codecs.ascii_decode(byts, errors)
 
     @classmethod
-    def _encode_chunk(
-        cls, string: str, start: int
-    ) -> Tuple[Union[bytes, SymbolicBytes], int, Optional[ChunkError]]:
+    def _encode_valid(cls, string: str) -> Optional[bytes]:
         byte_ints: List[int] = []
-        for idx in range(start, len(string)):
-            ch = string[idx]
+        for ch in string:
             cp = ord(ch)
             if cp >= 0x80:
-                return (
-                    SymbolicBytes(byte_ints),
-                    idx,
-                    MidChunkError("ordinal not in range"),
-                )
-            else:
-                byte_ints.append(cp)
-        return (SymbolicBytes(byte_ints), len(string), None)
+                return None
+            byte_ints.append(cp)
+        return SymbolicBytes(byte_ints)  # type: ignore
 
     @classmethod
-    def _decode_chunk(
-        cls, byts: bytes, start: int
-    ) -> Tuple[str, int, Optional[ChunkError]]:
+    def _decode_valid(cls, byts: Buffer) -> Optional[Tuple[str, int]]:
         chars: List[str] = []
-        for idx in range(start, len(byts)):
-            cp = byts[idx]
+        for cp in byts:  # type: ignore
             if cp >= 0x80:
-                return ("".join(chars), idx, MidChunkError("ordinal not in range"))
-            else:
-                chars.append(chr(cp))
-        return ("".join(chars), len(byts), None)  # type: ignore
+                return None
+            chars.append(chr(cp))
+        return ("".join(chars), len(chars))
 
 
 def getregentry() -> codecs.CodecInfo:

@@ -106,6 +106,7 @@ from crosshair.tracers import (
 )
 from crosshair.type_repo import PYTYPE_SORT, SymbolicTypeRepository
 from crosshair.unicode_categories import (
+    SmtFn,
     smt_casefold_1st,
     smt_casefold_2nd,
     smt_casefold_3rd,
@@ -115,6 +116,8 @@ from crosshair.unicode_categories import (
     smt_is_alnum,
     smt_is_alpha,
     smt_is_ascii,
+    smt_is_case_ignorable,
+    smt_is_cased,
     smt_is_decimal,
     smt_is_digit,
     smt_is_lower,
@@ -3916,7 +3919,9 @@ class AnySymbolicStr(AbcString, EmulatesTypeAttributes):
     def capitalize(self):
         if self.__len__() == 0:
             return ""
-        return self[0].title() + self[1:].lower()
+        return self[0].title() + "".join(
+            [self._lower_at(idx) for idx in range(1, len(self))]
+        )
 
     def casefold(self):
         if len(self) != 1:
@@ -4058,20 +4063,54 @@ class AnySymbolicStr(AbcString, EmulatesTypeAttributes):
         return _join(self, itr, self_type=str, item_type=str)
 
     def lower(self):
-        if len(self) != 1:
-            return "".join([ch.lower() for ch in self])
-        char = self[0]
+        return "".join([self._lower_at(idx) for idx in range(len(self))])
+
+    def _lower_at(self, idx: int):
+        """Lowercase the character at `idx`, as a part of lowercasing this string."""
+        char = self[idx]
         codepoint = ord(char)
         with NoTracing():
             space = context_statespace()
             smt_codepoint = SymbolicInt._coerce_to_smt_sort(codepoint)
             if not space.smt_fork(smt_lower_changes(smt_codepoint)):
                 return char
+            if space.smt_fork(smt.eq(smt_codepoint, smt.int_val(0x3A3))):
+                with ResumedTracing():
+                    lower_sigma = 0x3C3 - self._is_final_sigma_at(idx)
+                return LazyIntSymbolicStr([lower_sigma])
             smt_1st = smt_lower_1st(smt_codepoint)
             if not space.smt_fork(smt_lower_has_2nd(smt_codepoint)):
                 return LazyIntSymbolicStr([SymbolicInt(smt_1st)])
             smt_2nd = smt_lower_2nd(smt_codepoint)
             return LazyIntSymbolicStr([SymbolicInt(smt_1st), SymbolicInt(smt_2nd)])
+
+    def _is_final_sigma_at(self, idx: int) -> bool:
+        """
+        Whether the capital sigma at `idx` is at the end of a word.
+
+        The result is symbolic rather than a branch.
+        """
+        cased_before = False
+        for before in range(idx):
+            ignorable = self._char_at_matches(before, smt_is_case_ignorable)
+            cased = self._char_at_matches(before, smt_is_cased)
+            cased_before = (ignorable & cased_before) | (smt_not(ignorable) & cased)
+        cased_after = False
+        all_ignorable_so_far = True
+        for after in range(idx + 1, len(self)):
+            ignorable = self._char_at_matches(after, smt_is_case_ignorable)
+            cased = self._char_at_matches(after, smt_is_cased)
+            cased_after = cased_after | (
+                all_ignorable_so_far & smt_not(ignorable) & cased
+            )
+            all_ignorable_so_far = all_ignorable_so_far & ignorable
+        return cased_before & smt_not(cased_after)
+
+    def _char_at_matches(self, idx: int, maskfn: SmtFn) -> bool:
+        codepoint = ord(self[idx])
+        with NoTracing():
+            smt_codepoint = SymbolicInt._coerce_to_smt_sort(codepoint)
+            return SymbolicBool(maskfn(smt_codepoint))  # type: ignore
 
     def lstrip(self, chars=None):
         if chars is None:
@@ -4116,20 +4155,18 @@ class AnySymbolicStr(AbcString, EmulatesTypeAttributes):
         with NoTracing():
             space = context_statespace()
         ret = ""
-        for char in self:
+        for idx, char in enumerate(self):
             codepoint = ord(char)
             with NoTracing():
                 smt_codepoint = SymbolicInt._coerce_to_smt_sort(codepoint)
-                if space.smt_fork(smt_is_lower(smt_codepoint)):
-                    generator = char.upper
-                elif space.smt_fork(smt_is_upper(smt_codepoint)):
-                    generator = char.lower
-                else:
-
-                    def generator():
-                        return char
-
-            ret += generator()
+                is_lower = space.smt_fork(smt_is_lower(smt_codepoint))
+                is_upper = not is_lower and space.smt_fork(smt_is_upper(smt_codepoint))
+            if is_lower:
+                ret += char.upper()
+            elif is_upper:
+                ret += self._lower_at(idx)
+            else:
+                ret += char
         return ret
 
     def _title_one_char(self, smt_codepoint: smt.ExprRef):
@@ -4150,20 +4187,17 @@ class AnySymbolicStr(AbcString, EmulatesTypeAttributes):
             space = context_statespace()
             do_upper = True
             ret = ""
-        for ch in self:
+        for idx, ch in enumerate(self):
             codepoint = ord(ch)
             with NoTracing():
                 smt_codepoint = SymbolicInt._coerce_to_smt_sort(codepoint)
-                smt_is_cased = smt.or_(
-                    smt_is_title(smt_codepoint), smt_is_lower(smt_codepoint)
-                )
-                if not space.smt_fork(smt_is_cased):
+                if not space.smt_fork(smt_is_cased(smt_codepoint)):
                     ret += ch
                     do_upper = True
                     continue
                 if not do_upper:
                     with ResumedTracing():
-                        ret += ch.lower()
+                        ret += self._lower_at(idx)
                     continue
                 # Title case this one
                 if space.smt_fork(smt_title_changes(smt_codepoint)):

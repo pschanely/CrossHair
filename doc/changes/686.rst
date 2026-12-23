@@ -1,0 +1,2 @@
+* Fixed ``$`` matching before a trailing newline when ``re.MULTILINE`` is not set.
+  (`see #686 <https://github.com/pschanely/CrossHair/issues/686>`__)

@@ -782,6 +782,30 @@ def normalize(name: str, binds: Dict[str, str]) -> Optional[str]:
     return _NAME_MAP.get(name)
 
 
+def _map_union_ann(
+    members: Sequence[Any], binds: Dict[str, str], *, callable_only: bool
+) -> str:
+    """Map the first union member that is mappable, skipping ``None``.
+
+    Callable members are skipped when they have no supported choices. With
+    ``callable_only``, non-callable members are skipped too.
+    """
+    for member in members:
+        if isinstance(member, _ast.Constant) and member.value is None:
+            continue
+        try:
+            mapped = _map_ann(member, binds)
+        except _Unsupported:
+            continue
+        if mapped.startswith("Callable["):
+            if _callable_choices(mapped):
+                return mapped
+            continue
+        if not callable_only:
+            return mapped
+    raise _Unsupported("union")
+
+
 def _map_ann(node: Any, binds: Dict[str, str]) -> str:
     """typeshed annotation AST -> a fuzzable annotation string (or raise)."""
     if isinstance(node, _ast.Name):
@@ -796,17 +820,7 @@ def _map_ann(node: Any, binds: Dict[str, str]) -> str:
             raise _Unsupported("None")
         return _map_ann(_ast.Name(id=type(node.value).__name__), binds)
     if isinstance(node, _ast.BinOp) and isinstance(node.op, _ast.BitOr):  # unions
-        for member in (node.left, node.right):
-            if isinstance(member, _ast.Constant) and member.value is None:
-                continue
-            try:
-                mapped = _map_ann(member, binds)
-            except _Unsupported:
-                continue
-            if mapped.startswith("Callable[") and not _callable_choices(mapped):
-                continue
-            return mapped
-        raise _Unsupported("union")
+        return _map_union_ann((node.left, node.right), binds, callable_only=False)
     if isinstance(node, _ast.Subscript):
         base = (
             node.value.id
@@ -833,22 +847,10 @@ def _map_ann(node: Any, binds: Dict[str, str]) -> str:
             else:
                 raise _Unsupported("Callable parameters")
             return f"Callable[{mapped_parameters}, {_map_callback_ann(result, binds)}]"
-        if base == "Optional":
-            mapped = _map_ann(elts[0], binds)
-            if mapped.startswith("Callable[") and _callable_choices(mapped):
-                return mapped
-            raise _Unsupported("Optional without a supported callable")
-        if base == "Union":
-            for member in elts:
-                if isinstance(member, _ast.Constant) and member.value is None:
-                    continue
-                try:
-                    mapped = _map_ann(member, binds)
-                except _Unsupported:
-                    continue
-                if mapped.startswith("Callable[") and _callable_choices(mapped):
-                    return mapped
-            raise _Unsupported("Union without a callable")
+        if base == "Optional" and len(elts) != 1:
+            raise _Unsupported("Optional")
+        if base in ("Optional", "Union"):
+            return _map_union_ann(elts, binds, callable_only=True)
         if base in (
             "Iterable",
             "Sequence",
@@ -1097,8 +1099,9 @@ def _arg_of(
 
 def _overload_variants(
     fn: Any, binds: Dict[str, str], module: str, is_method: bool
-) -> List[Tuple[Arg, ...]]:
-    """The call-argument lists one overload offers (receiver excluded):
+) -> List[Tuple[Tuple[Arg, ...], bool]]:
+    """The call-argument lists one overload offers (receiver excluded), each paired
+    with whether it is a required form (rather than the maximal shape):
 
     * the REQUIRED shape -- required positionals (rendered positionally) followed by
       required keyword-only args (rendered ``name=name``);
@@ -1108,6 +1111,7 @@ def _overload_variants(
       of optional positionals (positionally) plus every mappable optional keyword-only
       arg (``name=name``), or nothing when no optional is mappable.
 
+    Every form is expanded per callable choice (see :func:`_fix_callable_choices`).
     Empty (an overload with an unmappable required arg is not drivable)."""
     p = params(fn, is_method=is_method)
     base_args: List[_ArgChoices] = []
@@ -1119,12 +1123,13 @@ def _overload_variants(
             return []
         base_args.append(arg)
     base = tuple(base_args)
-    variants: List[Tuple[_ArgChoices, ...]] = [base]
+    required: List[Tuple[_ArgChoices, ...]] = [base]
     if p.vararg is not None and p.vararg.annotation is not None:
         va = _arg_of(p.vararg, binds, module, False)
         if va is not None:
             expanded = base + (va,)
-            variants = [expanded] if not base else [base, expanded]
+            required = [expanded] if not base else [base, expanded]
+    variants = [(variant, True) for variant in required]
     optional: List[_ArgChoices] = []
     for a in p.optional_positional:
         arg = _arg_of(a, binds, module, False)
@@ -1137,24 +1142,35 @@ def _overload_variants(
         if (arg := _arg_of(a, binds, module, True)) is not None
     ]
     if optional:
-        variants.append(base + tuple(optional))
-    return [fixed for variant in variants for fixed in _fix_callable_choices(variant)]
+        variants.append((base + tuple(optional), False))
+    return [
+        (fixed, is_required)
+        for variant, is_required in variants
+        for fixed in _fix_callable_choices(variant)
+    ]
+
+
+def _primary_rank(shape: Shape, required: bool) -> Tuple[bool, bool]:
+    """Rank a shape for primary selection; lower ranks are preferred.
+
+    A required shape that varies an argument comes first, preferring one without
+    a fixed callable.  Maximal and argument-free shapes follow."""
+    if required and shape.arg_names:
+        return (False, shape.has_fixed_callable)
+    return (True, False)
 
 
 def _shapes(
     overloads: List[Any], binds: Dict[str, str], module: str, is_method: bool
 ) -> List[Shape]:
     """The ordered, de-duplicated call shapes across an op's overloads, the primary
-    shape first.  The primary is the first REQUIRED shape with arguments to vary,
-    preferring one with no fixed callable.  A maximal (optional-filled) shape never
-    displaces it, and an op whose required forms vary no arguments keeps its first
-    shape.  [] when no overload could be mapped."""
+    shape first.  The primary is the first shape (in overload order) with the best
+    :func:`_primary_rank`, so an op whose required forms vary no arguments keeps its
+    first shape.  [] when no overload could be mapped."""
     groups: Dict[_CallKey, List[Tuple[Arg, ...]]] = {}
-    order: List[_CallKey] = []
-    ranks: Dict[_CallKey, Tuple[bool, bool]] = {}
+    required: Dict[_CallKey, bool] = {}
     for fn in overloads:
-        # variants[0] is the required shape; a maximal shape (idx > 0) is never primary.
-        for idx, variant in enumerate(_overload_variants(fn, binds, module, is_method)):
+        for variant, is_required in _overload_variants(fn, binds, module, is_method):
             key = tuple(
                 (
                     a.name,
@@ -1163,26 +1179,18 @@ def _shapes(
                 )
                 for a in variant
             )
-            if key not in groups:
-                groups[key] = []
-                order.append(key)
-            if variant not in groups[key]:
-                groups[key].append(variant)
-            has_inputs = any(fixed_callable is None for _n, _k, fixed_callable in key)
-            has_fixed_callable = any(
-                fixed_callable is not None for _n, _k, fixed_callable in key
-            )
-            rank = (
-                (False, has_fixed_callable)
-                if idx == 0 and has_inputs
-                else (True, False)
-            )
-            ranks[key] = min(ranks.get(key, rank), rank)
-    if order:
-        chosen = min(order, key=ranks.__getitem__)
-        order.remove(chosen)
-        order.insert(0, chosen)
-    return [Shape(key, tuple(groups[key])) for key in order]
+            group = groups.setdefault(key, [])
+            required[key] = required.get(key, False) or is_required
+            if variant not in group:
+                group.append(variant)
+    shapes = [Shape(key, tuple(variants)) for key, variants in groups.items()]
+    if shapes:
+        primary = min(
+            range(len(shapes)),
+            key=lambda i: _primary_rank(shapes[i], required[shapes[i].identity]),
+        )
+        shapes.insert(0, shapes.pop(primary))
+    return shapes
 
 
 # The reflexive comparison dunders: a user reads these as "compare two of the

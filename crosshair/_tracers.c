@@ -417,29 +417,62 @@ static void repr_print(PyObject *obj) {
     Py_XDECREF(str);
 }
 
+// Whether the instruction at `lasti` can jump backward.
+static BOOL
+is_loop_back_edge(const unsigned char *code_bytes, int lasti)
+{
+    int opcode = code_bytes[lasti];
+#if PY_VERSION_HEX >= 0x030C0000
+    return opcode == JUMP_BACKWARD;
+#elif PY_VERSION_HEX >= 0x030B0000
+    return (opcode == JUMP_BACKWARD ||
+            opcode == POP_JUMP_BACKWARD_IF_FALSE ||
+            opcode == POP_JUMP_BACKWARD_IF_TRUE ||
+            opcode == POP_JUMP_BACKWARD_IF_NONE ||
+            opcode == POP_JUMP_BACKWARD_IF_NOT_NONE);
+#else
+    if (opcode != JUMP_ABSOLUTE && opcode != POP_JUMP_IF_FALSE && opcode != POP_JUMP_IF_TRUE) {
+        return FALSE;
+    }
+    int target = code_bytes[lasti + 1];
+    int shift = 8;
+    for (int i = lasti - 2; i >= 0 && code_bytes[i] == EXTENDED_ARG; i -= 2) {
+        target |= code_bytes[i + 1] << shift;
+        shift += 8;
+    }
+#if PY_VERSION_HEX >= 0x030A0000
+    target *= 2;  // Python 3.10 jump targets count instructions, not bytes
+#endif
+    return target <= lasti;
+#endif
+}
+
 static int
 CTracer_handle_opcode(CTracer *self, PyCodeObject* pCode, int lasti)
 {
+    PyObject* code_bytes_object = PyCode_GetCode(pCode);
+    unsigned char * code_bytes = (unsigned char *)PyBytes_AS_STRING(code_bytes_object);
+    BOOL at_loop_back_edge = is_loop_back_edge(code_bytes, lasti);
 
 #if CH_STACK_COMPUTATION
-if (!self->trace_all_opcodes) {
-    int64_t *stacks = _ch_get_stacks(pCode);
-    uint8_t at_enabled_position = stacks[lasti / 2] & 1;
-    if (!at_enabled_position) {
-        return RET_DISABLE_TRACING;
+    if (!self->trace_all_opcodes && !at_loop_back_edge) {
+        int64_t *stacks = _ch_get_stacks(pCode);
+        uint8_t at_enabled_position = stacks[lasti / 2] & 1;
+        if (!at_enabled_position) {
+            Py_DECREF(code_bytes_object);
+            return RET_DISABLE_TRACING;
+        }
     }
-}
 #elif PY_VERSION_HEX >= 0x030E0000
 // Python 3.14+
-    if (!self->trace_all_opcodes) {
-        PyBytesObject *code_bytes = (PyBytesObject *)PyCode_GetCode(pCode);
-        int opcode = code_bytes->ob_sval[lasti];
+    if (!self->trace_all_opcodes && !at_loop_back_edge) {
+        int opcode = code_bytes[lasti];
         int last_opcode = 255;
         uint8_t at_enabled_position = _ch_TRACABLE_INSTRUCTIONS[opcode];
         uint8_t last_instr_enabled = 0;
         if (lasti > 1) {
             // TODO: This seems wrong; it doesn't account for extended args or cache entries;
-            last_opcode = code_bytes->ob_sval[lasti - 2];
+            last_opcode = code_bytes[lasti - 2];
             last_instr_enabled = _ch_TRACABLE_INSTRUCTIONS[last_opcode];
         }
         // printf("lasti: %d, func: %s, opcode: %s, last opcode (%s) enabled: %d -> %d\n",  lasti,
@@ -451,6 +484,7 @@ if (!self->trace_all_opcodes) {
         //     );
 
         if ((!last_instr_enabled) && (!at_enabled_position)) {
+            Py_DECREF(code_bytes_object);
             return RET_DISABLE_TRACING;
         }
     }
@@ -459,8 +493,6 @@ if (!self->trace_all_opcodes) {
     int ret = RET_OK;
 
     PyFrameObject* frame = PyEval_GetFrame();
-    PyObject* code_bytes_object = PyCode_GetCode(pCode);
-    unsigned char * code_bytes = (unsigned char *)PyBytes_AS_STRING(code_bytes_object);
 
     self->handling = TRUE;
 
@@ -530,7 +562,11 @@ if (!self->trace_all_opcodes) {
         }
     }
 
-    if (self->deadline_check != NULL && --self->deadline_check_countdown <= 0) {
+    if (self->deadline_check_countdown > 0) {
+        self->deadline_check_countdown--;
+    }
+    if (self->deadline_check != NULL && self->deadline_check_countdown == 0
+            && at_loop_back_edge) {
         self->deadline_check_countdown = CH_DEADLINE_CHECK_INTERVAL;
         PyObject* result = PyObject_CallObject(self->deadline_check, NULL);
         if (result == NULL) {
@@ -1095,7 +1131,7 @@ CTracer_methods[] = {
             PyDoc_STR("Check if the tracer is currently handling an opcode") },
 
     { "set_deadline_check", (PyCFunction) CTracer_set_deadline_check, METH_VARARGS,
-            PyDoc_STR("Set a callable (or None) to run periodically while handling opcodes; it is cleared after it raises") },
+            PyDoc_STR("Set a callable (or None) to run periodically at loop back-edges while tracing; it is cleared after it raises") },
 
     { "push_postop_callback", (PyCFunction) CTracer_push_postop_callback, METH_VARARGS,
             PyDoc_STR("Add a post-op callback") },

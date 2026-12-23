@@ -148,3 +148,4 @@ In order of initial commit. Many thanks!
 * `Antonin Peronnet <https://github.com/rambip>`_ (with help from Claude)
 * `Rahul Kuchhadia <https://github.com/rahul188>`_
 * `Junyi Yao <https://github.com/Kylinny>`_
+* `Weike Yang <https://github.com/a9320>`_

@@ -270,7 +270,7 @@ needs_sys_monitoring = pytest.mark.skipif(
 )
 
 
-def _instruction_events_for(fn):
+def _local_events_for(fn):
     return sys.monitoring.get_local_events(SYS_MONITORING_TOOL_ID, fn.__code__)
 
 
@@ -285,16 +285,16 @@ def _free_monitoring_tool_id():
 
 
 @needs_sys_monitoring
-def test_only_traced_code_gets_instruction_events():
+def test_only_traced_code_gets_local_events():
     def helper(x):
         return x + 1
 
     with COMPOSITE_TRACER:
         with NoTracing():
             helper(1)
-            assert _instruction_events_for(helper) == 0
+            assert _local_events_for(helper) == 0
         helper(1)
-        assert _instruction_events_for(helper) == sys.monitoring.events.INSTRUCTION
+        assert _local_events_for(helper) == sys.monitoring.events.INSTRUCTION
 
 
 @needs_sys_monitoring
@@ -391,7 +391,7 @@ def test_falls_back_to_global_events_beside_instruction_monitoring_tool():
             assert not COMPOSITE_TRACER.uses_local_instruction_events()
             assert examplefn(42) == 2
             assert format_twice(7) == "7-7"
-            assert _instruction_events_for(format_twice) == 0
+            assert _local_events_for(format_twice) == 0
         assert len(seen) == events_per_call
         seen.clear()
         format_twice(1)
@@ -455,3 +455,47 @@ def test_deadline_check_runs_periodically_until_it_raises():
             for i in range(10_000):
                 noop(i)
     assert calls == 3
+
+
+class CountingContextManager:
+    def __init__(self):
+        self.entered = 0
+        self.exited = 0
+
+    def __enter__(self):
+        self.entered += 1
+
+    def __exit__(self, *a):
+        self.exited += 1
+        return False
+
+
+@pytest.mark.parametrize("padding", range(0, 130, 3))
+def test_deadline_check_does_not_interrupt_cleanup(padding):
+    def pad(n):
+        return pad(n - 1) if n else None
+
+    def check():
+        raise Explode
+
+    cm = CountingContextManager()
+    finally_runs = 0
+
+    def run():
+        nonlocal finally_runs
+        pad(padding)
+        with cm:
+            pad(1)
+        try:
+            pad(1)
+        finally:
+            finally_runs += 1
+        for _ in range(10_000):
+            pad(1)
+
+    with DeadlineCheck(check):
+        with pytest.raises(Explode):
+            with COMPOSITE_TRACER:
+                run()
+    assert (cm.entered, cm.exited) == (1, 1)
+    assert finally_runs == 1

@@ -1,0 +1,6 @@
+* Fixed encoding symbolic strings that contain lone surrogates as UTF-8: this now
+  raises ``UnicodeEncodeError`` or calls the error handler, as CPython does.
+  (`see #669 <https://github.com/pschanely/CrossHair/issues/669>`__)
+* Fixed UTF-8, ASCII, and Latin-1 error handling on symbolic values: exceptions and
+  error handler results now match CPython, including in incremental codecs.
+* Added symbolic support for UTF-8, ASCII, and Latin-1 stream readers and writers.

@@ -61,10 +61,50 @@ def test_handle_end_markers():
     assert eval_regex(r"abc$", 0, "abcd", 0, 3) is not None
     assert eval_regex(r"abc\Z", 0, "abc", 0) is not None
     assert eval_regex(r"abc\Z", re.MULTILINE, "abc", 0) is not None
+    assert eval_regex(r"abc\Z", 0, "abc\n", 0) is None
     assert eval_regex("abc$", re.MULTILINE, "abc\n", 0) is not None
     assert eval_regex("a$.b", re.MULTILINE | re.DOTALL, "a\nb", 0) is not None
-    assert eval_regex("abc$", 0, "abc\n", 0) is None
+    assert eval_regex("abc$", 0, "abc\n", 0).span() == (0, 3)
+    assert eval_regex("abc$", 0, "abc\n\n", 0) is None
+    assert eval_regex("abc$", 0, "abc\nd", 0) is None
     assert eval_regex("abc$", re.MULTILINE, "abcd", 0) is None
+
+
+def test_handle_end_marker_trailing_newline_with_bytes(space):
+    newline_terminated = SymbolicBytes(b"abc\n")
+    double_newline = SymbolicBytes(b"abc\n\n")
+    with ResumedTracing():
+        match = re.match(b"abc$", newline_terminated)
+        assert match is not None
+        assert match.span() == (0, 3)
+        assert re.match(b"abc$", double_newline) is None
+
+
+@pytest.mark.parametrize("pattern", ["abc$", "abc$$", "(abc)$"])
+def test_dollar_matches_before_trailing_newline(pattern: str) -> None:
+    def f(s: str) -> bool:
+        """
+        post: _ == (s == "abc")
+        """
+        return re.match(pattern, s) is not None
+
+    check_states(f, POST_FAIL)
+
+
+def test_dollar_matches_before_trailing_newline_bytes() -> None:
+    def f(s: bytes) -> bool:
+        """
+        post: _ == (s == b"abc")
+        """
+        return re.match(b"abc$", s) is not None
+
+    check_states(f, POST_FAIL)
+
+
+def test_dollar_matches_before_trailing_newline_with_endpos() -> None:
+    match = eval_regex("abc$", 0, "abc\nx", 0, 4)
+    assert match is not None
+    assert match.span() == (0, 3)
 
 
 def test_handle_range():
@@ -759,6 +799,14 @@ def _outcome(fn, *args):
         ("(a)", "ba", (0, -1)),
         ("(b)", "ba", (0, -1)),
         ("(a)", "ba", (1, 10)),
+        ("abc$", "abc", ()),
+        ("abc$", "abc\n", ()),
+        ("abc$", "abc\n\n", ()),
+        ("abc$", "abc\nd", ()),
+        ("abc$$", "abc\n", ()),
+        ("(abc)$", "abc\n", ()),
+        ("a$\n", "a\n", ()),
+        ("$", "\n", ()),
     ],
 )
 @pytest.mark.parametrize("method", ["match", "search", "fullmatch"])

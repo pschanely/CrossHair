@@ -458,9 +458,11 @@ class PushedModule:
 
 class DeadlineCheck:
     """
-    Call ``check`` periodically while handling traced opcodes.
+    Call ``check`` periodically while tracing, at backward jumps in loops.
 
     ``check`` may raise to interrupt the traced code; it is then not called again.
+    It is not called from straight-line code, so it does not interrupt ``with``
+    exits or ``finally`` blocks unless they run loops.
     """
 
     def __init__(self, check: Callable[[], None]):
