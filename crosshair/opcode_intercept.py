@@ -25,7 +25,14 @@ from crosshair.libimpl.builtinslib import (
     invoke_dunder,
     python_types_using_atomic_symbolics,
 )
-from crosshair.simplestructs import LinearSet, ShellMutableSet, SimpleDict, SliceView
+from crosshair.simplestructs import (
+    LinearSet,
+    ShellMutableSet,
+    SimpleDict,
+    SliceView,
+    dict_items,
+    dict_keys,
+)
 from crosshair.statespace import NONE_OF_THE_ABOVE, context_statespace
 from crosshair.tracers import (
     COMPOSITE_TRACER,
@@ -59,6 +66,22 @@ IS_OP = dis.opmap["IS_OP"]
 BINARY_MODULO = dis.opmap.get("BINARY_MODULO", 256)
 BINARY_OP = dis.opmap.get("BINARY_OP", 256)
 LOAD_COMMON_CONSTANT = dis.opmap.get("LOAD_COMMON_CONSTANT", 256)
+_SET_OPERATOR_OPCODES = frozenset(
+    dis.opmap[name]
+    for name in (
+        "BINARY_AND",
+        "BINARY_OR",
+        "BINARY_SUBTRACT",
+        "BINARY_XOR",
+        "INPLACE_AND",
+        "INPLACE_OR",
+        "INPLACE_SUBTRACT",
+        "INPLACE_XOR",
+    )
+    if name in dis.opmap
+)
+# NB_AND, NB_OR, NB_SUBTRACT, NB_XOR, and their in-place variants:
+_SET_OPERATOR_BINARY_OP_ARGS = frozenset([1, 7, 10, 12, 14, 20, 23, 25])
 
 _NATIVELY_FORMATTED_TYPES = frozenset([str, int, float, bool, type(None)])
 
@@ -382,22 +405,36 @@ class BoolStashingValue:
         return True
 
 
+_DICT_KEYS_TYPE: type = type({}.keys())
+_DICT_ITEMS_TYPE: type = type({}.items())
+
+
+def _contains_symbolic(item: object) -> bool:
+    if isinstance(item, CrossHairValue):
+        return True
+    return type(item) is tuple and any(map(_contains_symbolic, item))
+
+
 class ContainmentInterceptor(TracingModule):
     opcodes_wanted = frozenset([CONTAINS_OP])
 
     def trace_op(self, frame, codeobj, codenum):
         item = frame_stack_read(frame, -2)
-        if not isinstance(item, CrossHairValue):
+        if not _contains_symbolic(item):
             return
         container = frame_stack_read(frame, -1)
         containertype = type(container)
         new_container = None
         if containertype is str:
             new_container = DeoptimizedContainer(container)
-        elif containertype is set:
+        elif containertype is set or containertype is frozenset:
             new_container = ShellMutableSet(LinearSet(container))
         elif containertype is dict:
             new_container = SimpleDict(list(container.items()))
+        elif containertype is _DICT_KEYS_TYPE:
+            new_container = SimpleDict([(k, None) for k in container])
+        elif containertype is _DICT_ITEMS_TYPE:
+            new_container = SimpleDict(list(container)).items()
         elif containertype is range:
             new_container = SymbolicRange._ch_create_from_literal(container)
 
@@ -657,6 +694,61 @@ class ModuloInterceptor(TracingModule):
             frame_stack_write(frame, -2, DeoptimizedPercentFormatting(left))
 
 
+@assert_tracing(True)
+def _as_set_operand(x: object) -> Set:
+    if isinstance(x, Set):
+        return x
+    elements = LinearSet.check_unique_and_create(x)
+    with NoTracing():
+        return ShellMutableSet(elements)
+
+
+class IterableOperandSet(ShellMutableSet):
+    """A set whose ``&``, ``|``, ``-``, and ``^`` accept any iterable, like a dict view."""
+
+    def __and__(self, x):
+        return super().__and__(_as_set_operand(x))
+
+    def __or__(self, x):
+        return super().__or__(_as_set_operand(x))
+
+    def __sub__(self, x):
+        return super().__sub__(_as_set_operand(x))
+
+    def __xor__(self, x):
+        return super().__xor__(_as_set_operand(x))
+
+
+class DictViewOperatorInterceptor(TracingModule):
+    """
+    Avoid hashing CrossHair values in set operators with a real dict view on the left.
+
+    The real views implement these operators in C, accepting any iterable on the
+    right and hashing its elements. When the right operand is a CrossHair value, or
+    a list or tuple containing one, we replace the real view with an equivalent set
+    that does not hash.
+    """
+
+    opcodes_wanted = _SET_OPERATOR_OPCODES | {BINARY_OP}
+
+    def trace_op(self, frame, codeobj, codenum):
+        if codenum == BINARY_OP:
+            if frame_op_arg(frame) not in _SET_OPERATOR_BINARY_OP_ARGS:
+                return
+        left = frame_stack_read(frame, -2)
+        if type(left) is not _DICT_KEYS_TYPE and type(left) is not _DICT_ITEMS_TYPE:
+            return
+        right = frame_stack_read(frame, -1)
+        if isinstance(right, (CrossHairValue, dict_keys, dict_items)):
+            pass
+        elif type(right) is list or type(right) is tuple:
+            if not any(map(_contains_symbolic, right)):
+                return
+        else:
+            return
+        frame_stack_write(frame, -2, IterableOperandSet(LinearSet(list(left))))
+
+
 def make_registrations():
     register_opcode_patch(SymbolicSubscriptInterceptor())
     if sys.version_info >= (3, 12):
@@ -672,3 +764,4 @@ def make_registrations():
     register_opcode_patch(SetAddInterceptor())
     register_opcode_patch(IdentityInterceptor())
     register_opcode_patch(ModuloInterceptor())
+    register_opcode_patch(DictViewOperatorInterceptor())

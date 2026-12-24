@@ -7,6 +7,7 @@ import pytest
 
 from crosshair.typeshed_lookup import (
     class_chain,
+    constructor_funcdefs,
     decorator_names,
     method_funcdefs,
     module_funcdefs,
@@ -30,6 +31,18 @@ def test_missing_module_resolves_empty():
     assert stub_names("no_such_module_at_all_xyz") == {}
     assert stub_source("no_such_module_at_all_xyz") is None
     assert module_funcdefs("no_such_module_at_all_xyz") == {}
+
+
+@pytest.mark.parametrize(
+    "class_name,module,first_param",
+    [("filter", "builtins", "cls"), ("GzipFile", "gzip", "self")],
+)
+def test_constructor_funcdefs_finds_new_or_init(class_name, module, first_param):
+    defs, _ = constructor_funcdefs(class_name, module)
+    assert defs
+    positional = [a.arg for a in defs[0].args.posonlyargs + defs[0].args.args]
+    assert positional[0] == first_param
+    assert len(positional) > 1
 
 
 def test_overloads_are_grouped():
