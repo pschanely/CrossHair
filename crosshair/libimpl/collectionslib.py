@@ -161,8 +161,8 @@ class ListBasedDeque(collections.abc.MutableSequence, CrossHairValue, Generic[T]
         except ValueError as exc:
             if sys.version_info >= (3, 14):
                 exc.args = ("deque.index(x): x not in deque",)
-            else:
-                exc.args = (f"{item!r} is not in deque",)
+            elif exc.args:
+                exc.args = (exc.args[0].replace(" in list", " in deque"),)
             raise
 
     def insert(self, index: int, item: T) -> None:

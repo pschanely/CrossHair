@@ -5255,6 +5255,26 @@ def test_list_index_on_concrete() -> None:
     assert actual == expected
 
 
+def test_list_index_on_concrete_with_start(space) -> None:
+    x = proxy_for_type(int, "x")
+    with ResumedTracing():
+        space.add(x == 3)
+        assert [1, 2, 3].index(x, 1) == 2
+
+
+def test_list_index_keeps_bounds_symbolic(space) -> None:
+    ls = proxy_for_type(List[int], "ls")
+    start = proxy_for_type(int, "start")
+    with ResumedTracing():
+        space.add(len(ls) == 3)
+        space.add(ls[2] == 7)
+        space.add(start >= 0)
+        space.add(start < 2)
+        assert ls.index(7, start, 3) <= 2
+        assert space.is_possible(start == 0)
+        assert space.is_possible(start == 1)
+
+
 def test_eval_namespaces() -> None:
     def f(i: int) -> int:
         """post: _ == i + 1"""
