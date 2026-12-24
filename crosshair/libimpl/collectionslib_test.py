@@ -151,15 +151,12 @@ def test_deque_maxlen(test_list) -> None:
     assert ls.maxlen == 5
 
 
-def test_deque_len_ok() -> None:
-    def f(ls: Deque[int]) -> Deque[int]:
-        """
-        post: len(_) == len(__old__.ls) + 1
-        """
+def test_deque_len_ok(space) -> None:
+    ls = proxy_for_type(Deque[int], "ls")
+    with ResumedTracing():
+        old_len = len(ls)
         ls.append(42)
-        return ls
-
-    check_states(f, CONFIRMED)
+        assert not space.is_possible(len(ls) != old_len + 1)
 
 
 @pytest.mark.demo
