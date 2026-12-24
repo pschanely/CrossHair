@@ -548,7 +548,7 @@ def check_set_compare(
 
 def check_set_bool(setobj: Union[Set[int], FrozenSet[int]]) -> ResultComparison:
     """post: _"""
-    return compare_results(lambda s: s, bool(setobj))
+    return compare_results(bool, setobj)
 
 
 def check_seq_concat_and_slice(seq1: List[int], seq2: List[int], slc: slice):
@@ -589,12 +589,12 @@ def check_int_to_bytes(val: int, big: bool, signed: bool):
 
 def check_str_getitem_index(string: str, idx: int) -> ResultComparison:
     """post: _"""
-    return compare_results(lambda s: s[idx], string)
+    return compare_results(lambda s, i: s[i], string, idx)
 
 
 def check_str_getitem_slice(string: str, start: int, end: int) -> ResultComparison:
     """post: _"""
-    return compare_results(lambda s: s[start:end], string)
+    return compare_results(lambda s, b, e: s[b:e], string, start, end)
 
 
 def check_str_capitalize(string: str) -> ResultComparison:

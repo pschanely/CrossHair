@@ -50,6 +50,7 @@ def whaa(x: int) -> int:
 
 
 def test_lru_cache_is_ignored():
+    _global_state[0] = 42
     with standalone_statespace as space:
         assert whaa(0) == 43
         assert whaa(1) == 44
