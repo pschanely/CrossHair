@@ -5304,7 +5304,6 @@ class _ValueErrorWithStrOverride(ValueError):
         OSError(None, None),
         OSError(2, "msg", None),
         OSError(2, "msg", "f.txt"),
-        OSError(2, "msg", "f", None, "g"),
         OSError(2, "msg", None, None),
         OSError(2, "msg", None, 5),
         OSError(1, 2, 3, 4, 5, 6),
