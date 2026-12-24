@@ -35,7 +35,6 @@ def test_reduce():
     with standalone_statespace as space:
         with NoTracing():
             string = LazyIntSymbolicStr(list(map(ord, "12 oofoo 12")))
-            tostrip = LazyIntSymbolicStr(list(map(ord, "2")))
         ret = functools.reduce(str.strip, [string, "1", "2"])
         assert ret == " oofoo 1"
 

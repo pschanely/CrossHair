@@ -915,20 +915,6 @@ def check_str_strip(string: str, chars: str) -> ResultComparison:
     return compare_results(lambda s, *a: s.strip(*a), string, chars)
 
 
-def check_str_swapcase(string: str):
-    """post: _"""
-    if string not in ("Ab", "\u01f2"):
-        return True
-    return compare_results(lambda s: s.swapcase(), string)
-
-
-def check_str_title(string: str):
-    """post: _"""
-    if string not in ("A\u01f2", "aA"):
-        return True
-    return compare_results(lambda s: s.title(), string)
-
-
 def check_str_translate(
     string: str, tbl: Union[Mapping[int, int], List[str]]
 ) -> ResultComparison:

@@ -66,8 +66,7 @@ def test_calcsize_with_symbolic_format(space) -> None:
     assert result == 2
 
 
-def test_pack_with_padding_and_symbolic_int(space) -> None:
-    """Padding 'x' does not consume pack arguments; size includes pad bytes."""
+def test_unpack_char_stays_symbolic(space) -> None:
     x = proxy_for_type(int, "x")
     with ResumedTracing():
         space.add(x >= -32768)

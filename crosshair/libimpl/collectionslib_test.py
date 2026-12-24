@@ -146,7 +146,7 @@ def test_deque_rotate_left(test_list) -> None:
     assert test_list.popleft() == 2
 
 
-def test_deque_maxlen(test_list) -> None:
+def test_deque_maxlen() -> None:
     ls = ListBasedDeque([1, 2, 3], 5)
     assert ls.maxlen == 5
 
@@ -200,7 +200,7 @@ def test_deque_eq():
         assert deque([1, 2]) != ListBasedDeque([1, 55])
 
 
-def test_defaultdict_repr_equiv(test_list) -> None:
+def test_defaultdict_equality() -> None:
     def f(symbolic: DefaultDict[int, int]) -> Tuple[dict, dict]:
         """post: _[0] == _[1]"""
         concrete = defaultdict(symbolic.default_factory, symbolic.items())
@@ -219,7 +219,7 @@ def test_defaultdict_basic_fail() -> None:
     check_states(f, POST_FAIL)
 
 
-def test_defaultdict_default_fail(test_list) -> None:
+def test_defaultdict_default_fail() -> None:
     def f(a: DefaultDict[int, int], k: int) -> None:
         """
         pre: a.default_factory is not None
@@ -231,7 +231,7 @@ def test_defaultdict_default_fail(test_list) -> None:
     check_states(f, POST_FAIL)
 
 
-def test_defaultdict_default_ok(test_list) -> None:
+def test_defaultdict_default_ok() -> None:
     def f(a: DefaultDict[int, int], k: int) -> DefaultDict[int, int]:
         """
         pre: len(a) == 0 and a.default_factory is not None

@@ -135,8 +135,10 @@ def test_path_cover_lambda() -> None:
         else:
             return "hello"
 
-    assert path_cover(FunctionInfo.from_fn(lambdaFn), OPTS, CoverageType.OPCODE)
-    # TODO: more detailed assert?
+    paths = path_cover(FunctionInfo.from_fn(lambdaFn), OPTS, CoverageType.OPCODE)
+    results = [p.result for p in paths]
+    assert repr("hello") in results
+    assert any(r.isdigit() for r in results)
 
 
 def test_path_cover_pytest_output() -> None:
