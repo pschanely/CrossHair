@@ -5523,10 +5523,10 @@ def _getattr(obj: object, name: str, default=_MISSING) -> object:
         if isinstance(name, AnySymbolicStr):
             fork_on_useful_attr_names(obj, name)  # type: ignore
             name = realize(name)
-        if default is _MISSING:
-            return getattr(obj, name)
-        else:
-            return getattr(obj, name, default)
+    if default is _MISSING:
+        return getattr(obj, name)
+    else:
+        return getattr(obj, name, default)
 
 
 def _hasattr(obj: object, name: str) -> bool:
@@ -5534,7 +5534,7 @@ def _hasattr(obj: object, name: str) -> bool:
         if isinstance(name, AnySymbolicStr):
             fork_on_useful_attr_names(obj, name)  # type: ignore
             name = realize(name)
-        return hasattr(obj, name)
+    return hasattr(obj, name)
 
 
 def _hash(obj: Hashable) -> int:
