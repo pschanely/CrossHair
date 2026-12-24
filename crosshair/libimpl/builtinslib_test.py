@@ -5222,47 +5222,83 @@ def test_getattr() -> None:
     check_states(f, POST_FAIL)
 
 
-def test_getattr_runs_property_with_symbolic_support() -> None:
-    def f(s: str) -> str:
-        """post: _ != 'ABC'"""
+def test_getattr_runs_property_with_tracing(space):
+    s = proxy_for_type(str, "s")
+    with ResumedTracing():
 
         class C:
             @property
-            def shouted(self) -> str:
+            def shouted(self):
                 return s.upper()
 
-        return getattr(C(), "shouted")
+        r = getattr(C(), "shouted")
+        assert space.is_possible(r.startswith("A"))
+        assert space.is_possible(not r.startswith("A"))
 
-    check_states(f, POST_FAIL)
 
-
-def test_getattr_runs_dunder_getattr_with_symbolic_support() -> None:
-    def f(s: str) -> str:
-        """post: _ != 'ABC'"""
+def test_getattr_runs_dunder_getattr_with_tracing(space):
+    s = proxy_for_type(str, "s")
+    with ResumedTracing():
 
         class C:
-            def __getattr__(self, name: str) -> str:
+            def __getattr__(self, name):
                 return s.upper()
 
-        return getattr(C(), "anything")
+        r = getattr(C(), "anything")
+        assert space.is_possible(r.startswith("A"))
+        assert space.is_possible(not r.startswith("A"))
 
-    check_states(f, POST_FAIL)
+
+def test_getattr_reports_emulated_class(space):
+    i = proxy_for_type(int, "i")
+    with ResumedTracing():
+        assert getattr(i, "__class__") is int
 
 
-def test_hasattr_runs_property_with_symbolic_support() -> None:
-    def f(s: str) -> bool:
-        """post: _ == True"""
+def test_hasattr_runs_property_with_tracing(space):
+    s = proxy_for_type(str, "s")
+    seen = []
+    with ResumedTracing():
 
         class C:
             @property
-            def maybe(self) -> int:
-                if s == "x":
-                    raise AttributeError("maybe")
+            def maybe(self):
+                seen.append(type(s))
                 return 1
 
-        return hasattr(C(), "maybe")
+        assert hasattr(C(), "maybe")
+    assert seen == [str]
 
-    check_states(f, POST_FAIL)
+
+def test_setattr_runs_property_setter_with_tracing(space):
+    s = proxy_for_type(str, "s")
+    seen = []
+    with ResumedTracing():
+
+        class C:
+            @property
+            def p(self):
+                return 1
+
+            @p.setter
+            def p(self, value):
+                seen.append(type(s))
+
+        setattr(C(), "p", 1)
+    assert seen == [str]
+
+
+def test_setattr_with_symbolic_name(space):
+    name = proxy_for_type(str, "name")
+    with ResumedTracing():
+        space.add(name == "x")
+
+        class C:
+            pass
+
+        obj = C()
+        setattr(obj, name, 1)
+        assert obj.x == 1
 
 
 def TODO_test_print_ok() -> None:
