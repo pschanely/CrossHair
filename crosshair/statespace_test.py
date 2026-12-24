@@ -231,6 +231,50 @@ def test_nondeterministic_realization_is_detected(add_constraint):
         _run_in_space(space2, second_iteration)
 
 
+def _count_solver_checks(space):
+    checks = []
+    solver_is_sat = space.solver.is_sat
+
+    def is_sat(*exprs):
+        checks.append(exprs)
+        return solver_is_sat(*exprs)
+
+    space.solver.is_sat = is_sat
+    return checks
+
+
+def test_detached_realization_follows_the_model():
+    x = smt.const("x", smt.int_sort)
+    space = SimpleStateSpace()
+
+    def run():
+        space.add(smt.gt(x, smt.int_val(0)))
+        with ResumedTracing():
+            space.detach_path()
+        model_x = smt.to_python(smt.model_eval(space.witness(), x))
+        checks = _count_solver_checks(space)
+        assert space.find_model_value(x) == model_x
+        assert checks == []
+
+    _run_in_space(space, run)
+
+
+@pytest.mark.parametrize("required", [True, False])
+def test_detached_branch_takes_a_required_side_over_the_model(required):
+    x = smt.const("x", smt.int_sort)
+    space = SimpleStateSpace()
+
+    def run():
+        with ResumedTracing():
+            space.detach_path()
+        is_seven = smt.eq(x, smt.int_val(7))
+        model_says_seven = smt.model_satisfies(space.witness(), is_seven)
+        expr = is_seven if model_says_seven != required else smt.not_(is_seven)
+        assert space.choose_possible(expr, float(required)) == required
+
+    _run_in_space(space, run)
+
+
 def test_is_possible_does_not_affect_realization():
     x = smt.const("x", smt.int_sort)
 
