@@ -2677,7 +2677,7 @@ def test_str_rfind() -> None:
 def test_str_rfind_notfound() -> None:
     with standalone_statespace, NoTracing():
         string = LazyIntSymbolicStr(list(map(ord, "ababb")))
-        assert string.rfind("ab") == 2
+        assert string.rfind("ba", 3) == -1
 
 
 def test_str_split_limits():
@@ -3456,8 +3456,9 @@ def test_list_equality() -> None:
 def test_list_equality_mismatched_element_sorts(space) -> None:
     a = proxy_for_type(List[int], "a")
     b = proxy_for_type(List[float], "b")
-    for op in (lambda a, b: a == b, lambda a, b: a != b, lambda a, b: a < b):
-        op(a, b)  # must not raise
+    with ResumedTracing():
+        for op in (lambda a, b: a == b, lambda a, b: a != b, lambda a, b: a < b):
+            op(a, b)  # must not raise
 
 
 def test_list_extend_literal_unknown() -> None:
@@ -4780,7 +4781,7 @@ def test_set_independence(space):
         s = set()
         copy = set(s)
         s |= s
-        s != copy
+        assert not (s != copy)
 
 
 def test_frozenset___or__(space):

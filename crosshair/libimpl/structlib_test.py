@@ -183,59 +183,38 @@ def test_pack_into(space) -> None:
 
 
 @pytest.mark.parametrize(
-    "fn,args,exc_type,exc_message",
+    "fn,args",
     [
-        (
-            struct.unpack,
-            (1, b"a"),
-            TypeError,
-            "Struct() argument 1 must be a str or bytes object, not int",
-        ),
-        (
-            struct.unpack,
-            ("i", 1),
-            TypeError,
-            "a bytes-like object is required, not 'int'",
-        ),
-        (
-            struct.pack_into,
-            ("i", 1, 0, 1),
-            TypeError,
-            (
-                "pack_into() argument 2 must be read-write bytes-like object, not int"
-                if sys.version_info >= (3, 15)
-                else "argument must be read-write bytes-like object, not int"
-            ),
-        ),
-        (
-            struct.unpack_from,
-            ("i", 1, 0),
-            TypeError,
-            "a bytes-like object is required, not 'int'",
-        ),
-        (
-            struct.iter_unpack,
-            ("b", 1),
-            TypeError,
-            "a bytes-like object is required, not 'int'",
-        ),
-        (
-            struct.pack_into,
-            ("i", bytearray(4), "0", 1),
-            TypeError,
-            "'str' object cannot be interpreted as an integer",
-        ),
-        (
-            struct.unpack_from,
-            ("i", b"abcd", "0"),
-            TypeError,
-            "'str' object cannot be interpreted as an integer",
-        ),
+        (struct.unpack, (1, b"a")),
+        (struct.unpack, ("i", 1)),
+        (struct.pack_into, ("i", 1, 0, 1)),
+        (struct.unpack_from, ("i", 1, 0)),
+        (struct.iter_unpack, ("b", 1)),
+        (struct.pack_into, ("i", bytearray(4), "0", 1)),
+        (struct.unpack_from, ("i", b"abcd", "0")),
+        (struct.pack_into, (">h", bytearray(4), 3, 1)),
+        (struct.pack_into, (">h", bytearray(4), -1, 1)),
+        (struct.pack_into, (">h", bytearray(4), -5, 1)),
+        (struct.iter_unpack, ("h", b"abc")),
+        (struct.iter_unpack, ("", b"ab")),
     ],
 )
-def test_type_errors_match_struct(fn, args, exc_type, exc_message) -> None:
-    with pytest.raises(exc_type, match=re.escape(exc_message)):
+def test_errors_match_struct(space, fn, args) -> None:
+    with pytest.raises(Exception) as native_error:
         fn(*args)
+    with ResumedTracing(), pytest.raises(native_error.type) as symbolic_error:
+        fn(*args)
+    assert str(symbolic_error.value) == str(native_error.value)
+
+
+@pytest.mark.parametrize("offset", [0, 2, -2, -4])
+def test_pack_into_writes_in_place(space, offset) -> None:
+    native_buf = bytearray(4)
+    struct.pack_into(">h", native_buf, offset, 258)
+    buf = bytearray(4)
+    with ResumedTracing():
+        struct.pack_into(">h", buf, offset, 258)
+    assert buf == native_buf
 
 
 def test_positional_only_signature_rejections():

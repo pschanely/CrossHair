@@ -1318,8 +1318,8 @@ def test_meeting_class_preconditions() -> None:
         pokeable.safe_pokeby(-1)
         return pokeable.x
 
-    analyze_function(f)
-    # TODO: this doesn't test anything?
+    actual, expected = check_exec_err(f, "PreconditionFailed")
+    assert actual == expected
 
 
 def test_enforced_fn_preconditions() -> None:
