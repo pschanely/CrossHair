@@ -5185,7 +5185,7 @@ def test_repr_ok(space):
         assert isinstance(repr(x), str)
 
 
-def test_str_of_tuple_with_symbolic(space) -> None:
+def test_str_of_tuple_with_symbolic(space):
     x = proxy_for_type(int, "x")
     with ResumedTracing():
         space.add(x == 4)
@@ -5253,7 +5253,7 @@ def test_super_str_uses_patched_repr(space):
 )
 def test_exception_str_and_repr_with_symbolic(
     space, make_exception, expected_str, expected_repr
-) -> None:
+):
     x = proxy_for_type(int, "x")
     with ResumedTracing():
         space.add(x == 7)
@@ -5325,19 +5325,19 @@ class _ValueErrorWithStrOverride(ValueError):
     ],
     ids=repr,
 )
-def test_exception_str_and_repr_match_native(exc) -> None:
+def test_exception_str_and_repr_match_native(exc):
     expected = (str(exc), repr(exc))
     with standalone_statespace:
         assert (str(exc), repr(exc)) == expected
 
 
-def test_exception_str_rejects_wrong_self_type(space) -> None:
+def test_exception_str_rejects_wrong_self_type(space):
     with ResumedTracing():
         with pytest.raises(TypeError, match="requires a 'KeyError' object"):
             KeyError.__str__(ValueError(1))
 
 
-def test_str_of_caught_exception_with_symbolic() -> None:
+def test_str_of_caught_exception_with_symbolic():
     def f(x: int) -> str:
         """post: _ != "42" """
         try:
