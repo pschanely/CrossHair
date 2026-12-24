@@ -176,7 +176,6 @@ def test_format_matches_real_decimal(value, spec):
 
 
 def test_precision():
-    """post: _"""
     d1, d2 = Decimal("3.4445"), Decimal("1.0023")
     expected = Decimal("4.45")
     assert d1 + d2 != expected
@@ -187,16 +186,3 @@ def test_precision():
         with localcontext() as ctx:
             ctx.prec = 1
             assert +expected == Decimal("4")
-
-
-# Still working on this! (rn, issue with z3 int exponent vars becoming reals)
-# def test_decimal_end_to_end():
-#     def add_tax(price: Decimal):
-#         """post: _ != Decimal('1.05')"""
-#         ctx = ExtendedContext.copy()
-#         ctx.prec = 3
-#         with localcontext(ctx):
-#             return price + Decimal("0.05")
-#             # return price * Decimal("1.05")
-
-#     check_states(add_tax, POST_FAIL)

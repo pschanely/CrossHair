@@ -420,14 +420,11 @@ def test_tracer_propagates_errors():
     mod = ExplodingModule()
     COMPOSITE_TRACER.push_module(mod)
     try:
-        with COMPOSITE_TRACER:
+        with pytest.raises(Explode), COMPOSITE_TRACER:
             x, y = 1, 3
-            print(x + y)
-    except Explode:
-        pass
-    else:
-        assert mod.was_called
-    COMPOSITE_TRACER.pop_config(mod)
+            x + y
+    finally:
+        COMPOSITE_TRACER.pop_config(mod)
 
 
 def test_deadline_check_runs_periodically_until_it_raises():

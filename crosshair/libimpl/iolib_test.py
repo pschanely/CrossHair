@@ -15,5 +15,4 @@ def test_StringIO_newlines(nl) -> None:
     with standalone_statespace as space:
         symbolic_input = BackedStringIO(text, newline=nl)
         symbolic_output = deep_realize(symbolic_input.readlines())
-    print(nl, concrete_output)
     assert symbolic_output == concrete_output

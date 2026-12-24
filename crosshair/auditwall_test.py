@@ -47,7 +47,7 @@ def test_windows_command_roundtrip():
 
 
 def test_fs_read_allowed():
-    assert call([pyexec, __file__, "read_open", "withwall"]) != 10
+    assert call([pyexec, __file__, "read_open", "withwall"]) == 0
 
 
 def test_scandir_allowed():

@@ -934,23 +934,6 @@ def test_final_with_concrete_proxy(space):
 
 
 # TODO: precondition strengthening check
-def TODO_test_cannot_strengthen_inherited_preconditions():
-    class PowerHungrySmokeDetector(SmokeDetector):
-        _battery_power: int
-
-        def signaling_alarm(self, air_samples: List[int]) -> bool:
-            """
-            pre: self._is_plugged_in
-            pre: self._battery_power > 0
-            """
-            return AirSample.SMOKE in air_samples
-
-    actual, expected = check_messages(
-        analyze_class(PowerHungrySmokeDetector), state=MessageType.PRE_UNSAT
-    )
-    assert actual == expected
-
-
 def test_newtype() -> None:
     T = TypeVar("T")
     Number = NewType("Number", int)
@@ -2049,34 +2032,6 @@ def test_max_iterations_zero_does_not_crash():
     msgs = run_checkables(analyze_function(f, opts))
     states = {m.state for m in msgs}
     assert EXEC_ERR not in states
-
-
-def profile():
-    # This is a scratch area to run quick profiles.
-    def f(x: int) -> int:
-        """
-        post: _ != 123456
-        """
-        return hash(x)
-
-    check_states(f, AnalysisOptionSet(max_iterations=20)) == {
-        MessageType.CANNOT_CONFIRM
-    }
-
-
-if __name__ == "__main__":
-    if ("-v" in sys.argv) or ("--verbose" in sys.argv):
-        set_debug(True)
-    if "-p" in sys.argv:
-        import time
-
-        t0 = time.time()
-        profile()
-        print("check seconds:", time.time() - t0)
-    elif "-t" in sys.argv:
-        import cProfile
-
-        cProfile.run("profile()", "out.pprof")
 
 
 def test_unreproducible_float_counterexample_is_not_reported() -> None:

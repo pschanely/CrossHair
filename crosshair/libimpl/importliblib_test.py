@@ -1,7 +1,8 @@
 import subprocess
 import sys
+import textwrap
+from pathlib import Path
 
-from crosshair.main import Path, textwrap
 from crosshair.test_util import simplefs
 
 DYNAMIC_IMPORT = {

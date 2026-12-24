@@ -2228,6 +2228,18 @@ def test_str_rsplit_fail() -> None:
     check_states(f, POST_FAIL)
 
 
+@pytest.mark.parametrize(
+    "text,method",
+    [("Ab", "swapcase"), ("\u01f2", "swapcase"), ("A\u01f2", "title"), ("aA", "title")],
+)
+def test_str_case_conversion_matches_native(space, text, method) -> None:
+    s = proxy_for_type(str, "s")
+    with ResumedTracing():
+        space.add(s == text)
+        converted = getattr(s, method)()
+        assert not space.is_possible(converted != getattr(text, method)())
+
+
 def test_str_partition_ok(space) -> None:
     s = proxy_for_type(str, "s")
     with ResumedTracing():
@@ -5394,7 +5406,6 @@ def test_memoryview_compare():
 
 
 def test_memoryview_cast():
-    """post: _"""
     with standalone_statespace as space:
         val = proxy_for_type(int, "val")
         space.add(val == 254)
@@ -5411,7 +5422,6 @@ def test_memoryview_context_manager():
 
 
 def test_memoryview_toreadonly():
-    """post: _"""
     with standalone_statespace as space:
         mv = memoryview(proxy_for_type(bytearray, "mv"))
         space.add(mv.__len__() == 1)
@@ -5424,7 +5434,6 @@ def test_memoryview_toreadonly():
 
 
 def test_memoryview_properties():
-    """post: _"""
     with standalone_statespace as space:
         symbolic_mv = proxy_for_type(memoryview, "symbolic_mv")
         space.add(symbolic_mv.__len__() == 1)
