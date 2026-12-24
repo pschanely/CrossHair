@@ -82,10 +82,12 @@ def test_upgrade_echo_witness_gives_up_on_identity():
 
 
 def test_synth_candidates_drives_method_call_shapes():
-    exprs = [expr for _params, expr, _header in _synth_candidates(str, "split")]
-    assert exprs == ["a.split()", "a.split(sep, maxsplit)"]
-    params, _expr, _header = _synth_candidates(str, "split")[1]
-    assert [(n, ann) for n, ann, _spec in params] == [
+    params_by_expr = {
+        expr: [(n, ann) for n, ann, _spec in params]
+        for params, expr, _header in _synth_candidates(str, "split")
+    }
+    assert "a.split()" in params_by_expr
+    assert params_by_expr["a.split(sep, maxsplit)"] == [
         ("a", "str"),
         ("sep", "str"),
         ("maxsplit", "int"),

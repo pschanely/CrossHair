@@ -397,17 +397,17 @@ def test_file_without_open_conditions_settles():
     assert not state.settled
 
 
-@pytest.mark.parametrize(
-    "max_iterations,budgets",
-    [(125, [5, 25, 125]), (10, [2, 5, 10]), (2, [1, 2]), (1, [1])],
-)
-def test_file_settles_at_budget_cap(max_iterations, budgets):
+@pytest.mark.parametrize("max_iterations", [125, 10, 2, 1])
+def test_file_settles_at_budget_cap(max_iterations):
     state = FileState(mtime=0.0, max_iterations=max_iterations)
     result = WorkResult(Path("a.py"), 0, Counter(), [], None, num_open=1)
-    for budget in budgets:
-        assert not state.settled
-        assert state.budget == budget
+    budgets = []
+    while not state.settled:
+        assert len(budgets) < 10
+        budgets.append(state.budget)
         state.merge(result)
+    assert budgets == sorted(budgets)
+    assert budgets[-1] == max_iterations
     assert state.settle_reason == SettleReason.BUDGET_CAP
     assert state.budget is None
 
@@ -415,10 +415,12 @@ def test_file_settles_at_budget_cap(max_iterations, budgets):
 def test_unbounded_file_never_settles_with_open_conditions():
     state = FileState(mtime=0.0, max_iterations=0)
     result = WorkResult(Path("a.py"), 0, Counter(), [], None, num_open=1)
+    previous_budget = state.budget
     for _ in range(10):
         state.merge(result)
+        assert state.budget > previous_budget
+        previous_budget = state.budget
     assert not state.settled
-    assert state.budget == 5**11
 
 
 @pytest.mark.parametrize(

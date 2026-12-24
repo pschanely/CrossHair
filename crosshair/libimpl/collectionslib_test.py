@@ -45,16 +45,11 @@ def test_deque_appendleft(test_list) -> None:
     assert test_list.popleft() == 0
 
 
-def test_deque_appendleft_with_full_deque(test_list) -> None:
+def test_deque_appendleft_with_full_deque() -> None:
     temp_list = ListBasedDeque([1, 2, 3, 4, 5], maxlen=5)
     temp_list.appendleft(42)
+    assert len(temp_list) == 5
     assert temp_list.popleft() == 42 and temp_list.pop() == 4
-
-
-def test_deque_appendleft_doesnt_increase_size_with_maxlen(test_list) -> None:
-    temp_list = ListBasedDeque([1, 2, 3, 4, 5], maxlen=5)
-    temp_list.appendleft(42)
-    assert len(temp_list) == temp_list.maxlen
 
 
 def test_deque_append(test_list) -> None:
@@ -62,16 +57,11 @@ def test_deque_append(test_list) -> None:
     assert test_list.pop() == 0
 
 
-def test_deque_append_with_full_deque(test_list) -> None:
+def test_deque_append_with_full_deque() -> None:
     temp_list = ListBasedDeque([1, 2, 3, 4, 5], maxlen=5)
     temp_list.append(42)
+    assert len(temp_list) == 5
     assert temp_list.pop() == 42 and temp_list.popleft() == 2
-
-
-def test_deque_append_doesnt_increase_size_with_maxlen(test_list) -> None:
-    temp_list = ListBasedDeque([1, 2, 3, 4, 5], maxlen=5)
-    temp_list.append(42)
-    assert len(temp_list) == temp_list.maxlen
 
 
 def test_deque_clear(test_list) -> None:

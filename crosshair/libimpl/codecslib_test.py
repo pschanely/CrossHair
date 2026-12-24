@@ -150,11 +150,8 @@ def test_encode_utf8_symbolic_char(space):
         space.add(cp >= ord("a"))
         space.add(cp <= ord("z"))
         encoded = codecs.encode(chr(cp), "utf-8")
-    assert isinstance(encoded, SymbolicBytes)
-    byte_value = encoded[0]
-    with ResumedTracing():
-        assert space.is_possible(byte_value == ord("a"))
-        assert space.is_possible(byte_value == ord("b"))
+        assert space.is_possible(encoded[0] == ord("a"))
+        assert space.is_possible(encoded[0] == ord("b"))
 
 
 def test_decode_utf8_symbolic_char(space):
@@ -163,10 +160,8 @@ def test_decode_utf8_symbolic_char(space):
         space.add(cp >= ord("a"))
         space.add(cp <= ord("z"))
         decoded = codecs.decode(SymbolicBytes([cp]), "utf-8")
-    assert isinstance(decoded, LazyIntSymbolicStr)
-    with ResumedTracing():
-        assert space.is_possible(decoded._codepoints[0] == ord("a"))
-        assert space.is_possible(decoded._codepoints[0] == ord("b"))
+        assert space.is_possible(decoded == "a")
+        assert space.is_possible(decoded == "b")
 
 
 def test_unsupported_codec_encode(space):

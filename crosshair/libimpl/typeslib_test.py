@@ -15,7 +15,7 @@ def test_mappingproxy_repr(space):
 def test_mappingproxy_deep_realize(space):
     inner = proxy_for_type(Dict[int, int], "inner")
     with ResumedTracing():
-        space.add(inner._inner.__len__() == 1)
+        space.add(len(inner) == 1)
         key = next(iter(inner.keys()))
     assert type(key) is SymbolicInt
     orig = MappingProxyType(inner)

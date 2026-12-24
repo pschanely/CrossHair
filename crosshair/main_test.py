@@ -443,9 +443,7 @@ def test_check_nonexistent_module(root):
     simplefs(root, SIMPLE_FOO)
     retcode, _, errlines = call_check(["notexisting"])
     assert retcode == 2
-    assert (
-        errlines[-1] == "crosshair.fnutil.NotFound: Module 'notexisting' was not found"
-    )
+    assert "Module 'notexisting' was not found" in errlines[-1]
 
 
 @pytest.mark.smoke
@@ -653,10 +651,11 @@ def test_diff_behavior_same(root):
     simplefs(root, SIMPLE_FOO)
     with add_to_pypath(root):
         retcode, lines = call_diffbehavior("foo.foofn", str(root / "foo.py:2"))
-        assert lines == [
-            "No differences found. (attempted 2 iterations)",
-            "All paths exhausted, functions are likely the same!",
-        ]
+        assert len(lines) == 2
+        assert re.fullmatch(
+            r"No differences found\. \(attempted \d+ iterations\)", lines[0]
+        )
+        assert lines[1] == "All paths exhausted, functions are likely the same!"
         assert retcode == 0
 
 

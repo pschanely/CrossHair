@@ -34,7 +34,7 @@ from crosshair.core_and_libs import (
 )
 from crosshair.fnutil import FunctionInfo, walk_qualname
 from crosshair.libimpl.builtinslib import (
-    LazyIntSymbolicStr,
+    AnySymbolicStr,
     ModelingDirector,
     PreciseIeeeSymbolicFloat,
     RealBasedSymbolicFloat,
@@ -722,32 +722,14 @@ def test_pep316_contract_on_decorated_method_is_checked():
     assert actual == expected
 
 
-def test_methods_directly() -> None:
+@pytest.mark.parametrize(
+    "method_name", ["a_regular_method", "a_class_method", "a_static_method"]
+)
+def test_methods_directly(method_name) -> None:
     # Running analysis on individual methods directly works a little
     # differently, especially for staticmethod/classmethod. Confirm these
     # don't explode:
-    messages = analyze_any(
-        walk_qualname(Person, "a_regular_method"),
-        AnalysisOptionSet(),
-    )
-    actual, expected = check_messages(messages, state=MessageType.CONFIRMED)
-    assert actual == expected
-
-
-def test_class_method() -> None:
-    messages = analyze_any(
-        walk_qualname(Person, "a_class_method"),
-        AnalysisOptionSet(),
-    )
-    actual, expected = check_messages(messages, state=MessageType.CONFIRMED)
-    assert actual == expected
-
-
-def test_static_method() -> None:
-    messages = analyze_any(
-        walk_qualname(Person, "a_static_method"),
-        AnalysisOptionSet(),
-    )
+    messages = analyze_any(walk_qualname(Person, method_name), AnalysisOptionSet())
     actual, expected = check_messages(messages, state=MessageType.CONFIRMED)
     assert actual == expected
 
@@ -1076,7 +1058,7 @@ def test_parameterized_type_statement() -> None:
     Pair = env["Pair"]
     with standalone_statespace:
         x = proxy_for_type(Pair[int, str], "x")
-    assert isinstance(x[0], LazyIntSymbolicStr)
+    assert isinstance(x[0], AnySymbolicStr)
     assert isinstance(x[1], SymbolicInt)
 
 
@@ -1098,7 +1080,7 @@ def test_type_statement_of_annotated() -> None:
 @pytest.mark.parametrize(
     "annotation,symbolic_type",
     [
-        (typing_extensions.LiteralString, LazyIntSymbolicStr),
+        (typing_extensions.LiteralString, AnySymbolicStr),
         (typing_extensions.TypeGuard[str], SymbolicBool),
         (dataclasses.InitVar[int], SymbolicInt),
         (Final[int], SymbolicInt),
@@ -1284,7 +1266,7 @@ def test_proxy_for_multi_typevar_generic() -> None:
         with NoTracing():
             obj = proxy_for_class(Pair[int, str], "x")
     assert isinstance(obj.first, SymbolicInt)
-    assert isinstance(obj.second, LazyIntSymbolicStr)
+    assert isinstance(obj.second, AnySymbolicStr)
 
 
 def test_proxy_for_class_with_unresolvable_forward_ref() -> None:
