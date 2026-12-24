@@ -1,0 +1,3 @@
+* ``getattr()`` and ``hasattr()`` now run properties and ``__getattr__``
+  with symbolic support, matching direct attribute access.
+  (`see #670 <https://github.com/pschanely/CrossHair/issues/670>`__)

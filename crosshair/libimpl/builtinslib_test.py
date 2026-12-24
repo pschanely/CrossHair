@@ -5222,6 +5222,49 @@ def test_getattr() -> None:
     check_states(f, POST_FAIL)
 
 
+def test_getattr_runs_property_with_symbolic_support() -> None:
+    def f(s: str) -> str:
+        """post: _ != 'ABC'"""
+
+        class C:
+            @property
+            def shouted(self) -> str:
+                return s.upper()
+
+        return getattr(C(), "shouted")
+
+    check_states(f, POST_FAIL)
+
+
+def test_getattr_runs_dunder_getattr_with_symbolic_support() -> None:
+    def f(s: str) -> str:
+        """post: _ != 'ABC'"""
+
+        class C:
+            def __getattr__(self, name: str) -> str:
+                return s.upper()
+
+        return getattr(C(), "anything")
+
+    check_states(f, POST_FAIL)
+
+
+def test_hasattr_runs_property_with_symbolic_support() -> None:
+    def f(s: str) -> bool:
+        """post: _ == True"""
+
+        class C:
+            @property
+            def maybe(self) -> int:
+                if s == "x":
+                    raise AttributeError("maybe")
+                return 1
+
+        return hasattr(C(), "maybe")
+
+    check_states(f, POST_FAIL)
+
+
 def TODO_test_print_ok() -> None:
     def f(x: int) -> bool:
         """
