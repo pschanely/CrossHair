@@ -257,14 +257,13 @@ def test_number_promotion_compare_ok(space: StateSpace) -> None:
     assert realize(cond) is True
 
 
-def test_numeric_promotions() -> None:
-    def f(b: bool, i: int) -> Tuple[int, float, float]:
-        """
-        post: _ != (101, 4.5, 13.5)
-        """
-        return ((b + 100), (b + 3.5), (i + 3.5))
-
-    check_states(f, POST_FAIL)
+def test_numeric_promotions(space) -> None:
+    b = proxy_for_type(bool, "b")
+    i = proxy_for_type(int, "i")
+    with ResumedTracing():
+        assert space.is_possible(
+            (b + 100 == 101) & (b + 3.5 == 4.5) & (i + 3.5 == 13.5)
+        )
 
 
 def test_float_as_bool() -> None:
@@ -624,14 +623,10 @@ def test_int___sub___method():
     check_states(f, POST_FAIL)
 
 
-def test_int___rsub__() -> None:
-    def f(i: int) -> float:
-        """
-        post: _ != 42
-        """
-        return 1 - i
-
-    check_states(f, POST_FAIL)
+def test_int___rsub__(space) -> None:
+    i = proxy_for_type(int, "i")
+    with ResumedTracing():
+        assert space.is_possible(1 - i == 42)
 
 
 @pytest.mark.demo
@@ -744,16 +739,10 @@ def test_round_unknown() -> None:
     check_states(f, CANNOT_CONFIRM)
 
 
-def test_mismatched_types() -> None:
-    def f(x: float, y: list) -> float:
-        """
-        pre: x == 1.0 and y == []
-        post: _ == 1
-        """
-        return x + y  # type: ignore
-
-    actual, expected = check_exec_err(f, "TypeError: unsupported operand type")
-    assert actual == expected
+def test_mismatched_types(space) -> None:
+    x = proxy_for_type(float, "x")
+    with ResumedTracing(), pytest.raises(TypeError, match="unsupported operand type"):
+        x + []  # type: ignore
 
 
 def test_bool_bitwise_negation(space: StateSpace) -> None:
@@ -1030,15 +1019,11 @@ def test_float___pow___operator():
     check_states(f, POST_FAIL)
 
 
-def test_int_bitwise_find_negative_input():
-    def f(x: int) -> int:
-        """
-        pre: x < 0
-        post: _ != 7
-        """
-        return x & 255
-
-    check_states(f, POST_FAIL)
+def test_int_bitwise_find_negative_input(space):
+    x = proxy_for_type(int, "x")
+    with ResumedTracing():
+        space.add(x < 0)
+        assert space.is_possible((x & 255) == 7)
 
 
 @pytest.mark.parametrize("val", [-256, 2**16] + list(range(-4, 9, 2)))
@@ -1436,15 +1421,11 @@ def test_str___mul___method() -> None:
     check_states(f, POST_FAIL)
 
 
-def test_str___mul___ok() -> None:
-    def f(a: str) -> str:
-        """
-        pre: len(a) == 2
-        post: len(_) == 10
-        """
-        return a * 3 + 2 * a
-
-    check_states(f, CONFIRMED)
+def test_str___mul___ok(space) -> None:
+    a = proxy_for_type(str, "a")
+    with ResumedTracing():
+        space.add(len(a) == 2)
+        assert not space.is_possible(len(a * 3 + 2 * a) != 10)
 
 
 def test_str___mul___by_symbolic_fail() -> None:
@@ -1806,12 +1787,10 @@ def test_str_find_does_not_realize_string_length() -> None:
     check_states(f, POST_FAIL)
 
 
-def test_str_find_with_limits_ok() -> None:
-    def f(a: str) -> int:
-        """post: _ == -1"""
-        return a.find("abc", 1, 3)
-
-    check_states(f, CONFIRMED)
+def test_str_find_with_limits_ok(space) -> None:
+    a = proxy_for_type(str, "a")
+    with ResumedTracing():
+        assert not space.is_possible(a.find("abc", 1, 3) != -1)
 
 
 @pytest.mark.parametrize("method", ["find", "rfind", "count"])
@@ -1838,12 +1817,10 @@ def test_bytes_search_with_end_stays_symbolic(space, method) -> None:
         assert space.is_possible(result == 1)
 
 
-def test_str_find_with_negative_limits_fail() -> None:
-    def f(a: str) -> int:
-        """post: _ == -1"""
-        return a.find("ab", -2, 3)
-
-    check_states(f, POST_FAIL)
+def test_str_find_with_negative_limits_fail(space) -> None:
+    a = proxy_for_type(str, "a")
+    with ResumedTracing():
+        assert space.is_possible(a.find("ab", -2, 3) != -1)
 
 
 def test_str_ljust_fail() -> None:
@@ -1854,20 +1831,16 @@ def test_str_ljust_fail() -> None:
     check_states(f, POST_FAIL)
 
 
-def test_str_rfind_with_limits_ok() -> None:
-    def f(a: str) -> int:
-        """post: _ == -1"""
-        return a.rfind("abc", 1, 3)
-
-    check_states(f, CONFIRMED)
+def test_str_rfind_with_limits_ok(space) -> None:
+    a = proxy_for_type(str, "a")
+    with ResumedTracing():
+        assert not space.is_possible(a.rfind("abc", 1, 3) != -1)
 
 
-def test_str_rfind_with_negative_limits_fail() -> None:
-    def f(a: str) -> int:
-        """post: _ == -1"""
-        return a.rfind("ab", -2, 3)
-
-    check_states(f, POST_FAIL)
+def test_str_rfind_with_negative_limits_fail(space) -> None:
+    a = proxy_for_type(str, "a")
+    with ResumedTracing():
+        assert space.is_possible(a.rfind("ab", -2, 3) != -1)
 
 
 def test_str_rindex_fail() -> None:
@@ -1964,15 +1937,11 @@ def test_symbolic_bytes_find_inverts():
     check_states(f, POST_FAIL)
 
 
-def test_symbolic_bytes_replace_inverts():
-    def f(a: bytes) -> bytes:
-        """
-        pre: len(a) == 2
-        post: _ != b'bb'
-        """
-        return a.replace(b"a", b"b")
-
-    check_states(f, POST_FAIL)
+def test_symbolic_bytes_replace_inverts(space):
+    a = proxy_for_type(bytes, "a")
+    with ResumedTracing():
+        space.add(len(a) == 2)
+        assert space.is_possible(a.replace(b"a", b"b") == b"bb")
 
 
 def test_symbolic_bytearray_count_inverts():
@@ -2217,16 +2186,12 @@ def test_str_negative_index_slicing() -> None:
     check_states(f, POST_FAIL)  # (fails when idx == -1)
 
 
-def test_str_starts_and_ends_ok() -> None:
-    def f(s: str) -> str:
-        """
-        pre: s == 'aba'
-        post: s.startswith('ab')
-        post: s.endswith('ba')
-        """
-        return s
-
-    check_states(f, CONFIRMED)
+def test_str_starts_and_ends_ok(space) -> None:
+    s = proxy_for_type(str, "s")
+    with ResumedTracing():
+        space.add(s == "aba")
+        assert s.startswith("ab")
+        assert s.endswith("ba")
 
 
 @pytest.mark.demo
@@ -2263,15 +2228,11 @@ def test_str_rsplit_fail() -> None:
     check_states(f, POST_FAIL)
 
 
-def test_str_partition_ok() -> None:
-    def f(s: str) -> tuple:
-        """
-        pre: len(s) == 3
-        post: len(_) == 3
-        """
-        return s.partition(":")
-
-    check_states(f, CONFIRMED)
+def test_str_partition_ok(space) -> None:
+    s = proxy_for_type(str, "s")
+    with ResumedTracing():
+        space.add(len(s) == 3)
+        assert len(s.partition(":")) == 3
 
 
 @pytest.mark.smoke
@@ -2288,15 +2249,11 @@ def test_str_partition_method() -> None:
     check_states(f, POST_FAIL)
 
 
-def test_str_rpartition_ok() -> None:
-    def f(s: str) -> tuple:
-        """
-        pre: len(s) == 2
-        post: len(_) == 3
-        """
-        return s.rpartition(":")
-
-    check_states(f, CONFIRMED)
+def test_str_rpartition_ok(space) -> None:
+    s = proxy_for_type(str, "s")
+    with ResumedTracing():
+        space.add(len(s) == 2)
+        assert len(s.rpartition(":")) == 3
 
 
 def test_str_rpartition_fail() -> None:
@@ -2342,20 +2299,14 @@ def test_str_realized_compare() -> None:
     check_states(f, CANNOT_CONFIRM)
 
 
-def test_str_int_comparison_fail() -> None:
-    def f(a: int, b: str) -> Tuple[bool, bool]:
-        """post: (not _[0]) or (not _[1])"""
-        return (a != b, b != a)
-
-    check_states(f, POST_FAIL)
-
-
-def test_str_int_comparison_ok() -> None:
-    def f(a: int, b: str) -> bool:
-        """post: _ == False"""
-        return a == b or b == a
-
-    check_states(f, CONFIRMED)
+def test_str_int_comparison(space) -> None:
+    a = proxy_for_type(int, "a")
+    b = proxy_for_type(str, "b")
+    with ResumedTracing():
+        assert a != b
+        assert b != a
+        assert not (a == b)
+        assert not (b == a)
 
 
 def test_str_formatting_wrong_key() -> None:
@@ -3021,23 +2972,17 @@ def test_tuple___repr__symbolic_in_concrete_namedtuple(space) -> None:
         assert repr(container) == "NamedTupleClass(target=4)"
 
 
-def test_tuple_concatenation_never_equals_list() -> None:
-    def f(t: Tuple[int, ...]) -> bool:
-        """post: _ == False"""
-        return (t + (7,)) == [1, 7]
-
-    check_states(f, CONFIRMED)
+def test_tuple_concatenation_never_equals_list(space) -> None:
+    t = proxy_for_type(Tuple[int, ...], "t")
+    with ResumedTracing():
+        assert not ((t + (7,)) == [1, 7])
 
 
-def test_tuple_step_slice() -> None:
-    def f(t: Tuple[int, ...]) -> int:
-        """
-        pre: len(t) == 2
-        post: _ == 1
-        """
-        return len(t[::2])
-
-    check_states(f, CONFIRMED)
+def test_tuple_step_slice(space) -> None:
+    t = proxy_for_type(Tuple[int, ...], "t")
+    with ResumedTracing():
+        space.add(len(t) == 2)
+        assert not space.is_possible(len(t[::2]) != 1)
 
 
 def test_tuple_range_intersection_fail() -> None:
@@ -3065,14 +3010,12 @@ def test_tuple_range_intersection_ok() -> None:
     check_states(f, CONFIRMED)
 
 
-def test_tuple_with_uniform_values_fail() -> None:
-    def f(a: Tuple[int, ...]) -> float:
-        """
-        post: True
-        """
-        return sum(a) / len(a)
-
-    check_states(f, EXEC_ERR)
+def test_tuple_with_uniform_values_fail(space) -> None:
+    t = proxy_for_type(Tuple[int, ...], "t")
+    with ResumedTracing():
+        space.add(len(t) == 0)
+        with pytest.raises(ZeroDivisionError):
+            sum(t) / len(t)
 
 
 def test_tuple_with_uniform_values_ok() -> None:
@@ -3302,14 +3245,11 @@ def test_list___repr___symbolic_in_concrete(space) -> None:
         assert f"{continer=}" == "continer=[4]"
 
 
-def test_list_doubling_ok() -> None:
-    def f(a: List[int]) -> List[int]:
-        """
-        post: len(_) > len(a) or not a
-        """
-        return a + a
-
-    check_states(f, CONFIRMED)
+def test_list_doubling_ok(space) -> None:
+    a = proxy_for_type(List[int], "a")
+    with ResumedTracing():
+        doubled = a + a
+        assert not space.is_possible((len(doubled) <= len(a)) & (len(a) > 0))
 
 
 def test_list_multiply_ok(space: StateSpace) -> None:
@@ -3375,18 +3315,12 @@ def test_list_can_realize_nonzero_length_without_exhausting_other_paths() -> Non
     check_states(f, POST_FAIL)
 
 
-def test_list_range_fail() -> None:
-    def f(ls: List[int]) -> List[int]:
-        """
-        pre: len(ls) == 3
-        post: len(_) > len(ls)
-        """
-        n: List[int] = []
-        for i in range(len(ls)):
-            n.append(ls[i] + 1)
-        return n
-
-    check_states(f, POST_FAIL)
+def test_list_range_fail(space) -> None:
+    ls = proxy_for_type(List[int], "ls")
+    with ResumedTracing():
+        space.add(len(ls) == 3)
+        n = [ls[i] + 1 for i in range(len(ls))]
+        assert not space.is_possible(len(n) > len(ls))
 
 
 def test_list_range_ok() -> None:
@@ -3452,25 +3386,20 @@ def test_list___getitem___method() -> None:
     check_states(f, POST_FAIL)
 
 
-def test_list____getitem___error() -> None:
-    def f(ls: List[int], idx: int) -> int:
-        """
-        pre: idx >= 0 and len(ls) > 2
-        post: True
-        """
-        return ls[idx]
-
-    actual, expected = check_exec_err(f, "IndexError")
-    assert actual == expected
+def test_list____getitem___error(space) -> None:
+    ls = proxy_for_type(List[int], "ls")
+    idx = proxy_for_type(int, "idx")
+    with ResumedTracing():
+        space.add(len(ls) == 3)
+        space.add(idx == 5)
+        with pytest.raises(IndexError):
+            ls[idx]
 
 
-def test_list____getitem___type_error() -> None:
-    def f(ls: List[int]) -> int:
-        """post: True"""
-        return ls[0.0:]  # type: ignore
-
-    actual, expected = check_exec_err(f, "TypeError")
-    assert actual == expected
+def test_list____getitem___type_error(space) -> None:
+    ls = proxy_for_type(List[int], "ls")
+    with ResumedTracing(), pytest.raises(TypeError):
+        ls[0.0:]  # type: ignore
 
 
 def test_list____getitem___ok() -> None:
@@ -3658,25 +3587,20 @@ def test_list___delitem___ok(space: StateSpace) -> None:
         assert not space.is_possible(len(ls) != 4)
 
 
-def test_list___delitem___type_error() -> None:
-    def f(ls: List[float]) -> None:
-        """
-        pre: len(ls) == 0
-        post: True
-        """
-        del ls[1.0]  # type: ignore
-
-    actual, expected = check_exec_err(f, "TypeError")
-    assert actual == expected
+def test_list___delitem___type_error(space) -> None:
+    ls = proxy_for_type(List[float], "ls")
+    with ResumedTracing():
+        space.add(len(ls) == 0)
+        with pytest.raises(TypeError):
+            del ls[1.0]  # type: ignore
 
 
-def test_list___delitem___out_of_bounds() -> None:
-    def f(ls: List[float]) -> None:
-        """post: True"""
-        del ls[1]
-
-    actual, expected = check_exec_err(f, "IndexError")
-    assert actual == expected
+def test_list___delitem___out_of_bounds(space) -> None:
+    ls = proxy_for_type(List[float], "ls")
+    with ResumedTracing():
+        space.add(len(ls) == 1)
+        with pytest.raises(IndexError):
+            del ls[1]
 
 
 def test_list_sort_ok(space: StateSpace) -> None:
@@ -3699,13 +3623,11 @@ def test_list_reverse_ok(space: StateSpace) -> None:
         assert not space.is_possible(ls[0] != 42)
 
 
-def test_list_comparison_type_error() -> None:
-    def f(a: List[Set], b: str):
-        """post: True"""
-        return a <= b  # type: ignore
-
-    actual, expected = check_exec_err(f, "TypeError")
-    assert actual == expected
+def test_list_comparison_type_error(space) -> None:
+    a = proxy_for_type(List[Set], "a")
+    b = proxy_for_type(str, "b")
+    with ResumedTracing(), pytest.raises(TypeError):
+        a <= b  # type: ignore
 
 
 _LEXICOGRAPHIC_CASES = [
@@ -4473,14 +4395,12 @@ def test_set_basic_fail() -> None:
     check_states(f, POST_FAIL)
 
 
-def test_set_basic_ok() -> None:
-    def f(a: Set[int], k: int) -> None:
-        """
-        post[a]: k in a
-        """
+def test_set_basic_ok(space) -> None:
+    a = proxy_for_type(Set[int], "a")
+    k = proxy_for_type(int, "k")
+    with ResumedTracing():
         a.add(k)
-
-    check_states(f, CONFIRMED)
+        assert not space.is_possible(smt_not(k in a))
 
 
 def test_set_union_fail() -> None:
@@ -4559,17 +4479,13 @@ def TODO_set_test_subtype_union() -> None:
     check_states(f, MessageType.POST_FAIL)
 
 
-def test_set_subset_compare_ok() -> None:
-    # a >= b with {'a': {0.0, 1.0}, 'b': {2.0}}
-    def f(s1: Set[int], s2: Set[int]) -> bool:
-        """
-        pre: s1 == {0, 1}
-        pre: s2 == {2}
-        post: not _
-        """
-        return s1 >= s2
-
-    check_states(f, CONFIRMED)
+def test_set_subset_compare_ok(space) -> None:
+    s1 = proxy_for_type(Set[int], "s1")
+    s2 = proxy_for_type(Set[int], "s2")
+    with ResumedTracing():
+        pin_to(s1, {0, 1})
+        pin_to(s2, {2})
+        assert not (s1 >= s2)
 
 
 def test_set_numeric_promotion(space: StateSpace) -> None:
@@ -4638,18 +4554,14 @@ def test_set_copy(space):
         assert not space.is_possible(list(x)[0] != list(y)[0])
 
 
-def test_set_no_duplicates() -> None:
-    def f(s: Set[int]) -> int:
-        """
-        pre: len(s) == 2
-        post: _
-        """
+def test_set_no_duplicates(space) -> None:
+    s = proxy_for_type(Set[int], "s")
+    with ResumedTracing():
+        space.add(len(s) == 2)
         i = iter(s)
         x = next(i)
         y = next(i)
-        return x != y
-
-    check_states(f, CONFIRMED)
+        assert not space.is_possible(x == y)
 
 
 def test_set_additions_to_concrete() -> None:
@@ -4797,15 +4709,11 @@ class TestProtocols:
 
         check_states(f, CANNOT_CONFIRM)
 
-    def test_bare_type(self) -> None:
-        def f(a: List) -> bool:
-            """
-            pre: a
-            post: _
-            """
-            return bool(a)
-
-        check_states(f, CONFIRMED)
+    def test_bare_type(self, space) -> None:
+        a: list = proxy_for_type(List, "a")
+        with ResumedTracing():
+            space.add(len(a) > 0)
+            assert bool(a)
 
 
 def test_enum_identity_matches_equality(space: StateSpace) -> None:
@@ -5006,12 +4914,10 @@ def test_callable_two_args() -> None:
     check_states(f, POST_FAIL)
 
 
-def test_callable_as_bool() -> None:
-    def f(fn: Callable[[int], int]) -> bool:
-        """post: _"""
-        return bool(fn)
-
-    check_states(f, CONFIRMED)
+def test_callable_as_bool(space) -> None:
+    fn = proxy_for_type(Callable[[int], int], "fn")
+    with ResumedTracing():
+        assert bool(fn)
 
 
 def test_callable_can_return_different_values(space) -> None:
@@ -5144,12 +5050,10 @@ def test_any():
         assert any([false_bool, empty_list, True, boom]) is True
 
 
-def test_hash() -> None:
-    def f(s: int) -> int:
-        """post: True"""
-        return hash(s)
-
-    check_states(f, CONFIRMED)
+def test_hash(space) -> None:
+    x = proxy_for_type(int, "x")
+    with ResumedTracing():
+        assert isinstance(hash(x), int)
 
 
 @pytest.mark.demo
@@ -5263,12 +5167,10 @@ def TODO_test_print_ok() -> None:
     check_states(f, CONFIRMED)
 
 
-def test_repr_ok():
-    def f(x: int) -> str:
-        """post: len(_) == 0 or len(_) > 0"""
-        return repr(x)
-
-    check_states(f, CONFIRMED)
+def test_repr_ok(space):
+    x = proxy_for_type(int, "x")
+    with ResumedTracing():
+        assert isinstance(repr(x), str)
 
 
 @pytest.mark.demo
@@ -5293,14 +5195,12 @@ def test_map_forwards_keyword_arguments() -> None:
                 map(abs, [-1], strict=True)  # type: ignore
 
 
-def test_max_fail() -> None:
-    def f(ls: List[int]) -> int:
-        """
-        post: _ in ls
-        """
-        return max(ls)
-
-    check_states(f, EXEC_ERR)
+def test_max_fail(space) -> None:
+    ls = proxy_for_type(List[int], "ls")
+    with ResumedTracing():
+        space.add(len(ls) == 0)
+        with pytest.raises(ValueError):
+            max(ls)
 
 
 def test_max_ok() -> None:
@@ -5325,13 +5225,12 @@ def test_min_ok() -> None:
     check_states(f, CANNOT_CONFIRM)
 
 
-def test_list_index_on_concrete() -> None:
-    def f(i: int) -> int:
-        """post: True"""
-        return [0, 1, 2].index(i)
-
-    actual, expected = check_exec_err(f, "ValueError:")
-    assert actual == expected
+def test_list_index_on_concrete(space) -> None:
+    i = proxy_for_type(int, "i")
+    with ResumedTracing():
+        space.add(i == 5)
+        with pytest.raises(ValueError):
+            [0, 1, 2].index(i)
 
 
 def test_list_index_on_concrete_with_start(space) -> None:
@@ -5362,23 +5261,17 @@ def test_eval_namespaces() -> None:
     check_states(f, CONFIRMED)
 
 
-def test_bytes_specific_length() -> None:
-    def f(b: bytes) -> int:
-        """post: _ != 5"""
-        return len(b)
-
-    check_states(f, POST_FAIL)
+def test_bytes_specific_length(space) -> None:
+    b = proxy_for_type(bytes, "b")
+    with ResumedTracing():
+        assert space.is_possible(len(b) == 5)
 
 
-def test_bytes_out_of_range_byte() -> None:
-    def f(b: bytes) -> bytes:
-        """
-        pre: len(b) == 1
-        post: _[0] != 256
-        """
-        return b
-
-    check_states(f, CONFIRMED)
+def test_bytes_out_of_range_byte(space) -> None:
+    b = proxy_for_type(bytes, "b")
+    with ResumedTracing():
+        space.add(len(b) == 1)
+        assert not space.is_possible(b[0] == 256)
 
 
 def test_bytes_roundtrip_array_as_symbolic():
@@ -5623,17 +5516,14 @@ class ClassWithSpecialMemberNames:
     var: int
 
 
-def test_class_with_special_member_names():
+def test_class_with_special_member_names(space):
+    obj = proxy_for_type(ClassWithSpecialMemberNames, "obj")
     exploding_value = ExplodingValue()
-
-    def f(obj1: ClassWithSpecialMemberNames):
-        """post: True"""
-        assert isinstance(obj1.typ, str)
-        assert isinstance(obj1.var, int)
+    with ResumedTracing():
+        assert isinstance(obj.typ, str)
+        assert isinstance(obj.var, int)
         # Ensure run-time creation doesn't explode either:
         ClassWithSpecialMemberNames(typ=exploding_value, var=exploding_value)  # type: ignore
-
-    check_states(f, CONFIRMED)
 
 
 @pytest.mark.parametrize("type2", (list, set, frozenset, tuple))

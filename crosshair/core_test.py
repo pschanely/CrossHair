@@ -376,14 +376,12 @@ def test_proxy_in_list() -> None:
     check_states(f, CONFIRMED)
 
 
-def test_class_with_explicit_signature() -> None:
-    def f(c: ClassWithExplicitSignature) -> int:
-        """post: _ != 42"""
-        return c.x
-
+def test_class_with_explicit_signature(space) -> None:
     # pydantic sets __signature__ on the class, so we look for that as well as on
     # __init__ (see https://github.com/samuelcolvin/pydantic/pull/1034)
-    check_states(f, POST_FAIL)
+    c = proxy_for_type(ClassWithExplicitSignature, "c")
+    with ResumedTracing():
+        assert space.is_possible(c.x == 42)
 
 
 def test_preconditioned_init():
@@ -734,24 +732,16 @@ def test_methods_directly(method_name) -> None:
     assert actual == expected
 
 
-def test_extend_namedtuple() -> None:
-    def f(p: PersonTuple) -> PersonTuple:
-        """
-        post: _.age != 222
-        """
-        return PersonTuple(p.name, p.age + 1)
-
-    check_states(f, POST_FAIL)
+def test_extend_namedtuple(space) -> None:
+    p = proxy_for_type(PersonTuple, "p")
+    with ResumedTracing():
+        assert space.is_possible(PersonTuple(p.name, p.age + 1).age == 222)
 
 
-def test_without_typed_attributes() -> None:
-    def f(p: PersonWithoutAttributes) -> PersonWithoutAttributes:
-        """
-        post: _.age != 222
-        """
-        return PersonTuple(p.name, p.age + 1)  # type: ignore
-
-    check_states(f, POST_FAIL)
+def test_without_typed_attributes(space) -> None:
+    p = proxy_for_type(PersonWithoutAttributes, "p")
+    with ResumedTracing():
+        assert space.is_possible(p.age == 221)
 
 
 def test_property() -> None:
@@ -932,23 +922,15 @@ def test_check_parent_conditions():
     assert actual == expected
 
 
-def test_final_with_concrete_proxy():
+def test_final_with_concrete_proxy(space):
     from typing import Final
 
     class FinalCat:
         legs: Final[int] = 4
 
-        def __repr__(self):
-            return f"FinalCat with {self.legs} legs"
-
-    def f(cat: FinalCat, strides: int) -> int:
-        """
-        pre: strides > 0
-        post: __return__ >= 4
-        """
-        return strides * cat.legs
-
-    check_states(f, CONFIRMED)
+    cat = proxy_for_type(FinalCat, "cat")
+    with ResumedTracing():
+        assert not space.is_possible(cat.legs != 4)
 
 
 # TODO: precondition strengthening check
@@ -1095,14 +1077,11 @@ def test_special_form_parameter(annotation, symbolic_type) -> None:
 _UserId = NewType("_UserId", int)
 
 
-def test_newtype_in_container() -> None:
-    def f(ids: List[_UserId]) -> int:
-        """
-        post: _ != 7
-        """
-        return ids[-1] if ids else 0
-
-    check_states(f, POST_FAIL)
+def test_newtype_in_container(space) -> None:
+    ids = proxy_for_type(List[_UserId], "ids")
+    with ResumedTracing():
+        space.add(len(ids) == 1)
+        assert space.is_possible(ids[0] == 7)
 
 
 class _Tally:
@@ -1123,7 +1102,7 @@ def test_self_parameter() -> None:
     assert actual == expected
 
 
-def test_dataclass_with_initvar() -> None:
+def test_dataclass_with_initvar(space) -> None:
     @dataclasses.dataclass
     class Scaled:
         value: int
@@ -1132,13 +1111,9 @@ def test_dataclass_with_initvar() -> None:
         def __post_init__(self, scale: int) -> None:
             self.value *= scale
 
-    def f(s: Scaled) -> int:
-        """
-        post: _ != 6
-        """
-        return s.value
-
-    check_states(f, POST_FAIL)
+    s = proxy_for_type(Scaled, "s")
+    with ResumedTracing():
+        assert space.is_possible(s.value == 6)
 
 
 class _Options(TypedDict):
@@ -1501,15 +1476,12 @@ def test_optional_can_be_none_fail() -> None:
     check_states(f, POST_FAIL)
 
 
-def test_implicit_heapref_conversions() -> None:
-    def f(foo: List[List]) -> None:
-        """
-        pre: len(foo) > 0
-        post: True
-        """
+def test_implicit_heapref_conversions(space) -> None:
+    foo = proxy_for_type(List[List], "foo")
+    with ResumedTracing():
+        space.add(len(foo) > 0)
         foo[0].append(42)
-
-    check_states(f, CONFIRMED)
+        assert foo[0][-1] == 42
 
 
 def test_nonuniform_list_types_1() -> None:
@@ -1654,12 +1626,11 @@ def test_mutation_through_aliased_argument_elements() -> None:
     check_states(f, POST_FAIL)
 
 
-def test_nonatomic_comparison() -> None:
-    def f(x: int, ls: List[str]) -> bool:
-        """post: not _"""
-        return ls == x
-
-    check_states(f, CONFIRMED)
+def test_nonatomic_comparison(space) -> None:
+    x = proxy_for_type(int, "x")
+    ls = proxy_for_type(List[str], "ls")
+    with ResumedTracing():
+        assert not space.is_possible(ls == x)
 
 
 def test_difficult_equality() -> None:
@@ -1720,15 +1691,12 @@ def test_unrelated_regex() -> None:
     check_states(f, CANNOT_CONFIRM)
 
 
-def test_new_style_type_hints():
-    def f(ls: list[int]) -> List[int]:
-        """
-        pre: len(ls) == 1
-        post: _[0] != 'a'
-        """
-        return ls
-
-    check_states(f, CONFIRMED)
+def test_new_style_type_hints(space):
+    ls = proxy_for_type(list[int], "ls")
+    with ResumedTracing():
+        space.add(len(ls) == 1)
+        assert space.is_possible(ls[0] == 5)
+        assert space.is_possible(ls[0] != 5)
 
 
 def test_nondeterministic_detected_via_condition() -> None:
