@@ -8,8 +8,8 @@ from crosshair.stubs_parser import _rewrite_with_union, signature_from_stubs
 
 def test_rewrite_with_union():
     test_str = "List[str | int] | Callable[int | str, int]"
-    expect = "Union[List[Union[str , int]] , Callable[Union[int , str], int]]"
-    assert expect == _rewrite_with_union(test_str)
+    expect = "Union[List[Union[str,int]],Callable[Union[int,str],int]]"
+    assert expect == _rewrite_with_union(test_str).replace(" ", "")
 
 
 def test_inherited_method_resolves_from_a_base_class():

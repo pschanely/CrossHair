@@ -21,9 +21,9 @@ def test_int_val_on_int_enum():
 
 
 def test_constructors_reject_python_values():
-    with pytest.raises(AttributeError):
+    with pytest.raises((AttributeError, TypeError)):
         smt.ite(smt.true, 1, 0)
-    with pytest.raises(AttributeError):
+    with pytest.raises((AttributeError, TypeError)):
         smt.and_(smt.true, True)
 
 

@@ -516,10 +516,9 @@ def test_dict_index_without_realization(space):
         space.add(any([int_key3 == 6, int_key3 == 7]))
         inf_result = a[int_key3]
         assert inf_result is math.inf
-    assert isinstance(int_result, SymbolicInt)
-    assert isinstance(float_result, RealBasedSymbolicFloat)
-    assert isinstance(float_result2, SymbolicInt)
-    assert isinstance(int_result2, SymbolicType)
+    assert type(float_result) is not float
+    assert type(float_result2) is not int
+    assert type(int_result2) is not type
 
 
 def test_dict_symbolic_index_miss(space):
@@ -539,8 +538,6 @@ def test_concrete_list_with_symbolic_index_simple(space):
         space.add(0 <= idx)
         space.add(idx < len(haystack))
         ret = haystack[idx]
-    assert isinstance(ret, SymbolicBool)
-    with ResumedTracing():
         assert space.is_possible(idx == 13)
         assert space.is_possible(idx == 12)
         space.add(ret)

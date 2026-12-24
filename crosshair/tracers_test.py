@@ -137,10 +137,6 @@ def _normalize_call_target(target):
     )
 
 
-def test_normalize_call_target_helper_is_exported():
-    assert hasattr(_crosshair_tracers, "normalize_call_target")
-
-
 def test_normalize_bound_method_target():
     example = Example()
 

@@ -72,27 +72,19 @@ def test_deepcopyext_symbolic_set():
             deepcopyext(s, CopyMode.REALIZE, {})
 
 
-def test_deepcopyext_realize_simple(space):
-    x = SymbolicInt("x")
-    input = (x,)
-    output = deepcopyext(input, CopyMode.REALIZE, {})
-    assert input is not output
-    assert input[0] is not output[0]
-    assert type(input[0]) is SymbolicInt
-    assert type(output[0]) is int
-
-
 def test_deepcopyext_realize(space):
     x = SymbolicInt("x")
     lock = RLock()
     lockarray = [lock]
-    input = {"a": ([x], lockarray, lockarray)}
+    input = {"a": ([x], lockarray, lockarray), "b": (x,)}
     output = deepcopyext(input, CopyMode.REALIZE, {})
     assert input is not output
     assert input["a"] is not output["a"]
     assert output["a"][1] is output["a"][2]  # memo preserves identity
     assert type(input["a"][0][0]) is SymbolicInt
     assert type(output["a"][0][0]) is int
+    assert type(input["b"][0]) is SymbolicInt
+    assert type(output["b"][0]) is int
 
 
 def test_deepcopyext_tuple_type():

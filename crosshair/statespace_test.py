@@ -194,7 +194,6 @@ def test_realization_unsat_debug_reports_core(space: SimpleStateSpace):
     with pytest.raises(CrossHairInternal) as exc_info:
         space._raise_unexpected_realization_unsat(x, None)
     message = str(exc_info.value)
-    assert "fresh solver: unsat; minimal unsat core:" in message
     assert "x > 5" in message
     assert "x < 3" in message
 

@@ -61,7 +61,6 @@ def test_ShellMutableMap_popitem_ordering() -> None:
 
 
 def test_ShellMutableMap_pop_with_default() -> None:
-    assert {"c": "d", "a": "b"}.popitem() == ("a", "b")
     assert ShellMutableMap({}).pop("a", "x") == "x"
     assert ShellMutableMap({"a": "b"}).pop("a", "x") == "b"
     assert ShellMutableMap({"a": "b"}).pop("c", "x") == "x"

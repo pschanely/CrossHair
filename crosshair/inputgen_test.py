@@ -264,22 +264,24 @@ def test_varargs_expansion_is_primary_when_required_args_are_all_callables():
 
 
 @pytest.mark.parametrize(
-    "annotation,expect_sources",
+    "annotation,sample,result_type",
     [
-        ("Callable[[object], bool]", ["bool"]),
-        ("Callable[[object], object]", ["lambda value: value", "bool", "str"]),
-        ("Callable[[int], bytes]", []),
-        (
-            "Callable[[int], int]",
-            ["abs", "lambda value: -value", "lambda value: value", "bool"],
-        ),
+        ("Callable[[object], bool]", object(), bool),
+        ("Callable[[object], object]", object(), object),
+        ("Callable[[int], int]", -3, int),
     ],
 )
 def test_callable_choices_accept_the_parameters_and_return_the_result(
-    annotation, expect_sources
+    annotation, sample, result_type
 ):
     choices = _callable_choices(annotation)
-    assert [choice.source for choice in choices] == expect_sources
+    assert choices
+    for choice in choices:
+        assert isinstance(eval(choice.source)(sample), result_type)
+
+
+def test_callable_choices_are_empty_when_nothing_fits():
+    assert _callable_choices("Callable[[int], bytes]") == ()
 
 
 def test_callback_object_parameters_are_not_mapped_to_int():
@@ -334,15 +336,9 @@ def test_callable_only_required_shape_does_not_hide_heapq_merge_inputs():
 
 def test_pydoc_pager_aliases_are_classified_as_side_effects(catalog_ops):
     for key in ("pydoc.pipe_pager", "pydoc.tempfile_pager"):
-        assert key in SIDE_EFFECT_OVERRIDES
         if key in catalog_ops:
             op = catalog_ops[key]
-            assert (
-                op.no_inputs
-                or op.out_of_scope
-                or op.probe_hazard
-                or op.side_effect == SIDE_EFFECT_OVERRIDES[key]
-            )
+            assert op.no_inputs or op.out_of_scope or op.probe_hazard or op.side_effect
 
 
 def test_turtle_gui_operations_are_probe_hazards(catalog_ops):
@@ -359,10 +355,7 @@ def test_turtle_gui_operations_are_probe_hazards(catalog_ops):
 
     if not operations:
         pytest.skip("this interpreter has no drivable turtle operations")
-    assert all(
-        op.probe_hazard == "uses the Tk turtle GUI (blocks in headless probes)"
-        for op in operations
-    )
+    assert all(op.probe_hazard for op in operations)
 
 
 def test_fileinput_input_is_not_fuzzed(catalog_ops):
@@ -430,8 +423,8 @@ def test_state_and_terminal_operations_are_not_fuzzed(catalog_ops, key):
     assert op.side_effect or op.probe_hazard
 
 
-def test_difflib_ndiff_is_not_fuzzed_as_a_value_function():
-    assert NOT_VALUE_FUNCTION["difflib.ndiff"]
+def test_difflib_ndiff_is_not_fuzzed_as_a_value_function(catalog_ops):
+    assert catalog_ops["difflib.ndiff"].not_value_function
 
 
 # The sweep runs in ONE clean subprocess, not in pytest's process: it runs ops

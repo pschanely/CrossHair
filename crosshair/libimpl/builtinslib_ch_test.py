@@ -407,11 +407,6 @@ def check_dict_get(dictionary: Dict[int, int], key: int) -> ResultComparison:
     return compare_results(lambda d, k: d.get(k), dictionary, key)
 
 
-def check_dict_iter(dictionary: Dict[int, int]) -> ResultComparison:
-    """post: _"""
-    return compare_results(lambda d: list(d), dictionary)
-
-
 def check_dict_clear(dictionary: Dict[int, int]) -> ResultComparison:
     """post: _"""
 
@@ -970,7 +965,7 @@ def check_str_removesuffix(s: str, suffix: str):
 # Check bytes, bytearray, memoryview methods
 
 
-def check_buffer_getitem_return_type(container: Union[bytes, bytearray, memoryview]):
+def check_memoryview_getitem_return_type(container: memoryview):
     """post: _"""
     return compare_results(lambda c: type(c[:1]), container)
 

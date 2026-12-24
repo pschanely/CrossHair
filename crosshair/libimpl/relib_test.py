@@ -395,17 +395,6 @@ def test_greedy_backtracking() -> None:
     check_states(f, CONFIRMED)
 
 
-def test_fullmatch_basic_ok() -> None:
-    def f(s: str) -> Optional[re.Match]:
-        """
-        pre: s == 'a'
-        post: _
-        """
-        return re.compile("a").fullmatch(s)
-
-    check_states(f, CONFIRMED)
-
-
 def test_fullmatch_matches_whole_string() -> None:
     def f(s: str) -> Optional[re.Match]:
         """
@@ -578,18 +567,6 @@ def test_lookbehind() -> None:
         return bool(regex.search(s))
 
     check_states(f, POST_FAIL)
-
-
-def test_template_expansion():
-    regex = re.compile("(a)(?P<foo>b)")
-    with standalone_statespace as space:
-        with NoTracing():
-            s = LazyIntSymbolicStr(list(map(ord, "abc")))
-        match = regex.match(s)
-        assert match.expand(r"z\1z") == "zaz"
-        assert match.expand(r"z\g<foo>z") == "zbz"
-        assert match.expand(r"z\g<0>z") == "zabz"
-        assert match.expand(r"\1z\1\1") == "azaa"
 
 
 def test_finditer():

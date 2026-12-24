@@ -138,7 +138,7 @@ def test_unpack_multiple_ints(space) -> None:
     assert not isinstance(b, int)
     with ResumedTracing():
         assert space.is_possible(a == 42)
-        assert space.is_possible(-32768 <= b <= 32767)
+        assert space.is_possible(b == 43)
 
 
 def test_unpack_from(space) -> None:
@@ -165,7 +165,7 @@ def test_iter_unpack(space) -> None:
     assert not isinstance(b, int)
     with ResumedTracing():
         assert space.is_possible(a == 42)
-        assert space.is_possible(-32768 <= b <= 32767)
+        assert space.is_possible(b == 43)
 
 
 def test_pack_into(space) -> None:
@@ -177,9 +177,8 @@ def test_pack_into(space) -> None:
         space.add(x >= -32768)
         space.add(x < 32768)
         struct.pack_into(">h", buf, 0, x)
-        b0, b1 = buf[0], buf[1]
-    assert not isinstance(b0, int)
-    assert not isinstance(b1, int)
+        (unpacked,) = struct.unpack(">h", bytes(buf[:2]))
+        assert not space.is_possible(unpacked != x)
 
 
 @pytest.mark.parametrize(

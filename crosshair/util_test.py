@@ -47,14 +47,9 @@ def test_is_pure_python_other_stuff():
 
 def test_dynamic_scope_var_basic():
     var = DynamicScopeVar(int, "height")
-    with var.open(7):
-        assert var.get() == 7
-
-
-def test_dynamic_scope_var_bsic():
-    var = DynamicScopeVar(int, "height")
     assert var.get_if_in_scope() is None
     with var.open(7):
+        assert var.get() == 7
         assert var.get_if_in_scope() == 7
     assert var.get_if_in_scope() is None
 
