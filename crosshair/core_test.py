@@ -36,7 +36,6 @@ from crosshair.fnutil import FunctionInfo, walk_qualname
 from crosshair.libimpl.builtinslib import (
     AnySymbolicStr,
     ModelingDirector,
-    PreciseIeeeSymbolicFloat,
     RealBasedSymbolicFloat,
     SymbolicBool,
     SymbolicInt,
@@ -2110,11 +2109,6 @@ def test_float_precondition_unmet_by_real_floats() -> None:
         pre: math.isfinite(x) and x + 1.0 == x
         post: False
         """
-        with NoTracing():
-            if space := optional_context_statespace():
-                space.extra(ModelingDirector).global_representations[float] = (
-                    PreciseIeeeSymbolicFloat
-                )
         return x
 
     check_states(f, POST_FAIL)

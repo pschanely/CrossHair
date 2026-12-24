@@ -870,15 +870,33 @@ class StateSpace:
         self._remember_model(witness)
 
     def _fork_witnesses(
-        self, expr: smt.ExprRef
+        self, expr: smt.ExprRef, probability_true: Optional[float] = None
     ) -> Tuple[Optional[bool], Optional[smt.Model], Optional[smt.Model]]:
         """
-        Determine which sides of a branch on ``expr`` are satisfiable.
+        Determine which sides of a branch on ``expr`` to keep open.
 
-        Returns the forced direction (None when both sides are possible), plus a
+        Returns the forced direction (None when both sides stay open), plus a
         model for the positive side and for the negative side, when one is on hand.
+
+        Ordinarily, a side stays open when it is satisfiable. A detached path
+        never revisits its branches, so it forces one side, checking only that
+        side for satisfiability: a side drawn with ``probability_true``, or, when
+        that is None, the side that a current model takes.
         """
         notexpr = smt.not_(expr)
+        if self.is_detached:
+            model = self.witness()
+            if model is not None:
+                if probability_true is None:
+                    taken = smt.model_satisfies(model, expr)
+                else:
+                    taken = self._random.random() < probability_true
+                taken_model = self.witness(expr if taken else notexpr)
+                if taken_model is None:
+                    taken, taken_model = not taken, model
+                return (
+                    (taken, taken_model, None) if taken else (taken, None, taken_model)
+                )
         model = self._known_model()
         if model is not None:
             value = smt.model_eval(model, expr)
@@ -1061,7 +1079,9 @@ class StateSpace:
                 )
         else:
             self.check_timeout()
-            forced_path, pos_model, neg_model = self._fork_witnesses(expr)
+            forced_path, pos_model, neg_model = self._fork_witnesses(
+                expr, probability_true
+            )
             node = self.grow_into(WorstResultNode(self._random, expr, forced_path))
             node.stacktail = stacktail
 
@@ -1189,7 +1209,7 @@ class StateSpace:
                         if self.witness(smt.eq(expr, float_value)) is not None:
                             value = float_value
                     forced_path, pos_model, neg_model = self._fork_witnesses(
-                        smt.eq(expr, value)
+                        smt.eq(expr, value), choice_conformity
                     )
                     self._search_position = self.grow_into(
                         ModelValueNode(self._random, expr, value, forced_path)
