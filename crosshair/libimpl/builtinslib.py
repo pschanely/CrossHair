@@ -5899,12 +5899,19 @@ def _str(*a) -> Union[str, AnySymbolicStr]:
             (self,) = a
             if isinstance(self, AnySymbolicStr):
                 return self
-            uses_repr = (
-                lookup_dunder(type(self), "__str__") is object.__dict__["__str__"]
-            )
             with ResumedTracing():
-                return invoke_dunder(self, "__repr__" if uses_repr else "__str__")
+                result = invoke_dunder(self, "__str__")
+                if not isinstance(result, str):
+                    raise TypeError(
+                        "__str__ returned non-string "
+                        f"(type {name_of_type(type(result))})"
+                    )
+                return result
     return str(*a)
+
+
+def _object_str(self: object) -> str:
+    return invoke_dunder(self, "__repr__")
 
 
 def _with_exception_self(native_method: Callable, impl: Callable) -> Callable:
@@ -6286,6 +6293,7 @@ def make_registrations():
         register_patch(orig_impl, with_symbolic_self(LazyIntSymbolicStr, orig_impl))
 
     register_patch(str, _str)
+    register_patch(object.__dict__["__str__"], _object_str)
     register_patch(sys.intern, _sys_intern)
     register_patch(str.encode, with_realized_args(str.encode))
     register_patch(str.format, _str_format)

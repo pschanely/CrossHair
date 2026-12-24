@@ -5192,6 +5192,45 @@ def test_str_of_tuple_with_symbolic(space) -> None:
         assert str((x, x)) == "(4, 4)"
 
 
+class _ReprReturnsInt:
+    def __repr__(self):
+        return 5
+
+
+class _StrReturnsInt:
+    def __str__(self):
+        return 5
+
+
+@pytest.mark.parametrize("obj", [_ReprReturnsInt(), _StrReturnsInt()])
+def test_str_rejects_non_string_result(space, obj):
+    with ResumedTracing():
+        with pytest.raises(
+            TypeError, match=r"__str__ returned non-string \(type int\)"
+        ):
+            str(obj)
+
+
+def test_object_str_returns_repr_unchecked(space):
+    with ResumedTracing():
+        assert object.__str__(_ReprReturnsInt()) == 5
+
+
+class _TupleWithStrOverride(tuple):
+    def __str__(self):
+        return "A:" + super().__str__()
+
+
+def test_super_str_uses_patched_repr(space):
+    x = proxy_for_type(int, "x")
+    with ResumedTracing():
+        space.add(x == 4)
+        result = str(_TupleWithStrOverride((x,)))
+    assert isinstance(result, LazyIntSymbolicStr)
+    with ResumedTracing():
+        assert result == "A:(4,)"
+
+
 @pytest.mark.parametrize(
     "make_exception,expected_str,expected_repr",
     [

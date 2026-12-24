@@ -164,6 +164,21 @@ def test_normalize_c_bound_method_target():
     assert binding_target is example
 
 
+def test_normalize_super_bound_c_method_target():
+    class TupleWithStr(tuple):
+        def __str__(self):
+            return "overridden"
+
+    example = TupleWithStr()
+
+    target, binding_target = _normalize_call_target(
+        super(TupleWithStr, example).__str__
+    )
+
+    assert target is object.__dict__["__str__"]
+    assert binding_target is example
+
+
 def test_normalize_call_target_propagates_type_lookup_errors():
     class ExplodingDescriptor:
         def __get__(self, obj, owner=None):
