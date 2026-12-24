@@ -5981,19 +5981,21 @@ def _os_error_filename_message(prefix: str, filename: object, filename2: object)
 def _os_error_str(self: OSError) -> str:
     errno, strerror = self.errno, self.strerror
     filename, filename2 = self.filename, self.filename2
+    # Constructing with 2-5 arguments sets errno and strerror (and with 4-5
+    # arguments, winerror), even to None:
+    arg_count = len(self.args)
     if sys.platform == "win32":
         winerror = self.winerror
-        if winerror is not None:
+        if winerror is not None or 4 <= arg_count <= 5:
             prefix = "[WinError " + str(winerror) + "] " + str(strerror)
             if filename is not None:
                 return _os_error_filename_message(prefix, filename, filename2)
-            if strerror is not None:
+            if strerror is not None or 4 <= arg_count <= 5:
                 return prefix
     prefix = "[Errno " + str(errno) + "] " + str(strerror)
     if filename is not None:
         return _os_error_filename_message(prefix, filename, filename2)
-    # Constructing with 2-5 arguments sets errno and strerror, even to None:
-    if (errno is not None and strerror is not None) or 2 <= len(self.args) <= 5:
+    if (errno is not None and strerror is not None) or 2 <= arg_count <= 5:
         return prefix
     return _base_exception_str(self)
 
