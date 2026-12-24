@@ -5734,13 +5734,13 @@ def _set(itr=_MISSING) -> Union[set, ShellMutableSet]:
 
 
 def _setattr(obj: object, name: str, value: object) -> None:
-    # TODO: we could do symbolic stuff like getattr does here!
     with NoTracing():
         if isinstance(obj, SymbolicValue):
             obj = realize(obj)
-        if type(name) is AnySymbolicStr:
+        if isinstance(name, AnySymbolicStr):
+            fork_on_useful_attr_names(obj, name)
             name = realize(name)
-        return setattr(obj, name, value)
+    setattr(obj, name, value)
 
 
 # TODO: is this important? Feels like the builtin might do the same?

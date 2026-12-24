@@ -1,3 +1,4 @@
-* ``getattr()`` and ``hasattr()`` now run properties and ``__getattr__``
-  with symbolic support, matching direct attribute access.
+* ``getattr()``, ``hasattr()``, and ``setattr()`` now run properties,
+  ``__getattr__``, and other attribute hooks with symbolic support, matching
+  direct attribute access. ``setattr()`` also accepts symbolic attribute names.
   (`see #670 <https://github.com/pschanely/CrossHair/issues/670>`__)
