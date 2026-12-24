@@ -5185,6 +5185,128 @@ def test_repr_ok(space):
         assert isinstance(repr(x), str)
 
 
+def test_str_of_tuple_with_symbolic(space) -> None:
+    x = proxy_for_type(int, "x")
+    with ResumedTracing():
+        space.add(x == 4)
+        assert str((x, x)) == "(4, 4)"
+
+
+@pytest.mark.parametrize(
+    "make_exception,expected_str,expected_repr",
+    [
+        (lambda x: ValueError(x), "7", "ValueError(7)"),
+        (lambda x: ValueError(x, 2), "(7, 2)", "ValueError(7, 2)"),
+        (lambda x: KeyError(x), "7", "KeyError(7)"),
+        (lambda x: OSError(x, "msg"), "[Errno 7] msg", "OSError(7, 'msg')"),
+        (lambda x: ImportError(x), "7", "ImportError(7)"),
+        pytest.param(
+            lambda x: ImportError("m", name=x),
+            None,
+            "ImportError('m', name=7)",
+            marks=pytest.mark.skipif(
+                sys.version_info < (3, 15),
+                reason="ImportError repr shows name in 3.15+",
+            ),
+        ),
+        (lambda x: SyntaxError("msg", ("f.py", x, 1, "")), "msg (f.py, line 7)", None),
+    ],
+)
+def test_exception_str_and_repr_with_symbolic(
+    space, make_exception, expected_str, expected_repr
+) -> None:
+    x = proxy_for_type(int, "x")
+    with ResumedTracing():
+        space.add(x == 7)
+        exc = make_exception(x)
+        results = [(str(exc), expected_str), (repr(exc), expected_repr)]
+    for result, expected in results:
+        if expected is None:
+            continue
+        assert isinstance(result, LazyIntSymbolicStr)
+        with ResumedTracing():
+            assert result == expected
+
+
+def _modified_os_error(**attrs):
+    exc = OSError("msg")
+    for name, value in attrs.items():
+        setattr(exc, name, value)
+    return exc
+
+
+class _ValueErrorWithStrOverride(ValueError):
+    def __str__(self):
+        return "custom:" + super().__str__()
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        BaseException(),
+        ValueError(""),
+        ValueError(None),
+        ValueError("a", "b"),
+        ValueError((1,)),
+        KeyError(),
+        KeyError("k"),
+        KeyError(1, 2),
+        AttributeError("msg", name="attr", obj=3),
+        NameError("msg", name="n"),
+        ImportError(),
+        ImportError("a", "b"),
+        ImportError(name="mod"),
+        ImportError("msg", name=None),
+        ImportError("msg", name="mod", path="p.py"),
+        ImportError(path="p.py"),
+        ModuleNotFoundError("msg"),
+        OSError(),
+        OSError("msg"),
+        OSError(None, None),
+        OSError(2, "msg", None),
+        OSError(2, "msg", "f.txt"),
+        OSError(2, "msg", "f", None, "g"),
+        OSError(1, 2, 3, 4, 5, 6),
+        FileNotFoundError(2, "msg", "f.txt"),
+        BlockingIOError(11, "msg", 5),
+        _modified_os_error(errno=5),
+        _modified_os_error(errno=5, strerror="err"),
+        SyntaxError(),
+        SyntaxError("msg"),
+        SyntaxError("msg", ("dir/f.py", 3, 1, "text")),
+        SyntaxError("msg", (None, 3, 1, "text")),
+        SyntaxError("msg", ("f.py", None, 1, "text")),
+        SyntaxError("msg", ("f.py", True, 1, "text")),
+        SyntaxError("msg", ("f.py", 2**70, 1, "text")),
+        SyntaxError("msg", (b"f.py", 3, 1, "text")),  # type: ignore
+        IndentationError("msg", ("f.py", 3, 1, "text")),
+        _ValueErrorWithStrOverride(1, 2),
+    ],
+    ids=repr,
+)
+def test_exception_str_and_repr_match_native(exc) -> None:
+    expected = (str(exc), repr(exc))
+    with standalone_statespace:
+        assert (str(exc), repr(exc)) == expected
+
+
+def test_exception_str_rejects_wrong_self_type(space) -> None:
+    with ResumedTracing():
+        with pytest.raises(TypeError, match="requires a 'KeyError' object"):
+            KeyError.__str__(ValueError(1))
+
+
+def test_str_of_caught_exception_with_symbolic() -> None:
+    def f(x: int) -> str:
+        """post: _ != "42" """
+        try:
+            raise ValueError(x)
+        except ValueError as exc:
+            return str(exc)
+
+    check_states(f, POST_FAIL, AnalysisOptionSet(max_iterations=10))
+
+
 @pytest.mark.demo
 def test_map() -> None:
     def f(ls: List[int]) -> List[int]:
