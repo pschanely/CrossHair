@@ -187,6 +187,35 @@ _MISSING = _Missing.value
 NoneType = type(None)
 
 
+def as_index(value: object) -> int:
+    with NoTracing():
+        if isinstance(value, (int, SymbolicIntable)):
+            return value  # type: ignore
+        index_method = getattr(type(value), "__index__", None)
+    if index_method is None:
+        raise TypeError("slice indices must be integers or have an __index__ method")
+    return index_method(value)
+
+
+@assert_tracing(True)
+def sequence_index(seq: Sequence, value: object, start: object, stop: object) -> int:
+    """Implement ``list.index`` for any sequence, without realizing the bounds."""
+    start, stop = as_index(start), as_index(stop)
+    mylen = len(seq)
+    if start < 0:
+        start = max(start + mylen, 0)
+    if stop is _LIST_INDEX_STOP_DEFAULT:
+        stop = mylen
+    else:
+        if stop < 0:
+            stop += mylen
+        stop = min(stop, mylen)
+    for idx in range(start, stop):
+        if seq[idx] == value:
+            return idx
+    raise ValueError
+
+
 def smt_and(a: bool, b: bool) -> bool:
     with NoTracing():
         if isinstance(a, SymbolicBool) and isinstance(b, SymbolicBool):
@@ -3019,24 +3048,7 @@ class SymbolicArrayBasedUniformTuple(SymbolicSequence):
         start: int = _LIST_INDEX_START_DEFAULT,
         stop: int = _LIST_INDEX_STOP_DEFAULT,
     ) -> int:
-        try:
-            start, stop = start.__index__(), stop.__index__()
-        except AttributeError:
-            # Re-create the error that list.index would give on bad start/stop values:
-            raise TypeError(
-                "slice indices must be integers or have an __index__ method"
-            )
-        mylen = len(self)
-        if start < 0:
-            start += mylen
-        if stop < 0:
-            stop += mylen
-        start = 0 if start is _LIST_INDEX_START_DEFAULT else max(start, 0)
-        stop = mylen if stop is _LIST_INDEX_STOP_DEFAULT else min(stop, mylen)
-        for idx in range(start, stop):
-            if self[idx] == value:
-                return idx
-        raise ValueError
+        return sequence_index(self, value, start, stop)
 
 
 class SymbolicRange(EmulatesTypeAttributes):
@@ -3767,24 +3779,7 @@ class SymbolicBoundedIntTuple(collections.abc.Sequence):
         start: int = _LIST_INDEX_START_DEFAULT,
         stop: int = _LIST_INDEX_STOP_DEFAULT,
     ) -> int:
-        try:
-            start, stop = start.__index__(), stop.__index__()
-        except AttributeError:
-            # Re-create the error that list.index would give on bad start/stop values:
-            raise TypeError(
-                "slice indices must be integers or have an __index__ method"
-            )
-        mylen = len(self)
-        if start < 0:
-            start += mylen
-        if stop < 0:
-            stop += mylen
-        start = 0 if start is _LIST_INDEX_START_DEFAULT else max(start, 0)
-        stop = mylen if stop is _LIST_INDEX_STOP_DEFAULT else min(stop, mylen)
-        for idx in range(start, stop):
-            if self[idx] == value:
-                return idx
-        raise ValueError
+        return sequence_index(self, value, start, stop)
 
 
 _ASCII_IDENTIFIER_RE = re.compile("[a-zA-Z_][a-zA-Z0-9_]*")
@@ -5812,20 +5807,9 @@ def _dict_repr(self):  # de-optimize
 def _list_index(
     self, value, start=_LIST_INDEX_START_DEFAULT, stop=_LIST_INDEX_STOP_DEFAULT
 ):
-    with NoTracing():
-        if not isinstance(self, list):
-            raise TypeError
-        if (
-            start is not _LIST_INDEX_START_DEFAULT
-            or stop is not _LIST_INDEX_STOP_DEFAULT
-        ):
-            self = self[start:stop]
-        for idx, self_value in enumerate(self):
-            with ResumedTracing():
-                isequal = value == self_value
-            if isequal:
-                return idx
-        raise ValueError
+    if not isinstance(self, list):
+        raise TypeError
+    return sequence_index(self, value, start, stop)
 
 
 def _list_repr(self):
