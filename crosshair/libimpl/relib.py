@@ -32,12 +32,8 @@ from crosshair.core import (
     register_type,
     with_realized_args,
 )
-from crosshair.libimpl.builtinslib import (
-    AnySymbolicStr,
-    BytesLike,
-    SymbolicInt,
-    split_parts_lazy,
-)
+from crosshair.libimpl.builtinslib import AnySymbolicStr, SymbolicInt, split_parts_lazy
+from crosshair.libimpl.builtinslib.byteslike import BytesLike
 from crosshair.statespace import IgnoreAttempt, context_statespace
 from crosshair.tracers import NoTracing, ResumedTracing, is_tracing
 from crosshair.unicode_categories import CharMask, get_char_set, get_unicode_categories

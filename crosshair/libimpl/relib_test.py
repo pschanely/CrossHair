@@ -8,11 +8,8 @@ import pytest
 from crosshair import ResumedTracing
 from crosshair.core import deep_realize, proxy_for_type, realize
 from crosshair.core_and_libs import NoTracing, standalone_statespace
-from crosshair.libimpl.builtinslib import (
-    LazyIntSymbolicStr,
-    SymbolicBytes,
-    split_parts_lazy,
-)
+from crosshair.libimpl.builtinslib import LazyIntSymbolicStr, split_parts_lazy
+from crosshair.libimpl.builtinslib.byteslike import SymbolicBytes
 from crosshair.libimpl.relib import _match_pattern
 from crosshair.options import AnalysisOptionSet
 from crosshair.statespace import CANNOT_CONFIRM, CONFIRMED, POST_FAIL, MessageType

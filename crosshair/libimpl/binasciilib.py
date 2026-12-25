@@ -4,7 +4,7 @@ import sys
 from typing import Dict, Iterable, List, Tuple, Union
 
 from crosshair.core import deep_realize, register_patch
-from crosshair.libimpl.builtinslib import _ALL_BYTES_TYPES, SymbolicBytes
+from crosshair.libimpl.builtinslib.byteslike import _ALL_BYTES_TYPES, SymbolicBytes
 from crosshair.tracers import NoTracing
 from crosshair.util import name_of_type
 
