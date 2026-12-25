@@ -56,7 +56,6 @@ import typing_extensions
 import typing_inspect  # type: ignore
 
 from crosshair import smt
-from crosshair.abcstring import AbcString
 from crosshair.copyext import CopyMode, deepcopyext, memoize_copy
 from crosshair.core import (
     SymbolicFactory,
@@ -74,6 +73,7 @@ from crosshair.core import (
     with_symbolic_self,
     with_uniform_probabilities,
 )
+from crosshair.libimpl.builtinslib.text import AbcString
 from crosshair.simplestructs import (
     FrozenSetBase,
     LinearSet,

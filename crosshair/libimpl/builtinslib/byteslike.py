@@ -8,7 +8,6 @@ from sys import version_info
 from typing import Any, Iterable, Optional, Sequence, Union
 
 from crosshair import smt
-from crosshair.abcstring import AbcString
 from crosshair.core import (
     SymbolicFactory,
     deep_realize,
@@ -30,6 +29,7 @@ from crosshair.libimpl.builtinslib import (
     _Missing,
     select_first,
 )
+from crosshair.libimpl.builtinslib.text import AbcString
 from crosshair.simplestructs import (
     ShellMutableSequence,
     ShellSequence,
