@@ -765,6 +765,7 @@ class StateSpace:
         self,
         execution_deadline: float,  # using time.process_time()
         search_root: RootNode,
+        model_check_timeout: Optional[float] = None,  # ignored
     ):
         self.solver = DeadlineSolver(self.remaining_time)
         # Optional deterministic per-check work budget (see CROSSHAIR_SMT_RLIMIT).
@@ -1358,11 +1359,11 @@ class StateSpace:
         self._deferred_assumptions.append((description, checker))
 
     def extend_timeouts(
-        self, constant_factor: float = 0.0, rlimit_multiple: Optional[float] = None
+        self, constant_factor: float = 0.0, smt_multiple: Optional[float] = None
     ) -> None:
         self.execution_deadline += constant_factor
-        if self.smt_rlimit is not None and rlimit_multiple is not None:
-            self.smt_rlimit = int(self.smt_rlimit * rlimit_multiple)
+        if self.smt_rlimit is not None and smt_multiple is not None:
+            self.smt_rlimit = int(self.smt_rlimit * smt_multiple)
             self.solver.set_rlimit(self.smt_rlimit)
 
     @overload
@@ -1407,7 +1408,7 @@ class StateSpace:
                 return
             # Give ourselves a time extension for deferred assumptions and
             # (likely) counterexample generation to follow.
-            self.extend_timeouts(constant_factor=4.0, rlimit_multiple=2.0)
+            self.extend_timeouts(constant_factor=4.0, smt_multiple=2.0)
             for description, checker in self._deferred_assumptions:
                 with ResumedTracing():
                     check_ret = checker()
