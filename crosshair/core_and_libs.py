@@ -1,7 +1,9 @@
 """Register all type handlers and exports core functionality."""
 
+import importlib
 import sys
-from typing import List
+from dataclasses import dataclass
+from typing import List, Tuple
 
 from packaging import version
 
@@ -17,11 +19,12 @@ from crosshair.core import (
     analyze_function,
     analyze_module,
     proxy_for_type,
+    register_lazy_module,
     run_checkables,
     standalone_statespace,
 )
 
-# Modules with registrations:
+# Modules with eager registrations:
 from crosshair.libimpl import (
     arraylib,
     binasciilib,
@@ -30,23 +33,17 @@ from crosshair.libimpl import (
     collectionslib,
     copylib,
     datetimelib,
-    decimallib,
     dislib,
     fractionlib,
     functoolslib,
-    hashliblib,
-    heapqlib,
     importliblib,
     iolib,
     ipaddresslib,
     itertoolslib,
     jsonlib,
-    lzmalib,
     mathlib,
-    msvcrtlib,
     oslib,
     pathliblib,
-    picklelib,
     randomlib,
     relib,
     socketlib,
@@ -88,6 +85,53 @@ __all__ = [
 ]
 
 
+_LAZY_LIBIMPL_MODULES: Tuple[Tuple[str, str], ...] = (
+    ("decimal", "decimallib"),
+    ("hashlib", "hashliblib"),
+    ("heapq", "heapqlib"),
+    ("lzma", "lzmalib"),
+    ("msvcrt", "msvcrtlib"),
+    ("pickle", "picklelib"),
+)
+
+
+@dataclass(frozen=True)
+class _LibImplRegistrar:
+    libimpl_name: str
+
+    def __call__(self) -> None:
+        libimpl = importlib.import_module(f"crosshair.libimpl.{self.libimpl_name}")
+        libimpl.make_registrations()
+
+
+def _register_lazy_libimpl(target_module: str, libimpl_name: str) -> None:
+    register_lazy_module(target_module, _LibImplRegistrar(libimpl_name))
+
+
+def _configure_icontract() -> None:
+    import icontract  # type: ignore
+
+    if version.parse(icontract.__version__) < version.parse("2.4.0"):
+        raise Exception("CrossHair requires icontract version >= 2.4.0")
+
+    icontract._checkers._assert_invariant = lambda *a, **kw: None
+    icontract._checkers._assert_preconditions = lambda *a, **kw: None
+    icontract._checkers._assert_postconditions = lambda *a, **kw: None
+
+
+def _configure_deal() -> None:
+    import deal  # type: ignore
+
+    deal_version = version.parse(deal.__version__)
+    if deal_version < version.parse("4.13.0"):
+        raise Exception("CrossHair requires deal version >= 4.13.0")
+    if deal_version < version.parse("4.21.2"):
+        deal.disable()
+    else:
+        # deal >= 4.21.2 throws runtime warnings.
+        deal.disable(warn=False)
+
+
 def _make_registrations():
     _reset_all_registrations()
     arraylib.make_registrations()
@@ -97,23 +141,17 @@ def _make_registrations():
     collectionslib.make_registrations()
     copylib.make_registrations()
     datetimelib.make_registrations()
-    decimallib.make_registrations()
     dislib.make_registrations()
     functoolslib.make_registrations()
     fractionlib.make_registrations()
-    hashliblib.make_registrations()
-    heapqlib.make_registrations()
     jsonlib.make_registrations()
-    lzmalib.make_registrations()
     importliblib.make_registrations()
     iolib.make_registrations()
     ipaddresslib.make_registrations()
     itertoolslib.make_registrations()
     mathlib.make_registrations()
-    msvcrtlib.make_registrations()
     oslib.make_registrations()
     pathliblib.make_registrations()
-    picklelib.make_registrations()
     randomlib.make_registrations()
     relib.make_registrations()
     socketlib.make_registrations()
@@ -127,39 +165,17 @@ def _make_registrations():
     weakreflib.make_registrations()
     zliblib.make_registrations()
 
+    for target_module, libimpl_name in _LAZY_LIBIMPL_MODULES:
+        _register_lazy_libimpl(target_module, libimpl_name)
+
+    installed_plugins.clear()
     plugin_entries = entry_points(group="crosshair.plugin")
     for plugin_entry in plugin_entries:
         installed_plugins.append(plugin_entry.name)
         plugin_entry.load()
 
-    # We monkey patch icontract below to prevent it from enforcing contracts.
-    # (we want to control how and when they run)
-    # TODO: consider a better home for this code
-    try:
-        import icontract  # type: ignore
-
-        if version.parse(icontract.__version__) < version.parse("2.4.0"):
-            raise Exception("CrossHair requires icontract version >= 2.4.0")
-
-        icontract._checkers._assert_invariant = lambda *a, **kw: None
-        icontract._checkers._assert_preconditions = lambda *a, **kw: None
-        icontract._checkers._assert_postconditions = lambda *a, **kw: None
-    except ImportError:
-        pass
-
-    try:
-        import deal  # type: ignore
-
-        deal_version = version.parse(deal.__version__)
-        if deal_version < version.parse("4.13.0"):
-            raise Exception("CrossHair requires deal version >= 4.13.0")
-        if deal_version < version.parse("4.21.2"):
-            deal.disable()
-        else:
-            # deal >= 4.21.2 throws runtime warnings.
-            deal.disable(warn=False)
-    except ImportError:
-        pass
+    register_lazy_module("icontract", _configure_icontract)
+    register_lazy_module("deal", _configure_deal)
 
 
 _make_registrations()
