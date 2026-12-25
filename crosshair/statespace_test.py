@@ -87,9 +87,18 @@ def test_abort_survives_timeout_extension() -> None:
     space = StateSpace(time.process_time() + 10_000, RootNode())
     space.check_timeout()
     space.abort()
-    space.extend_timeouts(constant_factor=10_000, rlimit_multiple=10)
+    space.extend_timeouts(constant_factor=10_000, smt_multiple=10)
     with pytest.raises(PathTimeout):
         space.check_timeout()
+
+
+def test_accepts_hypothesis_crosshair_arguments() -> None:
+    space = StateSpace(
+        execution_deadline=time.process_time() + 10,
+        model_check_timeout=5,
+        search_root=RootNode(),
+    )
+    space.extend_timeouts(constant_factor=30.0, smt_multiple=10.0)
 
 
 def test_aborted_space_cuts_solver_checks_short() -> None:
