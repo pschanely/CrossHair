@@ -1,6 +1,7 @@
 import copy
 import random
 import re
+import sys
 from typing import Optional
 
 import pytest
@@ -126,6 +127,45 @@ def test_handle_ascii_wildcard():
     assert eval_regex("1.2", re.A, "1x2", 0) is not None
     assert eval_regex("1.2", re.A, "1\x002", 0) is not None
     assert eval_regex("1.2", re.A, "111", 0) is None
+
+
+@pytest.mark.skipif(sys.version_info < (3, 11), reason="Syntax added in 3.11")
+@pytest.mark.parametrize(
+    "pattern,text",
+    [
+        ("(?>ab|a)c", "abc"),
+        ("(?>a|ab)c", "abc"),
+        ("(?>a*)a", "aaa"),
+        ("(?>(a)|b)c\\1", "aca"),
+        ("(?>)a", "a"),
+        ("a*+", "aab"),
+        ("a*+a", "aaa"),
+        ("a++b", "aab"),
+        ("a++b", "b"),
+        ("a?+a", "a"),
+        ("a{1,2}+a", "aaa"),
+        ("a{1,2}+a", "aa"),
+        ("a{2}+", "a"),
+        ("(?:a?)*+b", "aab"),
+        ("(?:|a){2}+", "aa"),
+        ("(a|b)*+", "ab"),
+        ("(?:ab|a|b){2}+", "ab"),
+    ],
+)
+def test_handle_atomic_groups_and_possessive_repeats(pattern, text):
+    expected = re.match(pattern, text)
+    actual = eval_regex(pattern, 0, text, 0)
+    assert summarize_match(actual) == summarize_match(expected)
+
+
+@pytest.mark.skipif(sys.version_info < (3, 11), reason="Syntax added in 3.11")
+@pytest.mark.parametrize("pattern", ["(?>ab|a)cd", "x[0-9]++y"])
+def test_atomic_groups_and_possessive_repeats_find_counterexample(pattern):
+    def f(s: str) -> bool:
+        """post: _"""
+        return not re.fullmatch(pattern, s)
+
+    check_states(f, POST_FAIL)
 
 
 def test_handle_repeats():

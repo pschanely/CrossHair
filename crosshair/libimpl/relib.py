@@ -59,6 +59,7 @@ AT_BOUNDARY = re_parser.AT_BOUNDARY
 AT_END = re_parser.AT_END
 AT_END_STRING = re_parser.AT_END_STRING
 AT_NON_BOUNDARY = re_parser.AT_NON_BOUNDARY
+ATOMIC_GROUP = getattr(re_parser, "ATOMIC_GROUP", None)  # Python 3.11+
 BRANCH = re_parser.BRANCH
 CATEGORY = re_parser.CATEGORY
 CATEGORY_DIGIT = re_parser.CATEGORY_DIGIT
@@ -75,6 +76,7 @@ MAXREPEAT = re_parser.MAXREPEAT
 MIN_REPEAT = re_parser.MIN_REPEAT
 NEGATE = re_parser.NEGATE
 NOT_LITERAL = re_parser.NOT_LITERAL
+POSSESSIVE_REPEAT = getattr(re_parser, "POSSESSIVE_REPEAT", None)  # Python 3.11+
 RANGE = re_parser.RANGE
 SUBPATTERN = re_parser.SUBPATTERN
 parse = re_parser.parse
@@ -613,6 +615,39 @@ def _internal_match_patterns(
             return continue_matching(overall_match, repeat_captures)
 
         return None
+    elif op is ATOMIC_GROUP:
+        matched = _internal_match_patterns(
+            arg, flags, string, offset, captures, True, ord=ord, chr=chr
+        )
+        if matched is None:
+            return None
+        return continue_matching(matched, matched.captures_over(captures))
+    elif op is POSSESSIVE_REPEAT:
+        min_repeat, max_repeat, subpattern = arg
+        reps = 0
+        overall_match = _MatchPart([(offset, offset)])
+        repeat_captures = captures
+        while reps < max_repeat:
+            submatch = _internal_match_patterns(
+                subpattern,
+                flags,
+                string,
+                overall_match.end(),
+                repeat_captures,
+                True,
+                ord=ord,
+                chr=chr,
+            )
+            if submatch is None:
+                if reps < min_repeat:
+                    return None
+                break
+            overall_match = overall_match._add_match(submatch)
+            repeat_captures = submatch.captures_over(repeat_captures)
+            reps += 1
+            if reps >= min_repeat and submatch.isempty():
+                break
+        return continue_matching(overall_match, repeat_captures)
     elif op is BRANCH and arg[0] is None:
         # NOTE: order matters - earlier branches are more greedily matched than later branches.
         branches = arg[1]
