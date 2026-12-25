@@ -1,10 +1,14 @@
+import datetime
 import functools
 import re
 import textwrap
 from dataclasses import dataclass
 from enum import Enum
+from fractions import Fraction
 from io import StringIO
 from typing import Callable, Optional
+
+import pytest
 
 from crosshair.fnutil import FunctionInfo
 from crosshair.options import DEFAULT_OPTIONS
@@ -73,6 +77,32 @@ def _paint_train(train: Train, color: Train.Color) -> Train:
     return Train(color=color)
 
 
+class Account:
+    class Overdrawn(Exception):
+        pass
+
+
+def _withdraw(balance: int) -> int:
+    if balance < 0:
+        raise Account.Overdrawn("no money")
+    return balance
+
+
+def _raise_local_exception(x: int) -> None:
+    class LocalError(Exception):
+        pass
+
+    raise LocalError
+
+
+def _next_day(day: datetime.date) -> datetime.date:
+    return day + datetime.timedelta(days=1)
+
+
+def _halve(x: int) -> Fraction:
+    return Fraction(x, 2)
+
+
 OPTS = DEFAULT_OPTIONS.overlay(max_iterations=10)
 foo = FunctionInfo.from_fn(_foo)
 decorated_foo = FunctionInfo.from_fn(functools.lru_cache()(_foo))
@@ -82,6 +112,8 @@ symbolic_exception_example = FunctionInfo.from_fn(_symbolic_exception_example)
 has_no_successful_paths = FunctionInfo.from_fn(_has_no_successful_paths)
 paint_train = FunctionInfo.from_fn(_paint_train)
 float_branch = FunctionInfo.from_fn(_float_branch)
+withdraw = FunctionInfo.from_fn(_withdraw)
+raise_local_exception = FunctionInfo.from_fn(_raise_local_exception)
 make_no_repr = FunctionInfo.from_fn(_make_no_repr)
 
 
@@ -153,6 +185,35 @@ def test_path_cover_pytest_output() -> None:
         "from crosshair.path_cover_test import _paint_train",
         "from crosshair.path_cover_test import Train",
     }
+
+
+def test_path_cover_pytest_output_imports_exception() -> None:
+    paths = list(path_cover(withdraw, OPTS, CoverageType.OPCODE))
+    imports, lines = output_pytest_paths(_withdraw, paths)
+    assert "    with pytest.raises(Account.Overdrawn, match='no\\\\ money'):" in lines
+    assert imports == {
+        "from crosshair.path_cover_test import _withdraw",
+        "from crosshair.path_cover_test import Account",
+        "import pytest",
+    }
+
+
+def test_path_cover_pytest_output_local_exception() -> None:
+    paths = list(path_cover(raise_local_exception, OPTS, CoverageType.OPCODE))
+    _imports, lines = output_pytest_paths(_raise_local_exception, paths)
+    assert "    with pytest.raises(LocalError):" in lines
+
+
+@pytest.mark.parametrize("fn", [_next_day, _halve, _withdraw])
+def test_path_cover_pytest_output_is_runnable(fn) -> None:
+    paths = list(path_cover(FunctionInfo.from_fn(fn), OPTS, CoverageType.OPCODE))
+    imports, lines = output_pytest_paths(fn, paths)
+    namespace: dict = {}
+    exec("\n".join([*imports, *lines]), namespace)
+    tests = [v for name, v in namespace.items() if name.startswith("test_")]
+    assert tests
+    for test in tests:
+        test()
 
 
 def test_path_cover_reports_concrete_outcomes() -> None:
