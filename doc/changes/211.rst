@@ -1,0 +1,2 @@
+* Added symbolic support for atomic groups (``(?>...)``) and possessive
+  quantifiers (``*+``, ``++``, ``?+``, ``{m,n}+``) in regular expressions.
