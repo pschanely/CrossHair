@@ -5,14 +5,18 @@ Contributing
 Coordinate First
 ================
 
-Before you create a pull request, please `create a new issue`_ first
-or check in on `discord`_ to coordinate.
+Before you create a pull request, consider `creating a new issue`_ first
+or checking in on `discord`_ to coordinate.
 
 It might be that we are already working on the same or similar feature, but we
 haven't made our work visible yet.
 
-.. _create a new issue: https://github.com/pschanely/CrossHair/issues/new/choose
+AI assistance is welcome; please make sure your agent has read `AGENTS.md`_.
+(it's worth a human read too!)
+
+.. _creating a new issue: https://github.com/pschanely/CrossHair/issues/new/choose
 .. _discord: https://discord.gg/rUeTaYTWbb
+.. _AGENTS.md: https://github.com/pschanely/CrossHair/blob/main/AGENTS.md
 
 Create a Development Environment
 ================================
@@ -59,13 +63,8 @@ made to the repository are automatically reflected in the virtual environment
 Pre-commit Checks
 =================
 
-We provide a battery of pre-commit checks to make the code uniform and
-consistent across the code base.
-
-We use `ruff`_ to lint, sort imports, and format the code (with the default
-maximum line length of 88 characters).
-
-.. _ruff: https://docs.astral.sh/ruff/
+We provide a battery of pre-commit checks (ruff, mypy, etc.) to make the code
+uniform and consistent across the code base.
 
 To run all pre-commit checks, run from the root directory:
 
@@ -78,15 +77,15 @@ The pre-commit hooks also run as part of our continuous integration pipeline.
 Tests
 =====
 
-The pre-commit command will run smoke tests, but you should run the full set
-of tests with pytest too; use a command like this:
+The pre-commit command will run smoke tests, but you can run the full set
+of tests with pytest; use a command like this:
 
 .. code-block::
 
     env PYTHONHASHSEED=0 python -m pytest -n auto --dist worksteal
 
 There are many tests, but they parallelize; having more cores will help a lot.
-Note that the super fest tests run first; don't assume pytest is hanging later on!
+Note that the super fast tests run first; don't assume pytest is hanging later on!
 
 
 Log User-Facing Changes
@@ -123,6 +122,16 @@ We follow Chris Beams' `guidelines on commit messages`_:
 7) Use the body to explain *what* and *why* vs. *how*
 
 .. _guidelines on commit messages: https://chris.beams.io/posts/git-commit/
+
+
+Open a Pull Request
+===================
+
+To keep things moving quickly, we typically amend PRs directly rather than
+issuing PR feedback - check the "Allow edits by maintainers" option when
+opening a pull request.
+
+If you aren't already on the contributor list below, feel free to add yourself.
 
 
 Contributor List

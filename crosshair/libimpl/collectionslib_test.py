@@ -45,16 +45,11 @@ def test_deque_appendleft(test_list) -> None:
     assert test_list.popleft() == 0
 
 
-def test_deque_appendleft_with_full_deque(test_list) -> None:
+def test_deque_appendleft_with_full_deque() -> None:
     temp_list = ListBasedDeque([1, 2, 3, 4, 5], maxlen=5)
     temp_list.appendleft(42)
+    assert len(temp_list) == 5
     assert temp_list.popleft() == 42 and temp_list.pop() == 4
-
-
-def test_deque_appendleft_doesnt_increase_size_with_maxlen(test_list) -> None:
-    temp_list = ListBasedDeque([1, 2, 3, 4, 5], maxlen=5)
-    temp_list.appendleft(42)
-    assert len(temp_list) == temp_list.maxlen
 
 
 def test_deque_append(test_list) -> None:
@@ -62,16 +57,11 @@ def test_deque_append(test_list) -> None:
     assert test_list.pop() == 0
 
 
-def test_deque_append_with_full_deque(test_list) -> None:
+def test_deque_append_with_full_deque() -> None:
     temp_list = ListBasedDeque([1, 2, 3, 4, 5], maxlen=5)
     temp_list.append(42)
+    assert len(temp_list) == 5
     assert temp_list.pop() == 42 and temp_list.popleft() == 2
-
-
-def test_deque_append_doesnt_increase_size_with_maxlen(test_list) -> None:
-    temp_list = ListBasedDeque([1, 2, 3, 4, 5], maxlen=5)
-    temp_list.append(42)
-    assert len(temp_list) == temp_list.maxlen
 
 
 def test_deque_clear(test_list) -> None:
@@ -100,10 +90,9 @@ def test_deque_index_with_start_index_throws_correct_exception(test_list) -> Non
         test_list.index(1, 2)
 
     if sys.version_info >= (3, 14):
-        # assert context.match(re.escape("list.index(x): x not in list"))
         assert context.match(re.escape("deque.index(x): x not in deque"))
     else:
-        assert context.match("1 is not in list")
+        assert context.match("1 is not in deque")
 
 
 def test_deque_index_with_start_and_end_index(test_list) -> None:
@@ -120,7 +109,7 @@ def test_deque_index_with_start_and_end_index_throws_correct_exception(
     if sys.version_info >= (3, 14):
         assert context.match(re.escape("deque.index(x): x not in deque"))
     else:
-        assert context.match("6 is not in list")
+        assert context.match("6 is not in deque")
 
 
 def test_deque_insert(test_list) -> None:
@@ -157,20 +146,17 @@ def test_deque_rotate_left(test_list) -> None:
     assert test_list.popleft() == 2
 
 
-def test_deque_maxlen(test_list) -> None:
+def test_deque_maxlen() -> None:
     ls = ListBasedDeque([1, 2, 3], 5)
     assert ls.maxlen == 5
 
 
-def test_deque_len_ok() -> None:
-    def f(ls: Deque[int]) -> Deque[int]:
-        """
-        post: len(_) == len(__old__.ls) + 1
-        """
+def test_deque_len_ok(space) -> None:
+    ls = proxy_for_type(Deque[int], "ls")
+    with ResumedTracing():
+        old_len = len(ls)
         ls.append(42)
-        return ls
-
-    check_states(f, CONFIRMED)
+        assert not space.is_possible(len(ls) != old_len + 1)
 
 
 @pytest.mark.demo
@@ -214,7 +200,7 @@ def test_deque_eq():
         assert deque([1, 2]) != ListBasedDeque([1, 55])
 
 
-def test_defaultdict_repr_equiv(test_list) -> None:
+def test_defaultdict_equality() -> None:
     def f(symbolic: DefaultDict[int, int]) -> Tuple[dict, dict]:
         """post: _[0] == _[1]"""
         concrete = defaultdict(symbolic.default_factory, symbolic.items())
@@ -233,7 +219,7 @@ def test_defaultdict_basic_fail() -> None:
     check_states(f, POST_FAIL)
 
 
-def test_defaultdict_default_fail(test_list) -> None:
+def test_defaultdict_default_fail() -> None:
     def f(a: DefaultDict[int, int], k: int) -> None:
         """
         pre: a.default_factory is not None
@@ -245,7 +231,7 @@ def test_defaultdict_default_fail(test_list) -> None:
     check_states(f, POST_FAIL)
 
 
-def test_defaultdict_default_ok(test_list) -> None:
+def test_defaultdict_default_ok() -> None:
     def f(a: DefaultDict[int, int], k: int) -> DefaultDict[int, int]:
         """
         pre: len(a) == 0 and a.default_factory is not None

@@ -155,19 +155,15 @@ class ListBasedDeque(collections.abc.MutableSequence, CrossHairValue, Generic[T]
         prefix.reverse()
         self._contents = prefix + self._contents
 
-    if sys.version_info >= (3, 14):
-
-        def index(self, item: T, *bounds) -> int:
-            try:
-                return self._contents.index(item, *bounds)
-            except ValueError as exc:
-                exc.args = ("deque.index(x): x not in deque",)
-                raise
-
-    else:
-
-        def index(self, item: T, *bounds) -> int:
+    def index(self, item: T, *bounds) -> int:
+        try:
             return self._contents.index(item, *bounds)
+        except ValueError as exc:
+            if sys.version_info >= (3, 14):
+                exc.args = ("deque.index(x): x not in deque",)
+            elif exc.args:
+                exc.args = (exc.args[0].replace(" in list", " in deque"),)
+            raise
 
     def insert(self, index: int, item: T) -> None:
         self._contents.insert(index, item)

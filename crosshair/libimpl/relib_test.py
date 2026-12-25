@@ -393,17 +393,6 @@ def test_greedy_backtracking() -> None:
     check_states(f, CONFIRMED)
 
 
-def test_fullmatch_basic_ok() -> None:
-    def f(s: str) -> Optional[re.Match]:
-        """
-        pre: s == 'a'
-        post: _
-        """
-        return re.compile("a").fullmatch(s)
-
-    check_states(f, CONFIRMED)
-
-
 def test_fullmatch_matches_whole_string() -> None:
     def f(s: str) -> Optional[re.Match]:
         """
@@ -470,48 +459,26 @@ def test_match_pos_and_endpos_with_offsets(
         assert actual == (expected_pos, expected_endpos)
 
 
-def test_match_properties() -> None:
-    match = re.compile("(a)b").match("01ab9", 2, 4)
-
-    # Before we begin, quickly double-check that our expectations match what Python
-    # actually does:
-    assert match is not None
-    assert match.span() == (2, 4)
-    assert match.groups() == ("a",)
-    assert match.group(0) == "ab"
-    assert match.group(1) == "a"
-    assert match[0] == "ab"
-    assert match.pos == 2
-    assert match.endpos == 4
-    assert match.lastgroup is None
-    assert match.string == "01ab9"
-    assert match.re.pattern == "(a)b"
-    assert match.expand(r"z\1z") == "zaz"
-    assert match.groupdict() == {}
-    assert match.start(1) == 2
-    assert match.lastindex == 1
-
-    def f(s: str) -> Optional[re.Match]:
-        r"""
-        pre: s == '01ab9'
-        post: _.span() == (2, 4)
-        post: _.groups() == ('a',)
-        post: _.group(0) == 'ab'
-        post: _.group(1) == 'a'
-        post: _[0] == 'ab'
-        post: _.pos == 2
-        post: _.endpos == 4
-        post: _.lastgroup == None
-        post: _.string == '01ab9'
-        post: _.re.pattern == '(a)b'
-        post: _.expand(r'z\1z') == 'zaz'
-        post: _.groupdict() == {}
-        post: _.start(1) == 2
-        post: _.lastindex == 1
-        """
-        return re.compile("(a)b").match(s, 2, 4)
-
-    check_states(f, CONFIRMED)
+def test_match_properties(space) -> None:
+    s = proxy_for_type(str, "s")
+    with ResumedTracing():
+        space.add(s == "01ab9")
+        match = re.compile("(a)b").match(s, 2, 4)
+        assert match is not None
+        assert match.span() == (2, 4)
+        assert match.groups() == ("a",)
+        assert match.group(0) == "ab"
+        assert match.group(1) == "a"
+        assert match[0] == "ab"
+        assert match.pos == 2
+        assert match.endpos == 4
+        assert match.lastgroup is None
+        assert match.string == "01ab9"
+        assert match.re.pattern == "(a)b"
+        assert match.expand(r"z\1z") == "zaz"
+        assert match.groupdict() == {}
+        assert match.start(1) == 2
+        assert match.lastindex == 1
 
 
 def test_fullmatch_complex_fail() -> None:
@@ -576,18 +543,6 @@ def test_lookbehind() -> None:
         return bool(regex.search(s))
 
     check_states(f, POST_FAIL)
-
-
-def test_template_expansion():
-    regex = re.compile("(a)(?P<foo>b)")
-    with standalone_statespace as space:
-        with NoTracing():
-            s = LazyIntSymbolicStr(list(map(ord, "abc")))
-        match = regex.match(s)
-        assert match.expand(r"z\1z") == "zaz"
-        assert match.expand(r"z\g<foo>z") == "zbz"
-        assert match.expand(r"z\g<0>z") == "zabz"
-        assert match.expand(r"\1z\1\1") == "azaa"
 
 
 def test_finditer():

@@ -1790,10 +1790,25 @@ crosshair_tracers_normalize_call_target_impl(
             if (target_name == NULL) {
                 goto error;
             }
-            PyObject *typelevel_target = PyObject_GetAttr(
-                (PyObject *)Py_TYPE(bound_self),
-                target_name
+            // A method-wrapper's __objclass__ is the class that defines the slot,
+            // which differs from the type of __self__ when bound via super().
+            PyObject *lookup_type = NULL;
+            int has_objclass = crosshair_tracers_generic_getattr_optional(
+                target_obj,
+                "__objclass__",
+                &lookup_type
             );
+            if (has_objclass < 0) {
+                Py_DECREF(target_name);
+                goto error;
+            }
+            if (!has_objclass || !PyType_Check(lookup_type)) {
+                Py_XDECREF(lookup_type);
+                lookup_type = (PyObject *)Py_TYPE(bound_self);
+                Py_INCREF(lookup_type);
+            }
+            PyObject *typelevel_target = PyObject_GetAttr(lookup_type, target_name);
+            Py_DECREF(lookup_type);
             Py_DECREF(target_name);
             if (typelevel_target == NULL) {
                 if (PyErr_ExceptionMatches(PyExc_AttributeError)) {

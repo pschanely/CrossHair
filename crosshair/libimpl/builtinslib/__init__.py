@@ -5,6 +5,7 @@ import io
 import operator as ops
 import os
 import re
+import struct
 import sys
 import typing
 import warnings
@@ -1379,8 +1380,7 @@ class SymbolicBool(SymbolicIntable, AtomicSymbolicValue):
         return self.__bool__().__hash__()
 
     def __index__(self):
-        with NoTracing():
-            return SymbolicInt(smt.ite(self.var, smt.int_val(1), smt.int_val(0)))
+        return int(self.__ch_realize__())
 
     def __bool__(self) -> bool:
         return self.__ch_realize__()
@@ -2426,10 +2426,10 @@ def _getattr(obj: object, name: str, default=_MISSING) -> object:
         if isinstance(name, AnySymbolicStr):
             fork_on_useful_attr_names(obj, name)  # type: ignore
             name = realize(name)
-        if default is _MISSING:
-            return getattr(obj, name)
-        else:
-            return getattr(obj, name, default)
+    if default is _MISSING:
+        return getattr(obj, name)
+    else:
+        return getattr(obj, name, default)
 
 
 def _hasattr(obj: object, name: str) -> bool:
@@ -2437,7 +2437,7 @@ def _hasattr(obj: object, name: str) -> bool:
         if isinstance(name, AnySymbolicStr):
             fork_on_useful_attr_names(obj, name)  # type: ignore
             name = realize(name)
-        return hasattr(obj, name)
+    return hasattr(obj, name)
 
 
 def _hash(obj: Hashable) -> int:
@@ -2608,13 +2608,117 @@ def _repr(obj: object) -> str:
 
 
 def _setattr(obj: object, name: str, value: object) -> None:
-    # TODO: we could do symbolic stuff like getattr does here!
     with NoTracing():
         if isinstance(obj, SymbolicValue):
             obj = realize(obj)
-        if type(name) is AnySymbolicStr:
+        if isinstance(name, AnySymbolicStr):
+            fork_on_useful_attr_names(obj, name)
             name = realize(name)
-        return setattr(obj, name, value)
+    setattr(obj, name, value)
+
+
+def _with_exception_self(native_method: Callable, impl: Callable) -> Callable:
+    exc_type = native_method.__objclass__  # type: ignore
+
+    def call_with_exception_self(self):
+        if not isinstance(self, exc_type):
+            return native_method(self)
+        return impl(self)
+
+    functools.update_wrapper(call_with_exception_self, native_method)
+    return call_with_exception_self
+
+
+def _base_exception_repr(self: BaseException) -> str:
+    name = type(self).__name__
+    args = self.args
+    if len(args) == 1:
+        return name + "(" + repr(args[0]) + ")"
+    return name + repr(args)
+
+
+def _base_exception_str(self: BaseException) -> str:
+    args = self.args
+    if len(args) == 0:
+        return ""
+    if len(args) == 1:
+        return str(args[0])
+    return str(args)
+
+
+def _import_error_str(self: ImportError) -> str:
+    msg = self.msg
+    if type(msg) is str:
+        return msg
+    return _base_exception_str(self)
+
+
+def _import_error_repr(self: ImportError) -> str:
+    reduced = ImportError.__reduce__(self)
+    state = reduced[2] if len(reduced) > 2 else None
+    fields = [f for f in ("name", "path") if isinstance(state, dict) and f in state]
+    base_repr = _base_exception_repr(self)
+    if not fields:
+        return base_repr
+    parts = [base_repr[:-1]]
+    if len(self.args) != 0:
+        parts.append(", ")
+    parts.append(", ".join(f + "=" + repr(getattr(self, f)) for f in fields))
+    return "".join(parts) + ")"
+
+
+def _key_error_str(self: KeyError) -> str:
+    args = self.args
+    if len(args) == 1:
+        return repr(args[0])
+    return _base_exception_str(self)
+
+
+def _os_error_filename_message(prefix: str, filename: object, filename2: object) -> str:
+    message = prefix + ": " + repr(filename)
+    if filename2 is not None:
+        message += " -> " + repr(filename2)
+    return message
+
+
+def _os_error_str(self: OSError) -> str:
+    errno, strerror = self.errno, self.strerror
+    filename, filename2 = self.filename, self.filename2
+    # Constructing with 2-5 arguments sets errno and strerror (and with 4-5
+    # arguments, winerror), even to None:
+    arg_count = len(self.args)
+    if sys.platform == "win32":
+        winerror = self.winerror
+        if winerror is not None or 4 <= arg_count <= 5:
+            prefix = "[WinError " + str(winerror) + "] " + str(strerror)
+            if filename is not None:
+                return _os_error_filename_message(prefix, filename, filename2)
+            if strerror is not None or 4 <= arg_count <= 5:
+                return prefix
+    prefix = "[Errno " + str(errno) + "] " + str(strerror)
+    if filename is not None:
+        return _os_error_filename_message(prefix, filename, filename2)
+    if (errno is not None and strerror is not None) or 2 <= arg_count <= 5:
+        return prefix
+    return _base_exception_str(self)
+
+
+_C_LONG_MAX = 2 ** (struct.calcsize("l") * 8 - 1) - 1
+
+
+def _syntax_error_str(self: SyntaxError) -> str:
+    msg = str(self.msg)
+    filename, lineno = self.filename, self.lineno
+    details = []
+    if isinstance(filename, str):
+        details.append(filename.rpartition(os.sep)[2])
+    if type(lineno) is int:
+        if not (-_C_LONG_MAX - 1 <= lineno <= _C_LONG_MAX):
+            lineno = -1
+        details.append("line " + str(lineno))
+    if not details:
+        return msg
+    return msg + " (" + ", ".join(details) + ")"
 
 
 # TODO: is this important? Feels like the builtin might do the same?
@@ -2763,6 +2867,22 @@ def make_registrations():
     register_patch(float.conjugate, with_checked_self(float, "conjugate"))
     register_patch(float.hex, with_checked_self(float, "hex"))
     register_patch(float.is_integer, with_checked_self(float, "is_integer"))
+
+    # Patches on exceptions
+    for exc_type, method_name, impl in [
+        (BaseException, "__repr__", _base_exception_repr),
+        (BaseException, "__str__", _base_exception_str),
+        (AttributeError, "__str__", _base_exception_str),
+        (NameError, "__str__", _base_exception_str),
+        (ImportError, "__repr__", _import_error_repr),
+        (ImportError, "__str__", _import_error_str),
+        (KeyError, "__str__", _key_error_str),
+        (OSError, "__str__", _os_error_str),
+        (SyntaxError, "__str__", _syntax_error_str),
+    ]:
+        native_method = exc_type.__dict__.get(method_name)
+        if native_method is not None:
+            register_patch(native_method, _with_exception_self(native_method, impl))
 
     setup_binops()
 

@@ -35,7 +35,6 @@ def test_reduce():
     with standalone_statespace as space:
         with NoTracing():
             string = LazyIntSymbolicStr(list(map(ord, "12 oofoo 12")))
-            tostrip = LazyIntSymbolicStr(list(map(ord, "2")))
         ret = functools.reduce(str.strip, [string, "1", "2"])
         assert ret == " oofoo 1"
 
@@ -50,6 +49,7 @@ def whaa(x: int) -> int:
 
 
 def test_lru_cache_is_ignored():
+    _global_state[0] = 42
     with standalone_statespace as space:
         assert whaa(0) == 43
         assert whaa(1) == 44

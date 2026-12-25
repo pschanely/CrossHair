@@ -8,7 +8,7 @@ integers (pack/unpack) and byte buffers (unpack).
 import struct
 import sys
 from operator import index
-from typing import Any, List, Literal, Tuple, Union
+from typing import Any, Iterator, List, Literal, Tuple, Union
 
 from crosshair.core import deep_realize, realize, register_patch
 from crosshair.libimpl.builtinslib.byteslike import SymbolicByteArray, SymbolicBytes
@@ -301,15 +301,29 @@ def _pack_into(
         raise struct.error("pack_into expected offset argument")
     _check_writable_buffer_arg(buffer)
     with NoTracing():
-        _struct_items_total_size(prefix, items)
+        size = _struct_items_total_size(prefix, items)
         expected_args = _pack_arg_count(items)
         if len(args) != expected_args:
             raise struct.error(
                 f"pack_into expected {expected_args} items for packing (got {len(args)})"
             )
-    packed = struct.pack(fmt_arg, *args)
-    size = len(packed)
-    buffer[offset : offset + size] = packed
+    offset = index(offset)
+    buf_len = len(buffer)
+    if offset < 0:
+        if offset + size > 0:
+            raise struct.error(f"no space to pack {size} bytes at offset {offset}")
+        if offset + buf_len < 0:
+            raise struct.error(
+                f"offset {offset} out of range for {buf_len}-byte buffer"
+            )
+        offset += buf_len
+    if buf_len - offset < size:
+        raise struct.error(
+            f"pack_into requires a buffer of at least {size + offset} bytes for "
+            f"packing {size} bytes at offset {offset} "
+            f"(actual buffer size is {buf_len})"
+        )
+    buffer[offset : offset + size] = struct.pack(fmt_arg, *args)
 
 
 def _unpack_from(
@@ -333,20 +347,34 @@ def _iter_unpack(
     fmt: Union[str, bytes],
     buffer: Union[bytes, bytearray, SymbolicBytes, SymbolicByteArray],
     /,
-):
+) -> Iterator[Tuple[Any, ...]]:
     _check_format_arg(fmt)
     with NoTracing():
         fmt_arg = deep_realize(fmt)
         size = _calcsize(fmt_arg)
     _check_readable_buffer_arg(buffer)
+    if size == 0:
+        raise struct.error("cannot iteratively unpack with a struct of length 0")
+    if len(buffer) % size != 0:
+        raise struct.error(
+            f"iterative unpacking requires a buffer of a multiple of {size} bytes"
+        )
+    return _iter_unpack_chunks(fmt_arg, size, buffer)
+
+
+def _iter_unpack_chunks(
+    fmt: Union[str, bytes],
+    size: int,
+    buffer: Union[bytes, bytearray, SymbolicBytes, SymbolicByteArray],
+) -> Iterator[Tuple[Any, ...]]:
     with NoTracing():
         offset = 0
         buf_len = len(buffer)
         while offset + size <= buf_len:
             if _is_symbolic_buffer(buffer):
-                yield _unpack(fmt_arg, buffer[offset : offset + size])
+                yield _unpack(fmt, buffer[offset : offset + size])
             else:
-                yield struct.unpack(fmt_arg, buffer[offset : offset + size])
+                yield struct.unpack(fmt, buffer[offset : offset + size])
             offset += size
 
 

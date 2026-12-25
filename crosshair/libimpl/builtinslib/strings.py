@@ -81,7 +81,12 @@ from crosshair.unicode_categories import (
     smt_upper_has_2nd,
     smt_upper_has_3rd,
 )
-from crosshair.util import CrossHairInternal, CrossHairValue, EmulatesTypeAttributes
+from crosshair.util import (
+    CrossHairInternal,
+    CrossHairValue,
+    EmulatesTypeAttributes,
+    name_of_type,
+)
 
 _ASCII_IDENTIFIER_RE = re.compile("[a-zA-Z_][a-zA-Z0-9_]*")
 
@@ -662,8 +667,18 @@ def _str(*a) -> Union[str, AnySymbolicStr]:
             if isinstance(self, AnySymbolicStr):
                 return self
             with ResumedTracing():
-                return invoke_dunder(self, "__str__")
+                result = invoke_dunder(self, "__str__")
+                if not isinstance(result, str):
+                    raise TypeError(
+                        "__str__ returned non-string "
+                        f"(type {name_of_type(type(result))})"
+                    )
+                return result
     return str(*a)
+
+
+def _object_str(self: object) -> str:
+    return invoke_dunder(self, "__repr__")
 
 
 def _sys_intern(string: str) -> str:
@@ -715,11 +730,11 @@ def _str_contains(
             raise TypeError
         if not isinstance(other, AnySymbolicStr):
             return self.__contains__(other)
-        len_to_find = realize(other.__len__())
         my_codepoints = [ord(c) for c in self]
-        num_options = len(self) + 1 - len_to_find
         with ResumedTracing():
+            len_to_find = realize(len(other))
             other_codepoints: List = [ord(c) for c in other]
+        num_options = len(self) + 1 - len_to_find
         other_codepoints = list(map(SymbolicInt._coerce_to_smt_sort, other_codepoints))
         codepoint_options = [
             my_codepoints[i : i + len_to_find] for i in range(num_options)
@@ -794,6 +809,7 @@ def make_registrations() -> None:
         register_patch(orig_impl, with_symbolic_self(LazyIntSymbolicStr, orig_impl))
 
     register_patch(str, _str)
+    register_patch(object.__dict__["__str__"], _object_str)
     register_patch(sys.intern, _sys_intern)
     register_patch(str.encode, with_realized_args(str.encode))
     register_patch(str.format, _str_format)

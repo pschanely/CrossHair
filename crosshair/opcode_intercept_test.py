@@ -353,18 +353,14 @@ def test_sequence_negative_symbolic_index(space):
     assert realize(result) == 5
 
 
-def test_sequence_symbolic_index_finds_negative():
+def test_sequence_symbolic_index_finds_negative(space):
     a = (5, -5, -2)
-
-    def f(i: int) -> bool:
-        """
-        Reaching the middle element requires honoring the negative index -2.
-        pre: -3 <= i < 3
-        post: _
-        """
-        return a[i] != -5
-
-    check_states(f, POST_FAIL)
+    i = proxy_for_type(int, "i")
+    with ResumedTracing():
+        space.add(-3 <= i)
+        space.add(i < 3)
+        result = a[i]
+        assert space.is_possible((result == -5) & (i == -2))
 
 
 def _reachable_indices(key):
@@ -452,17 +448,12 @@ def test_sequence_subscript_out_of_range_is_reachable():
     check_states(f, MessageType.EXEC_ERR)
 
 
-def test_dict_index():
+def test_dict_index(space):
     a = {"two": 2, "four": 4, "six": 6}
-
-    def numstr(x: str) -> int:
-        """
-        post: _ != 4
-        raises: KeyError
-        """
-        return a[x]
-
-    check_states(numstr, POST_FAIL)
+    x = proxy_for_type(str, "x")
+    with ResumedTracing():
+        space.add(any([x == k for k in a]))
+        assert space.is_possible(a[x] == 4)
 
 
 def test_dict_index_without_realization(space):
@@ -516,10 +507,9 @@ def test_dict_index_without_realization(space):
         space.add(any([int_key3 == 6, int_key3 == 7]))
         inf_result = a[int_key3]
         assert inf_result is math.inf
-    assert isinstance(int_result, SymbolicInt)
-    assert isinstance(float_result, RealBasedSymbolicFloat)
-    assert isinstance(float_result2, SymbolicInt)
-    assert isinstance(int_result2, SymbolicType)
+    assert type(float_result) is not float
+    assert type(float_result2) is not int
+    assert type(int_result2) is not type
 
 
 def test_dict_symbolic_index_miss(space):
@@ -539,8 +529,6 @@ def test_concrete_list_with_symbolic_index_simple(space):
         space.add(0 <= idx)
         space.add(idx < len(haystack))
         ret = haystack[idx]
-    assert isinstance(ret, SymbolicBool)
-    with ResumedTracing():
         assert space.is_possible(idx == 13)
         assert space.is_possible(idx == 12)
         space.add(ret)

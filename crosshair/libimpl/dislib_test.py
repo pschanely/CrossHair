@@ -2,8 +2,6 @@ import dis
 
 import pytest
 
-pytest.importorskip("hypothesis")
-
 import crosshair.core_and_libs  # noqa: F401 -- ensure patches/plugins load
 from crosshair.core import realize
 from crosshair.libimpl.builtinslib import proxy_for_type

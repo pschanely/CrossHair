@@ -33,15 +33,11 @@ def test_str___mul___method() -> None:
     check_states(f, POST_FAIL)
 
 
-def test_str___mul___ok() -> None:
-    def f(a: str) -> str:
-        """
-        pre: len(a) == 2
-        post: len(_) == 10
-        """
-        return a * 3 + 2 * a
-
-    check_states(f, CONFIRMED)
+def test_str___mul___ok(space) -> None:
+    a = proxy_for_type(str, "a")
+    with ResumedTracing():
+        space.add(len(a) == 2)
+        assert not space.is_possible(len(a * 3 + 2 * a) != 10)
 
 
 def test_str___mul___by_symbolic_fail() -> None:
@@ -116,12 +112,10 @@ def test_str_find_does_not_realize_string_length() -> None:
     check_states(f, POST_FAIL)
 
 
-def test_str_find_with_limits_ok() -> None:
-    def f(a: str) -> int:
-        """post: _ == -1"""
-        return a.find("abc", 1, 3)
-
-    check_states(f, CONFIRMED)
+def test_str_find_with_limits_ok(space) -> None:
+    a = proxy_for_type(str, "a")
+    with ResumedTracing():
+        assert not space.is_possible(a.find("abc", 1, 3) != -1)
 
 
 @pytest.mark.parametrize("method", ["find", "rfind", "count"])
@@ -137,12 +131,10 @@ def test_str_search_with_end_stays_symbolic(space, method) -> None:
             assert results == [-1, 0, 1, 2, 3]
 
 
-def test_str_find_with_negative_limits_fail() -> None:
-    def f(a: str) -> int:
-        """post: _ == -1"""
-        return a.find("ab", -2, 3)
-
-    check_states(f, POST_FAIL)
+def test_str_find_with_negative_limits_fail(space) -> None:
+    a = proxy_for_type(str, "a")
+    with ResumedTracing():
+        assert space.is_possible(a.find("ab", -2, 3) != -1)
 
 
 def test_str_ljust_fail() -> None:
@@ -153,20 +145,16 @@ def test_str_ljust_fail() -> None:
     check_states(f, POST_FAIL)
 
 
-def test_str_rfind_with_limits_ok() -> None:
-    def f(a: str) -> int:
-        """post: _ == -1"""
-        return a.rfind("abc", 1, 3)
-
-    check_states(f, CONFIRMED)
+def test_str_rfind_with_limits_ok(space) -> None:
+    a = proxy_for_type(str, "a")
+    with ResumedTracing():
+        assert not space.is_possible(a.rfind("abc", 1, 3) != -1)
 
 
-def test_str_rfind_with_negative_limits_fail() -> None:
-    def f(a: str) -> int:
-        """post: _ == -1"""
-        return a.rfind("ab", -2, 3)
-
-    check_states(f, POST_FAIL)
+def test_str_rfind_with_negative_limits_fail(space) -> None:
+    a = proxy_for_type(str, "a")
+    with ResumedTracing():
+        assert space.is_possible(a.rfind("ab", -2, 3) != -1)
 
 
 def test_str_rindex_fail() -> None:
@@ -271,16 +259,12 @@ def test_str_negative_index_slicing() -> None:
     check_states(f, POST_FAIL)  # (fails when idx == -1)
 
 
-def test_str_starts_and_ends_ok() -> None:
-    def f(s: str) -> str:
-        """
-        pre: s == 'aba'
-        post: s.startswith('ab')
-        post: s.endswith('ba')
-        """
-        return s
-
-    check_states(f, CONFIRMED)
+def test_str_starts_and_ends_ok(space) -> None:
+    s = proxy_for_type(str, "s")
+    with ResumedTracing():
+        space.add(s == "aba")
+        assert s.startswith("ab")
+        assert s.endswith("ba")
 
 
 @pytest.mark.demo
@@ -317,15 +301,23 @@ def test_str_rsplit_fail() -> None:
     check_states(f, POST_FAIL)
 
 
-def test_str_partition_ok() -> None:
-    def f(s: str) -> tuple:
-        """
-        pre: len(s) == 3
-        post: len(_) == 3
-        """
-        return s.partition(":")
+@pytest.mark.parametrize(
+    "text,method",
+    [("Ab", "swapcase"), ("\u01f2", "swapcase"), ("A\u01f2", "title"), ("aA", "title")],
+)
+def test_str_case_conversion_matches_native(space, text, method) -> None:
+    s = proxy_for_type(str, "s")
+    with ResumedTracing():
+        space.add(s == text)
+        converted = getattr(s, method)()
+        assert not space.is_possible(converted != getattr(text, method)())
 
-    check_states(f, CONFIRMED)
+
+def test_str_partition_ok(space) -> None:
+    s = proxy_for_type(str, "s")
+    with ResumedTracing():
+        space.add(len(s) == 3)
+        assert len(s.partition(":")) == 3
 
 
 @pytest.mark.smoke
@@ -342,15 +334,11 @@ def test_str_partition_method() -> None:
     check_states(f, POST_FAIL)
 
 
-def test_str_rpartition_ok() -> None:
-    def f(s: str) -> tuple:
-        """
-        pre: len(s) == 2
-        post: len(_) == 3
-        """
-        return s.rpartition(":")
-
-    check_states(f, CONFIRMED)
+def test_str_rpartition_ok(space) -> None:
+    s = proxy_for_type(str, "s")
+    with ResumedTracing():
+        space.add(len(s) == 2)
+        assert len(s.rpartition(":")) == 3
 
 
 def test_str_rpartition_fail() -> None:
@@ -396,20 +384,14 @@ def test_str_realized_compare() -> None:
     check_states(f, CANNOT_CONFIRM)
 
 
-def test_str_int_comparison_fail() -> None:
-    def f(a: int, b: str) -> Tuple[bool, bool]:
-        """post: (not _[0]) or (not _[1])"""
-        return (a != b, b != a)
-
-    check_states(f, POST_FAIL)
-
-
-def test_str_int_comparison_ok() -> None:
-    def f(a: int, b: str) -> bool:
-        """post: _ == False"""
-        return a == b or b == a
-
-    check_states(f, CONFIRMED)
+def test_str_int_comparison(space) -> None:
+    a = proxy_for_type(int, "a")
+    b = proxy_for_type(str, "b")
+    with ResumedTracing():
+        assert a != b
+        assert b != a
+        assert not (a == b)
+        assert not (b == a)
 
 
 def test_str_formatting_wrong_key() -> None:
@@ -678,7 +660,7 @@ def test_str_rfind() -> None:
 def test_str_rfind_notfound() -> None:
     with standalone_statespace, NoTracing():
         string = LazyIntSymbolicStr(list(map(ord, "ababb")))
-        assert string.rfind("ab") == 2
+        assert string.rfind("ba", 3) == -1
 
 
 def test_str_split_limits():
@@ -746,6 +728,16 @@ def test_str_contains():
         assert small not in "b"
         assert "c" in small
         assert "cd" not in small
+
+
+def test_str_contains_symbolic_slice_in_concrete(space):
+    s = proxy_for_type(str, "s")
+    i = proxy_for_type(int, "i")
+    with ResumedTracing():
+        space.add(s == "abc")
+        space.add(i == 1)
+        assert s[i:] in "xbc"
+        assert s[i:] not in "xyz"
 
 
 def test_str_deep_realize():
@@ -878,8 +870,8 @@ def test_chr(space):
         space.add(10 <= i)
         space.add(i < 256)
         c = chr(i)
-        assert space.is_possible(c._codepoints[0] == ord("a"))
-        assert not space.is_possible(c._codepoints[0] == 0)
+        assert space.is_possible(ord(c) == ord("a"))
+        assert not space.is_possible(ord(c) == 0)
 
 
 def test_ord(space):

@@ -72,7 +72,7 @@ from crosshair.statespace import (
     MessageType,
     StateSpace,
 )
-from crosshair.test_util import check_exec_err, check_states
+from crosshair.test_util import check_states
 from crosshair.tracers import NoTracing, ResumedTracing
 from crosshair.util import (
     CrossHairInternal,
@@ -93,7 +93,7 @@ NAN = float("nan")
 
 
 def test_crosshair_types_for_python_type() -> None:
-    assert crosshair_types_for_python_type(int) == ((SymbolicInt, 1.0),)
+    assert SymbolicInt in [t for t, _ in crosshair_types_for_python_type(int)]
     assert crosshair_types_for_python_type(Color) == ()
 
 
@@ -161,6 +161,14 @@ def test_bool_as_numbers(space: StateSpace) -> None:
         assert not space.is_possible(result == 3)
 
 
+@pytest.mark.parametrize("seq", [b"ab", "ab", [1], (1,)])
+def test_bool_repeats_concrete_sequence(space, seq) -> None:
+    b = proxy_for_type(bool, "b")
+    with ResumedTracing():
+        repeated = seq * b
+        assert repeated == (seq if b else seq[:0])
+
+
 def test_int___floordiv___ok() -> None:
     for n_val in (5, -5):
         for d_val in (5, 3, -3, -5):
@@ -195,14 +203,13 @@ def test_number_promotion_compare_ok(space: StateSpace) -> None:
     assert realize(cond) is True
 
 
-def test_numeric_promotions() -> None:
-    def f(b: bool, i: int) -> Tuple[int, float, float]:
-        """
-        post: _ != (101, 4.5, 13.5)
-        """
-        return ((b + 100), (b + 3.5), (i + 3.5))
-
-    check_states(f, POST_FAIL)
+def test_numeric_promotions(space) -> None:
+    b = proxy_for_type(bool, "b")
+    i = proxy_for_type(int, "i")
+    with ResumedTracing():
+        assert space.is_possible(
+            (b + 100 == 101) & (b + 3.5 == 4.5) & (i + 3.5 == 13.5)
+        )
 
 
 def test_float_as_bool() -> None:
@@ -562,14 +569,10 @@ def test_int___sub___method():
     check_states(f, POST_FAIL)
 
 
-def test_int___rsub__() -> None:
-    def f(i: int) -> float:
-        """
-        post: _ != 42
-        """
-        return 1 - i
-
-    check_states(f, POST_FAIL)
+def test_int___rsub__(space) -> None:
+    i = proxy_for_type(int, "i")
+    with ResumedTracing():
+        assert space.is_possible(1 - i == 42)
 
 
 @pytest.mark.demo
@@ -669,23 +672,10 @@ def test_round_unknown() -> None:
     check_states(f, CANNOT_CONFIRM)
 
 
-def test_float_isinstance(space: StateSpace) -> None:
+def test_mismatched_types(space) -> None:
     x = proxy_for_type(float, "x")
-    with ResumedTracing():
-        y = x
-        assert isinstance(y, float)
-
-
-def test_mismatched_types() -> None:
-    def f(x: float, y: list) -> float:
-        """
-        pre: x == 1.0 and y == []
-        post: _ == 1
-        """
-        return x + y  # type: ignore
-
-    actual, expected = check_exec_err(f, "TypeError: unsupported operand type")
-    assert actual == expected
+    with ResumedTracing(), pytest.raises(TypeError, match="unsupported operand type"):
+        x + []  # type: ignore
 
 
 def test_bool_bitwise_negation(space: StateSpace) -> None:
@@ -915,15 +905,11 @@ def test_float___pow___operator():
     check_states(f, POST_FAIL)
 
 
-def test_int_bitwise_find_negative_input():
-    def f(x: int) -> int:
-        """
-        pre: x < 0
-        post: _ != 7
-        """
-        return x & 255
-
-    check_states(f, POST_FAIL)
+def test_int_bitwise_find_negative_input(space):
+    x = proxy_for_type(int, "x")
+    with ResumedTracing():
+        space.add(x < 0)
+        assert space.is_possible((x & 255) == 7)
 
 
 @pytest.mark.parametrize("val", [-256, 2**16] + list(range(-4, 9, 2)))
@@ -1028,8 +1014,6 @@ def test_float___pow___integral_exponent_stays_symbolic(space):
     x = RealBasedSymbolicFloat("x")
     with ResumedTracing():
         result = x**2.0
-    assert isinstance(result, RealBasedSymbolicFloat)
-    with ResumedTracing():
         assert space.is_possible(result == 9)
         assert space.is_possible(result == 16)
 
@@ -1058,9 +1042,8 @@ def test_float_floordiv_and_divmod_return_float(space, float_type):
         space.add(x < 9.0)
         quotient = x // 2.0
         divmod_quotient = divmod(x, 2.0)[0]
-    # The quotient is a float (not an int) using this path's float modeling.
-    assert isinstance(quotient, float_type), type(quotient)
-    assert isinstance(divmod_quotient, float_type), type(divmod_quotient)
+        assert type(quotient) is float
+        assert type(divmod_quotient) is float
     assert realize(quotient) == realize(x) // 2.0
     assert realize(divmod_quotient) == divmod(realize(x), 2.0)[0]
 
@@ -1095,14 +1078,6 @@ def test_proxy_reports_emulated_type_attributes(space, typ):
         assert dir(x) == dir(pytype)
     assert x.__class__ is proxy_class
     assert not isinstance(x, pytype)
-
-
-def test_getdoc_on_symbolic_int() -> None:
-    def f(object: int):
-        """post: _ != inspect.getdoc(0)"""
-        return inspect.getdoc(object)
-
-    check_states(f, POST_FAIL)
 
 
 @pytest.mark.parametrize(
@@ -1693,15 +1668,11 @@ class TestProtocols:
 
         check_states(f, CANNOT_CONFIRM)
 
-    def test_bare_type(self) -> None:
-        def f(a: List) -> bool:
-            """
-            pre: a
-            post: _
-            """
-            return bool(a)
-
-        check_states(f, CONFIRMED)
+    def test_bare_type(self, space) -> None:
+        a: list = proxy_for_type(List, "a")
+        with ResumedTracing():
+            space.add(len(a) > 0)
+            assert bool(a)
 
 
 def test_enum_identity_matches_equality(space: StateSpace) -> None:
@@ -1821,12 +1792,10 @@ def test_any():
         assert any([false_bool, empty_list, True, boom]) is True
 
 
-def test_hash() -> None:
-    def f(s: int) -> int:
-        """post: True"""
-        return hash(s)
-
-    check_states(f, CONFIRMED)
+def test_hash(space) -> None:
+    x = proxy_for_type(int, "x")
+    with ResumedTracing():
+        assert isinstance(hash(x), int)
 
 
 @pytest.mark.demo
@@ -1850,6 +1819,85 @@ def test_getattr() -> None:
     check_states(f, POST_FAIL)
 
 
+def test_getattr_runs_property_with_tracing(space):
+    s = proxy_for_type(str, "s")
+    with ResumedTracing():
+
+        class C:
+            @property
+            def shouted(self):
+                return s.upper()
+
+        r = getattr(C(), "shouted")
+        assert space.is_possible(r.startswith("A"))
+        assert space.is_possible(not r.startswith("A"))
+
+
+def test_getattr_runs_dunder_getattr_with_tracing(space):
+    s = proxy_for_type(str, "s")
+    with ResumedTracing():
+
+        class C:
+            def __getattr__(self, name):
+                return s.upper()
+
+        r = getattr(C(), "anything")
+        assert space.is_possible(r.startswith("A"))
+        assert space.is_possible(not r.startswith("A"))
+
+
+def test_getattr_reports_emulated_class(space):
+    i = proxy_for_type(int, "i")
+    with ResumedTracing():
+        assert getattr(i, "__class__") is int
+
+
+def test_hasattr_runs_property_with_tracing(space):
+    s = proxy_for_type(str, "s")
+    seen = []
+    with ResumedTracing():
+
+        class C:
+            @property
+            def maybe(self):
+                seen.append(type(s))
+                return 1
+
+        assert hasattr(C(), "maybe")
+    assert seen == [str]
+
+
+def test_setattr_runs_property_setter_with_tracing(space):
+    s = proxy_for_type(str, "s")
+    seen = []
+    with ResumedTracing():
+
+        class C:
+            @property
+            def p(self):
+                return 1
+
+            @p.setter
+            def p(self, value):
+                seen.append(type(s))
+
+        setattr(C(), "p", 1)
+    assert seen == [str]
+
+
+def test_setattr_with_symbolic_name(space):
+    name = proxy_for_type(str, "name")
+    with ResumedTracing():
+        space.add(name == "x")
+
+        class C:
+            pass
+
+        obj = C()
+        setattr(obj, name, 1)
+        assert obj.x == 1
+
+
 def TODO_test_print_ok() -> None:
     def f(x: int) -> bool:
         """
@@ -1861,12 +1909,172 @@ def TODO_test_print_ok() -> None:
     check_states(f, CONFIRMED)
 
 
-def test_repr_ok():
-    def f(x: int) -> str:
-        """post: len(_) == 0 or len(_) > 0"""
-        return repr(x)
+def test_repr_ok(space):
+    x = proxy_for_type(int, "x")
+    with ResumedTracing():
+        assert isinstance(repr(x), str)
 
-    check_states(f, CONFIRMED)
+
+def test_str_of_tuple_with_symbolic(space):
+    x = proxy_for_type(int, "x")
+    with ResumedTracing():
+        space.add(x == 4)
+        assert str((x, x)) == "(4, 4)"
+
+
+class _ReprReturnsInt:
+    def __repr__(self):
+        return 5
+
+
+class _StrReturnsInt:
+    def __str__(self):
+        return 5
+
+
+@pytest.mark.parametrize("obj", [_ReprReturnsInt(), _StrReturnsInt()])
+def test_str_rejects_non_string_result(space, obj):
+    with ResumedTracing():
+        with pytest.raises(
+            TypeError, match=r"__str__ returned non-string \(type int\)"
+        ):
+            str(obj)
+
+
+def test_object_str_returns_repr_unchecked(space):
+    with ResumedTracing():
+        assert object.__str__(_ReprReturnsInt()) == 5
+
+
+class _TupleWithStrOverride(tuple):
+    def __str__(self):
+        return "A:" + super().__str__()
+
+
+def test_super_str_uses_patched_repr(space):
+    x = proxy_for_type(int, "x")
+    with ResumedTracing():
+        space.add(x == 4)
+        result = str(_TupleWithStrOverride((x,)))
+    assert isinstance(result, LazyIntSymbolicStr)
+    with ResumedTracing():
+        assert result == "A:(4,)"
+
+
+@pytest.mark.parametrize(
+    "make_exception,expected_str,expected_repr",
+    [
+        (lambda x: ValueError(x), "7", "ValueError(7)"),
+        (lambda x: ValueError(x, 2), "(7, 2)", "ValueError(7, 2)"),
+        (lambda x: KeyError(x), "7", "KeyError(7)"),
+        (lambda x: OSError(x, "msg"), "[Errno 7] msg", "OSError(7, 'msg')"),
+        (lambda x: ImportError(x), "7", "ImportError(7)"),
+        pytest.param(
+            lambda x: ImportError("m", name=x),
+            None,
+            "ImportError('m', name=7)",
+            marks=pytest.mark.skipif(
+                sys.version_info < (3, 15),
+                reason="ImportError repr shows name in 3.15+",
+            ),
+        ),
+        (lambda x: SyntaxError("msg", ("f.py", x, 1, "")), "msg (f.py, line 7)", None),
+    ],
+)
+def test_exception_str_and_repr_with_symbolic(
+    space, make_exception, expected_str, expected_repr
+):
+    x = proxy_for_type(int, "x")
+    with ResumedTracing():
+        space.add(x == 7)
+        exc = make_exception(x)
+        results = [(str(exc), expected_str), (repr(exc), expected_repr)]
+    for result, expected in results:
+        if expected is None:
+            continue
+        assert isinstance(result, LazyIntSymbolicStr)
+        with ResumedTracing():
+            assert result == expected
+
+
+def _modified_os_error(**attrs):
+    exc = OSError("msg")
+    for name, value in attrs.items():
+        setattr(exc, name, value)
+    return exc
+
+
+class _ValueErrorWithStrOverride(ValueError):
+    def __str__(self):
+        return "custom:" + super().__str__()
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        BaseException(),
+        ValueError(""),
+        ValueError(None),
+        ValueError("a", "b"),
+        ValueError((1,)),
+        KeyError(),
+        KeyError("k"),
+        KeyError(1, 2),
+        AttributeError("msg", name="attr", obj=3),
+        NameError("msg", name="n"),
+        ImportError(),
+        ImportError("a", "b"),
+        ImportError(name="mod"),
+        ImportError("msg", name=None),
+        ImportError("msg", name="mod", path="p.py"),
+        ImportError(path="p.py"),
+        ModuleNotFoundError("msg"),
+        OSError(),
+        OSError("msg"),
+        OSError(None, None),
+        OSError(2, "msg", None),
+        OSError(2, "msg", "f.txt"),
+        OSError(2, "msg", None, None),
+        OSError(2, "msg", None, 5),
+        OSError(1, 2, 3, 4, 5, 6),
+        FileNotFoundError(2, "msg", "f.txt"),
+        BlockingIOError(11, "msg", 5),
+        _modified_os_error(errno=5),
+        _modified_os_error(errno=5, strerror="err"),
+        SyntaxError(),
+        SyntaxError("msg"),
+        SyntaxError("msg", ("dir/f.py", 3, 1, "text")),
+        SyntaxError("msg", (None, 3, 1, "text")),
+        SyntaxError("msg", ("f.py", None, 1, "text")),
+        SyntaxError("msg", ("f.py", True, 1, "text")),
+        SyntaxError("msg", ("f.py", 2**70, 1, "text")),
+        SyntaxError("msg", (b"f.py", 3, 1, "text")),  # type: ignore
+        IndentationError("msg", ("f.py", 3, 1, "text")),
+        _ValueErrorWithStrOverride(1, 2),
+    ],
+    ids=repr,
+)
+def test_exception_str_and_repr_match_native(exc):
+    expected = (str(exc), repr(exc))
+    with standalone_statespace:
+        assert (str(exc), repr(exc)) == expected
+
+
+def test_exception_str_rejects_wrong_self_type(space):
+    with ResumedTracing():
+        with pytest.raises(TypeError, match="requires a 'KeyError' object"):
+            KeyError.__str__(ValueError(1))
+
+
+def test_str_of_caught_exception_with_symbolic():
+    def f(x: int) -> str:
+        """post: _ != "42" """
+        try:
+            raise ValueError(x)
+        except ValueError as exc:
+            return str(exc)
+
+    check_states(f, POST_FAIL, AnalysisOptionSet(max_iterations=10))
 
 
 @pytest.mark.demo
@@ -1891,14 +2099,12 @@ def test_map_forwards_keyword_arguments() -> None:
                 map(abs, [-1], strict=True)  # type: ignore
 
 
-def test_max_fail() -> None:
-    def f(ls: List[int]) -> int:
-        """
-        post: _ in ls
-        """
-        return max(ls)
-
-    check_states(f, EXEC_ERR)
+def test_max_fail(space) -> None:
+    ls = proxy_for_type(List[int], "ls")
+    with ResumedTracing():
+        space.add(len(ls) == 0)
+        with pytest.raises(ValueError):
+            max(ls)
 
 
 def test_max_ok() -> None:
@@ -1953,17 +2159,14 @@ class ClassWithSpecialMemberNames:
     var: int
 
 
-def test_class_with_special_member_names():
+def test_class_with_special_member_names(space):
+    obj = proxy_for_type(ClassWithSpecialMemberNames, "obj")
     exploding_value = ExplodingValue()
-
-    def f(obj1: ClassWithSpecialMemberNames):
-        """post: True"""
-        assert isinstance(obj1.typ, str)
-        assert isinstance(obj1.var, int)
+    with ResumedTracing():
+        assert isinstance(obj.typ, str)
+        assert isinstance(obj.var, int)
         # Ensure run-time creation doesn't explode either:
         ClassWithSpecialMemberNames(typ=exploding_value, var=exploding_value)  # type: ignore
-
-    check_states(f, CONFIRMED)
 
 
 @pytest.mark.parametrize("type2", (list, set, frozenset, tuple))

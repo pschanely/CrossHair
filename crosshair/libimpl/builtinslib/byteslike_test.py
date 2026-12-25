@@ -5,7 +5,6 @@ from typing import List, Literal, Tuple
 import pytest
 
 from crosshair.core import proxy_for_type, realize, standalone_statespace
-from crosshair.libimpl.builtinslib.byteslike import SymbolicByteArray, SymbolicBytes
 from crosshair.statespace import CONFIRMED, POST_FAIL, StateSpace
 from crosshair.test_util import check_states
 from crosshair.tracers import NoTracing, ResumedTracing
@@ -128,15 +127,11 @@ def test_symbolic_bytes_find_inverts():
     check_states(f, POST_FAIL)
 
 
-def test_symbolic_bytes_replace_inverts():
-    def f(a: bytes) -> bytes:
-        """
-        pre: len(a) == 2
-        post: _ != b'bb'
-        """
-        return a.replace(b"a", b"b")
-
-    check_states(f, POST_FAIL)
+def test_symbolic_bytes_replace_inverts(space):
+    a = proxy_for_type(bytes, "a")
+    with ResumedTracing():
+        space.add(len(a) == 2)
+        assert space.is_possible(a.replace(b"a", b"b") == b"bb")
 
 
 def test_symbolic_bytearray_count_inverts():
@@ -355,23 +350,17 @@ def test_bytes_maketrans_on_symbolic(space, typ):
     assert result == bytes.maketrans(realize(src), realize(dst))
 
 
-def test_bytes_specific_length() -> None:
-    def f(b: bytes) -> int:
-        """post: _ != 5"""
-        return len(b)
-
-    check_states(f, POST_FAIL)
+def test_bytes_specific_length(space) -> None:
+    b = proxy_for_type(bytes, "b")
+    with ResumedTracing():
+        assert space.is_possible(len(b) == 5)
 
 
-def test_bytes_out_of_range_byte() -> None:
-    def f(b: bytes) -> bytes:
-        """
-        pre: len(b) == 1
-        post: _[0] != 256
-        """
-        return b
-
-    check_states(f, CONFIRMED)
+def test_bytes_out_of_range_byte(space) -> None:
+    b = proxy_for_type(bytes, "b")
+    with ResumedTracing():
+        space.add(len(b) == 1)
+        assert not space.is_possible(b[0] == 256)
 
 
 def test_bytes_roundtrip_array_as_symbolic():
@@ -379,10 +368,8 @@ def test_bytes_roundtrip_array_as_symbolic():
         orig_bytes = proxy_for_type(bytes, "origbytes")
         as_array = bytearray(orig_bytes)
         new_bytes = bytes(as_array)
-        with NoTracing():
-            assert type(as_array) is SymbolicByteArray
-            assert type(new_bytes) is SymbolicBytes
-            assert new_bytes.inner is orig_bytes.inner
+        assert space.is_possible(new_bytes == b"a")
+        assert space.is_possible(new_bytes == b"b")
 
 
 @pytest.mark.skipif(
@@ -496,7 +483,6 @@ def test_memoryview_compare():
 
 
 def test_memoryview_cast():
-    """post: _"""
     with standalone_statespace as space:
         val = proxy_for_type(int, "val")
         space.add(val == 254)
@@ -513,7 +499,6 @@ def test_memoryview_context_manager():
 
 
 def test_memoryview_toreadonly():
-    """post: _"""
     with standalone_statespace as space:
         mv = memoryview(proxy_for_type(bytearray, "mv"))
         space.add(mv.__len__() == 1)
@@ -526,7 +511,6 @@ def test_memoryview_toreadonly():
 
 
 def test_memoryview_properties():
-    """post: _"""
     with standalone_statespace as space:
         symbolic_mv = proxy_for_type(memoryview, "symbolic_mv")
         space.add(symbolic_mv.__len__() == 1)

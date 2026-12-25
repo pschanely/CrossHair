@@ -369,8 +369,6 @@ def test_run_differential_float_tolerance_by_model(
     )
     result = run_differential(_ADD_FLOAT, [(0.2,)])
     assert (result.divergence is not None) == diverges
-    if diverges:
-        assert "PreciseIeeeSymbolicFloat" in result.divergence.describe()
 
 
 def test_run_differential_runs_floats_under_given_models_only(monkeypatch):

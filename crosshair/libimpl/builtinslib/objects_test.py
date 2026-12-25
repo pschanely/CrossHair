@@ -16,7 +16,6 @@ from crosshair.core_and_libs import run_checkables
 from crosshair.libimpl.builtinslib.objects import SymbolicObject
 from crosshair.statespace import (
     CANNOT_CONFIRM,
-    CONFIRMED,
     POST_FAIL,
     MessageType,
     StateSpace,
@@ -228,12 +227,10 @@ def test_callable_two_args() -> None:
     check_states(f, POST_FAIL)
 
 
-def test_callable_as_bool() -> None:
-    def f(fn: Callable[[int], int]) -> bool:
-        """post: _"""
-        return bool(fn)
-
-    check_states(f, CONFIRMED)
+def test_callable_as_bool(space) -> None:
+    fn = proxy_for_type(Callable[[int], int], "fn")
+    with ResumedTracing():
+        assert bool(fn)
 
 
 def test_callable_can_return_different_values(space) -> None:

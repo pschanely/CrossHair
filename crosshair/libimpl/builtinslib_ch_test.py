@@ -407,11 +407,6 @@ def check_dict_get(dictionary: Dict[int, int], key: int) -> ResultComparison:
     return compare_results(lambda d, k: d.get(k), dictionary, key)
 
 
-def check_dict_iter(dictionary: Dict[int, int]) -> ResultComparison:
-    """post: _"""
-    return compare_results(lambda d: list(d), dictionary)
-
-
 def check_dict_clear(dictionary: Dict[int, int]) -> ResultComparison:
     """post: _"""
 
@@ -548,7 +543,7 @@ def check_set_compare(
 
 def check_set_bool(setobj: Union[Set[int], FrozenSet[int]]) -> ResultComparison:
     """post: _"""
-    return compare_results(lambda s: s, bool(setobj))
+    return compare_results(bool, setobj)
 
 
 def check_seq_concat_and_slice(seq1: List[int], seq2: List[int], slc: slice):
@@ -589,12 +584,12 @@ def check_int_to_bytes(val: int, big: bool, signed: bool):
 
 def check_str_getitem_index(string: str, idx: int) -> ResultComparison:
     """post: _"""
-    return compare_results(lambda s: s[idx], string)
+    return compare_results(lambda s, i: s[i], string, idx)
 
 
 def check_str_getitem_slice(string: str, start: int, end: int) -> ResultComparison:
     """post: _"""
-    return compare_results(lambda s: s[start:end], string)
+    return compare_results(lambda s, b, e: s[b:e], string, start, end)
 
 
 def check_str_capitalize(string: str) -> ResultComparison:
@@ -920,20 +915,6 @@ def check_str_strip(string: str, chars: str) -> ResultComparison:
     return compare_results(lambda s, *a: s.strip(*a), string, chars)
 
 
-def check_str_swapcase(string: str):
-    """post: _"""
-    if string not in ("Ab", "\u01f2"):
-        return True
-    return compare_results(lambda s: s.swapcase(), string)
-
-
-def check_str_title(string: str):
-    """post: _"""
-    if string not in ("A\u01f2", "aA"):
-        return True
-    return compare_results(lambda s: s.title(), string)
-
-
 def check_str_translate(
     string: str, tbl: Union[Mapping[int, int], List[str]]
 ) -> ResultComparison:
@@ -970,7 +951,7 @@ def check_str_removesuffix(s: str, suffix: str):
 # Check bytes, bytearray, memoryview methods
 
 
-def check_buffer_getitem_return_type(container: Union[bytes, bytearray, memoryview]):
+def check_memoryview_getitem_return_type(container: memoryview):
     """post: _"""
     return compare_results(lambda c: type(c[:1]), container)
 

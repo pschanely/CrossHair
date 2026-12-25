@@ -6,7 +6,8 @@ from typing import Dict, FrozenSet, Set, Union
 import pytest
 
 from crosshair import type_repo
-from crosshair.core import proxy_for_type, realize, standalone_statespace
+from crosshair.core import pin_to, proxy_for_type, realize, standalone_statespace
+from crosshair.libimpl.builtinslib import smt_not
 from crosshair.libimpl.builtinslib.sets import (
     LazySetCombination,
     ShellMutableSet,
@@ -15,7 +16,6 @@ from crosshair.libimpl.builtinslib.sets import (
 from crosshair.options import AnalysisOptionSet
 from crosshair.statespace import (
     CANNOT_CONFIRM,
-    CONFIRMED,
     POST_FAIL,
     MessageType,
     StateSpace,
@@ -140,14 +140,12 @@ def test_set_basic_fail() -> None:
     check_states(f, POST_FAIL)
 
 
-def test_set_basic_ok() -> None:
-    def f(a: Set[int], k: int) -> None:
-        """
-        post[a]: k in a
-        """
+def test_set_basic_ok(space) -> None:
+    a = proxy_for_type(Set[int], "a")
+    k = proxy_for_type(int, "k")
+    with ResumedTracing():
         a.add(k)
-
-    check_states(f, CONFIRMED)
+        assert not space.is_possible(smt_not(k in a))
 
 
 def test_set_union_fail() -> None:
@@ -216,17 +214,13 @@ def test_concrete_set_isdisjoint_errors_like_native(space):
             {1}.isdisjoint(42)
 
 
-def test_set_subset_compare_ok() -> None:
-    # a >= b with {'a': {0.0, 1.0}, 'b': {2.0}}
-    def f(s1: Set[int], s2: Set[int]) -> bool:
-        """
-        pre: s1 == {0, 1}
-        pre: s2 == {2}
-        post: not _
-        """
-        return s1 >= s2
-
-    check_states(f, CONFIRMED)
+def test_set_subset_compare_ok(space) -> None:
+    s1 = proxy_for_type(Set[int], "s1")
+    s2 = proxy_for_type(Set[int], "s2")
+    with ResumedTracing():
+        pin_to(s1, {0, 1})
+        pin_to(s2, {2})
+        assert not (s1 >= s2)
 
 
 def test_set_numeric_promotion(space: StateSpace) -> None:
@@ -237,12 +231,6 @@ def test_set_numeric_promotion(space: StateSpace) -> None:
         space.add(len(s) == 1)
         space.add(s.__contains__(1))
         assert b in s
-
-
-def test_set_runtime_type_ok(space: StateSpace) -> None:
-    s: set = proxy_for_type(set, "s")
-    with ResumedTracing():
-        assert isinstance(s, set)
 
 
 def test_set_isinstance_check(space: StateSpace) -> None:
@@ -301,18 +289,14 @@ def test_set_copy(space):
         assert not space.is_possible(list(x)[0] != list(y)[0])
 
 
-def test_set_no_duplicates() -> None:
-    def f(s: Set[int]) -> int:
-        """
-        pre: len(s) == 2
-        post: _
-        """
+def test_set_no_duplicates(space) -> None:
+    s = proxy_for_type(Set[int], "s")
+    with ResumedTracing():
+        space.add(len(s) == 2)
         i = iter(s)
         x = next(i)
         y = next(i)
-        return x != y
-
-    check_states(f, CONFIRMED)
+        assert not space.is_possible(x == y)
 
 
 def test_set_additions_to_concrete() -> None:
@@ -393,7 +377,7 @@ def test_set_independence(space):
         s = set()
         copy = set(s)
         s |= s
-        s != copy
+        assert not (s != copy)
 
 
 def test_frozenset___or__(space):

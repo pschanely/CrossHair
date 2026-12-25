@@ -732,25 +732,20 @@ _LONGEST_SMT_TIMEOUT = 2**31 - 1
 
 class DeadlineSolver(smt.Solver):
     """
-    A solver whose checks also stop near a deadline.
+    A solver whose checks stop near a deadline.
 
-    Each check's time limit is the configured timeout, or the time remaining (as
-    reported by ``remaining_time``, in seconds) rounded up to a power of two
-    milliseconds, whichever is less.
+    Each check's time limit is the time remaining (as reported by
+    ``remaining_time``, in seconds) rounded up to a power of two milliseconds.
     """
 
     def __init__(self, remaining_time: Callable[[], float]) -> None:
         super().__init__()
         self._remaining_time = remaining_time
-        self._timeout = _LONGEST_SMT_TIMEOUT
         self._applied_timeout: Optional[int] = None
 
-    def set_timeout(self, milliseconds: int) -> None:
-        self._timeout = milliseconds
-
     def is_sat(self, *assumptions: smt.ExprRef) -> bool:
-        timeout = self._timeout
         remaining_ms = int(max(self._remaining_time(), 0.0) * 1000) + 1
+        timeout = _LONGEST_SMT_TIMEOUT
         if remaining_ms < timeout:
             timeout = 1 << (remaining_ms - 1).bit_length()
         if timeout != self._applied_timeout:
@@ -769,15 +764,10 @@ class StateSpace:
     def __init__(
         self,
         execution_deadline: float,  # using time.process_time()
-        model_check_timeout: float,  # supplied to Z3, so wall clock time
         search_root: RootNode,
+        model_check_timeout: Optional[float] = None,  # ignored
     ):
         self.solver = DeadlineSolver(self.remaining_time)
-        if model_check_timeout < 1 << 63:
-            self.smt_timeout: Optional[int] = int(model_check_timeout * 1000 + 1)
-            self.solver.set_timeout(self.smt_timeout)
-        else:
-            self.smt_timeout = None
         # Optional deterministic per-check work budget (see CROSSHAIR_SMT_RLIMIT).
         # A solver timeout is wall-clock and only softly enforced -- a hard query can
         # overrun it into minutes (observed on Windows), wedging a run. `rlimit`
@@ -870,15 +860,33 @@ class StateSpace:
         self._remember_model(witness)
 
     def _fork_witnesses(
-        self, expr: smt.ExprRef
+        self, expr: smt.ExprRef, probability_true: Optional[float] = None
     ) -> Tuple[Optional[bool], Optional[smt.Model], Optional[smt.Model]]:
         """
-        Determine which sides of a branch on ``expr`` are satisfiable.
+        Determine which sides of a branch on ``expr`` to keep open.
 
-        Returns the forced direction (None when both sides are possible), plus a
+        Returns the forced direction (None when both sides stay open), plus a
         model for the positive side and for the negative side, when one is on hand.
+
+        Ordinarily, a side stays open when it is satisfiable. A detached path
+        never revisits its branches, so it forces one side, checking only that
+        side for satisfiability: a side drawn with ``probability_true``, or, when
+        that is None, the side that a current model takes.
         """
         notexpr = smt.not_(expr)
+        if self.is_detached:
+            model = self.witness()
+            if model is not None:
+                if probability_true is None:
+                    taken = smt.model_satisfies(model, expr)
+                else:
+                    taken = self._random.random() < probability_true
+                taken_model = self.witness(expr if taken else notexpr)
+                if taken_model is None:
+                    taken, taken_model = not taken, model
+                return (
+                    (taken, taken_model, None) if taken else (taken, None, taken_model)
+                )
         model = self._known_model()
         if model is not None:
             value = smt.model_eval(model, expr)
@@ -1061,7 +1069,9 @@ class StateSpace:
                 )
         else:
             self.check_timeout()
-            forced_path, pos_model, neg_model = self._fork_witnesses(expr)
+            forced_path, pos_model, neg_model = self._fork_witnesses(
+                expr, probability_true
+            )
             node = self.grow_into(WorstResultNode(self._random, expr, forced_path))
             node.stacktail = stacktail
 
@@ -1189,7 +1199,7 @@ class StateSpace:
                         if self.witness(smt.eq(expr, float_value)) is not None:
                             value = float_value
                     forced_path, pos_model, neg_model = self._fork_witnesses(
-                        smt.eq(expr, value)
+                        smt.eq(expr, value), choice_conformity
                     )
                     self._search_position = self.grow_into(
                         ModelValueNode(self._random, expr, value, forced_path)
@@ -1352,9 +1362,6 @@ class StateSpace:
         self, constant_factor: float = 0.0, smt_multiple: Optional[float] = None
     ) -> None:
         self.execution_deadline += constant_factor
-        if self.smt_timeout is not None and smt_multiple is not None:
-            self.smt_timeout = int(self.smt_timeout * smt_multiple)
-            self.solver.set_timeout(self.smt_timeout)
         if self.smt_rlimit is not None and smt_multiple is not None:
             self.smt_rlimit = int(self.smt_rlimit * smt_multiple)
             self.solver.set_rlimit(self.smt_rlimit)
@@ -1483,5 +1490,5 @@ class StateSpace:
 
 class SimpleStateSpace(StateSpace):
     def __init__(self):
-        super().__init__(process_time() + 10000.0, 10000.0, RootNode())
+        super().__init__(process_time() + 10000.0, RootNode())
         self.mark_all_parent_frames()

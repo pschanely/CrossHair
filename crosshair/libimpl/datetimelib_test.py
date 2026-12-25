@@ -12,16 +12,13 @@ from crosshair.test_util import check_states
 from crosshair.tracers import NoTracing, ResumedTracing
 
 
-def test_timedelta_symbolic_months_fail() -> None:
-    def f(num_months: int) -> datetime.date:
-        """
-        pre: 0 <= num_months <= 100
-        post: _.year != 2003
-        """
-        dt = datetime.date(2000, 1, 1)
-        return dt + datetime.timedelta(days=30 * num_months)
-
-    check_states(f, POST_FAIL)
+def test_timedelta_symbolic_months_fail(space) -> None:
+    num_months = proxy_for_type(int, "num_months")
+    with ResumedTracing():
+        space.add(0 <= num_months)
+        space.add(num_months <= 100)
+        dt = datetime.date(2000, 1, 1) + datetime.timedelta(days=30 * num_months)
+        assert space.is_possible(dt.year == 2003)
 
 
 @pytest.mark.demo
@@ -38,34 +35,22 @@ def test_date___init___method() -> None:
     check_states(f, POST_FAIL)
 
 
-def test_time_fail() -> None:
-    def f(dt: datetime.time) -> int:
-        """
-        post: _ != 14
-        """
-        return dt.hour
-
-    check_states(f, POST_FAIL)
+def test_time_fail(space) -> None:
+    dt = proxy_for_type(datetime.time, "dt")
+    with ResumedTracing():
+        assert space.is_possible(dt.hour == 14)
 
 
-def test_datetime_fail() -> None:
-    def f(dtime: datetime.datetime) -> int:
-        """
-        post: _ != 22
-        """
-        return dtime.second
-
-    check_states(f, POST_FAIL)
+def test_datetime_fail(space) -> None:
+    dtime = proxy_for_type(datetime.datetime, "dtime")
+    with ResumedTracing():
+        assert space.is_possible(dtime.second == 22)
 
 
-def test_timedelta_fail() -> None:
-    def f(d: datetime.timedelta) -> int:
-        """
-        post: _ != 9
-        """
-        return d.seconds
-
-    check_states(f, POST_FAIL)
+def test_timedelta_fail(space) -> None:
+    d = proxy_for_type(datetime.timedelta, "d")
+    with ResumedTracing():
+        assert space.is_possible(d.seconds == 9)
 
 
 def test_date_plus_delta_fail() -> None:

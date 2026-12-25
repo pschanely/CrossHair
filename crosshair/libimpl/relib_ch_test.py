@@ -41,7 +41,6 @@ def check_match_with_sliced_string(text: str) -> ResultComparison:
 
 def check_match_with_offsets(text: str, start: int, end: int) -> ResultComparison:
     """post: _"""
-    # return compare_results(lambda t: summarize_match(re.compile(r"a").match(t, start, end)), text)
     return compare_results(
         lambda t: summarize_match(re.compile(r"(a*)(a*)").match(t, start, end)), text
     )

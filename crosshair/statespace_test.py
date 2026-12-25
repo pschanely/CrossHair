@@ -37,28 +37,25 @@ def test_find_key_in_heap():
     assert isinstance(dictval, dict)
 
 
-def test_timeout() -> None:
-    num_ints = 100
-    space = StateSpace(time.process_time() + 60_000, 0.1, RootNode())
+def test_solver_check_stops_at_path_deadline() -> None:
+    space = StateSpace(time.process_time() + 0.2, RootNode())
+    x, y, z = (smt.const(name, smt.int_sort) for name in "xyz")
+    space.solver.assert_(
+        smt.eq(
+            smt.add(smt.mul(x, smt.mul(x, x)), smt.mul(y, smt.mul(y, y))),
+            smt.mul(z, smt.mul(z, z)),
+        ),
+        smt.gt(x, smt.int_val(0)),
+        smt.gt(y, smt.int_val(0)),
+    )
+    start = time.monotonic()
     with pytest.raises(UnknownSatisfiability):
-        with Patched(), StateSpaceContext(space), COMPOSITE_TRACER:
-            ints = [proxy_for_type(int, f"i{i}") for i in range(num_ints)]
-            for i in range(num_ints - 2):
-                t0 = time.process_time()
-                if ints[i] * ints[i + 1] == ints[i + 2]:
-                    pass
-                ints[i + 1] += ints[i]
-    solve_time = time.process_time() - t0
-    assert 0.01 < solve_time < 0.5, f"solve_time={solve_time} outside expected range"
-
-
-def test_infinite_timeout() -> None:
-    space = StateSpace(time.monotonic() + 1000, float("+inf"), RootNode())
-    assert space.solver.is_sat(smt.true)
+        space.solver.is_sat()
+    assert time.monotonic() - start < 1
 
 
 def test_timeout_during_nonbranching_traced_code() -> None:
-    space = StateSpace(time.process_time() + 10_000, 10, RootNode())
+    space = StateSpace(time.process_time() + 10_000, RootNode())
 
     def noop(x):
         return x
@@ -74,7 +71,7 @@ def test_timeout_during_nonbranching_traced_code() -> None:
 
 
 def test_timeout_during_realization() -> None:
-    space = StateSpace(time.process_time() + 10_000, 10, RootNode())
+    space = StateSpace(time.process_time() + 10_000, RootNode())
 
     def run():
         with ResumedTracing():
@@ -87,7 +84,7 @@ def test_timeout_during_realization() -> None:
 
 
 def test_abort_survives_timeout_extension() -> None:
-    space = StateSpace(time.process_time() + 10_000, 10, RootNode())
+    space = StateSpace(time.process_time() + 10_000, RootNode())
     space.check_timeout()
     space.abort()
     space.extend_timeouts(constant_factor=10_000, smt_multiple=10)
@@ -95,8 +92,17 @@ def test_abort_survives_timeout_extension() -> None:
         space.check_timeout()
 
 
+def test_accepts_hypothesis_crosshair_arguments() -> None:
+    space = StateSpace(
+        execution_deadline=time.process_time() + 10,
+        model_check_timeout=5,
+        search_root=RootNode(),
+    )
+    space.extend_timeouts(constant_factor=30.0, smt_multiple=10.0)
+
+
 def test_aborted_space_cuts_solver_checks_short() -> None:
-    space = StateSpace(time.process_time() + 10_000, 10_000, RootNode())
+    space = StateSpace(time.process_time() + 10_000, RootNode())
     x, y, z = (smt.const(name, smt.int_sort) for name in "xyz")
     space.solver.assert_(
         smt.eq(
@@ -114,7 +120,7 @@ def test_aborted_space_cuts_solver_checks_short() -> None:
 
 
 def test_interrupted_path_does_not_extend_timeouts() -> None:
-    space = StateSpace(time.process_time() + 60, 10, RootNode())
+    space = StateSpace(time.process_time() + 60, RootNode())
     deadline = space.execution_deadline
     with StateSpaceContext(space), COMPOSITE_TRACER:
         space.detach_path(PathTimeout())
@@ -124,12 +130,12 @@ def test_interrupted_path_does_not_extend_timeouts() -> None:
 def test_timeout_away_from_frontier_leaves_tree_unchanged() -> None:
     root = RootNode()
     x = smt.const("x", smt.bool_sort)
-    space = StateSpace(time.process_time() + 60, 10, root)
+    space = StateSpace(time.process_time() + 60, root)
     with StateSpaceContext(space):
         space.choose_possible(x)
         space.bubble_status(VerificationStatus.CONFIRMED)
     stats_before = root.stats()
-    space = StateSpace(time.process_time() + 60, 10, root)
+    space = StateSpace(time.process_time() + 60, root)
     with StateSpaceContext(space):
         space.abort()
         with pytest.raises(PathTimeout):
@@ -194,7 +200,6 @@ def test_realization_unsat_debug_reports_core(space: SimpleStateSpace):
     with pytest.raises(CrossHairInternal) as exc_info:
         space._raise_unexpected_realization_unsat(x, None)
     message = str(exc_info.value)
-    assert "fresh solver: unsat; minimal unsat core:" in message
     assert "x > 5" in message
     assert "x < 3" in message
 
@@ -218,7 +223,7 @@ def test_nondeterministic_realization_is_detected(add_constraint):
     def first_iteration():
         return space1.find_model_value(x)
 
-    space1 = StateSpace(time.monotonic() + 1000, float("+inf"), root)
+    space1 = StateSpace(time.monotonic() + 1000, root)
     realized_x = _run_in_space(space1, first_iteration)
 
     def second_iteration():
@@ -227,9 +232,53 @@ def test_nondeterministic_realization_is_detected(add_constraint):
         assert space2.find_model_value(x) == realized_x
         space2.find_model_value(y)
 
-    space2 = StateSpace(time.monotonic() + 1000, float("+inf"), root)
+    space2 = StateSpace(time.monotonic() + 1000, root)
     with pytest.raises(CrossHairInternal, match="Unexpected unsat"):
         _run_in_space(space2, second_iteration)
+
+
+def _count_solver_checks(space):
+    checks = []
+    solver_is_sat = space.solver.is_sat
+
+    def is_sat(*exprs):
+        checks.append(exprs)
+        return solver_is_sat(*exprs)
+
+    space.solver.is_sat = is_sat
+    return checks
+
+
+def test_detached_realization_follows_the_model():
+    x = smt.const("x", smt.int_sort)
+    space = SimpleStateSpace()
+
+    def run():
+        space.add(smt.gt(x, smt.int_val(0)))
+        with ResumedTracing():
+            space.detach_path()
+        model_x = smt.to_python(smt.model_eval(space.witness(), x))
+        checks = _count_solver_checks(space)
+        assert space.find_model_value(x) == model_x
+        assert checks == []
+
+    _run_in_space(space, run)
+
+
+@pytest.mark.parametrize("required", [True, False])
+def test_detached_branch_takes_a_required_side_over_the_model(required):
+    x = smt.const("x", smt.int_sort)
+    space = SimpleStateSpace()
+
+    def run():
+        with ResumedTracing():
+            space.detach_path()
+        is_seven = smt.eq(x, smt.int_val(7))
+        model_says_seven = smt.model_satisfies(space.witness(), is_seven)
+        expr = is_seven if model_says_seven != required else smt.not_(is_seven)
+        assert space.choose_possible(expr, float(required)) == required
+
+    _run_in_space(space, run)
 
 
 def test_is_possible_does_not_affect_realization():
@@ -254,7 +303,7 @@ def test_approximate_path_prevents_confirmation() -> None:
     exhausted = False
     num_paths = 0
     while not exhausted:
-        space = StateSpace(time.process_time() + 60, 10, root)
+        space = StateSpace(time.process_time() + 60, root)
         with StateSpaceContext(space):
             space.choose_possible(x)
             if num_paths == 0:
@@ -272,7 +321,7 @@ def test_approximate_path_stats_keep_original_status(detach) -> None:
     exhausted = False
     num_paths = 0
     while not exhausted:
-        space = StateSpace(time.process_time() + 60, 10, root)
+        space = StateSpace(time.process_time() + 60, root)
         with StateSpaceContext(space):
             if num_paths == 0:
                 space.mark_approximate()
@@ -298,7 +347,7 @@ def test_bubble_status_accepts_call_analysis() -> None:
     x = smt.const("x", smt.bool_sort)
     exhausted = False
     while not exhausted:
-        space = StateSpace(time.process_time() + 60, 10, root)
+        space = StateSpace(time.process_time() + 60, root)
         with StateSpaceContext(space):
             space.choose_possible(x)
             top, exhausted = space.bubble_status(

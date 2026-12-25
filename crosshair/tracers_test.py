@@ -137,10 +137,6 @@ def _normalize_call_target(target):
     )
 
 
-def test_normalize_call_target_helper_is_exported():
-    assert hasattr(_crosshair_tracers, "normalize_call_target")
-
-
 def test_normalize_bound_method_target():
     example = Example()
 
@@ -165,6 +161,21 @@ def test_normalize_c_bound_method_target():
     target, binding_target = _normalize_call_target(example.__len__)
 
     assert target is tuple.__len__
+    assert binding_target is example
+
+
+def test_normalize_super_bound_c_method_target():
+    class TupleWithStr(tuple):
+        def __str__(self):
+            return "overridden"
+
+    example = TupleWithStr()
+
+    target, binding_target = _normalize_call_target(
+        super(TupleWithStr, example).__str__
+    )
+
+    assert target is object.__dict__["__str__"]
     assert binding_target is example
 
 
@@ -424,14 +435,11 @@ def test_tracer_propagates_errors():
     mod = ExplodingModule()
     COMPOSITE_TRACER.push_module(mod)
     try:
-        with COMPOSITE_TRACER:
+        with pytest.raises(Explode), COMPOSITE_TRACER:
             x, y = 1, 3
-            print(x + y)
-    except Explode:
-        pass
-    else:
-        assert mod.was_called
-    COMPOSITE_TRACER.pop_config(mod)
+            x + y
+    finally:
+        COMPOSITE_TRACER.pop_config(mod)
 
 
 def test_deadline_check_runs_periodically_until_it_raises():

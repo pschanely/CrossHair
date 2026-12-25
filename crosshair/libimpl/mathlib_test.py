@@ -12,7 +12,6 @@ from crosshair.libimpl.builtinslib import (
 from crosshair.statespace import POST_FAIL
 from crosshair.test_util import check_states
 from crosshair.tracers import NoTracing, ResumedTracing
-from crosshair.util import set_debug
 
 
 def test_copysign_e2e():

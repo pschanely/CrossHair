@@ -47,7 +47,7 @@ def test_windows_command_roundtrip():
 
 
 def test_fs_read_allowed():
-    assert call([pyexec, __file__, "read_open", "withwall"]) != 10
+    assert call([pyexec, __file__, "read_open", "withwall"]) == 0
 
 
 def test_scandir_allowed():
@@ -205,7 +205,9 @@ def test_update_special_handlers_for_event_wide_prefix(monkeypatch):
 
     _update_special_handlers((event,), accept)
 
-    assert _SPECIAL_HANDLERS[event] is accept
+    handler = _SPECIAL_HANDLERS[event]
+    handler(event, ("a", "b"))
+    handler(event, ())
 
 
 def test_update_special_handlers_for_argument_prefix(monkeypatch):

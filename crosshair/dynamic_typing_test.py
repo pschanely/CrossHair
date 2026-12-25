@@ -288,29 +288,6 @@ def test_intersect_signatures_typevars():
     assert intersection.parameters == expected
 
 
-@pytest.mark.skip(
-    reason="The inspect module doesn't expose runtime type information yet"
-)
-def test_intersect_signature_with_crosshair():
-    def check_intersect_signatures(
-        sig1: Signature, sig2: Signature, pos_args: List, kw_args: Mapping[str, object]
-    ) -> None:
-        """post: True"""
-
-        def _sig_bindable(sig: Signature) -> bool:
-            try:
-                sig.bind(*pos_args, **kw_args)
-                return True
-            except TypeError:
-                return False
-
-        if _sig_bindable(sig1) or _sig_bindable(sig2):
-            intersection = intersect_signatures(sig1, sig2)
-            assert _sig_bindable(intersection)
-
-    check_states(check_intersect_signatures, CANNOT_CONFIRM)
-
-
 _UserId = NewType("_UserId", int)
 
 

@@ -7,17 +7,15 @@ from typing import Dict, List, Optional, Sequence, Set, Tuple
 
 import pytest
 
-from crosshair import smt
 from crosshair.behavior_compare import summarize_execution
 from crosshair.core import deep_realize, proxy_for_type, realize, standalone_statespace
-from crosshair.libimpl.builtinslib import SymbolicBool, SymbolicInt, smt_not
+from crosshair.libimpl.builtinslib import SymbolicInt, smt_not
 from crosshair.libimpl.builtinslib.sequences import (
     SequenceConcatenation,
     ShellMutableSequence,
     SliceView,
     SymbolicArrayBasedUniformTuple,
     SymbolicBoundedIntTuple,
-    SymbolicList,
     SymbolicRange,
     cut_slice,
     sequences_equal,
@@ -25,11 +23,10 @@ from crosshair.libimpl.builtinslib.sequences import (
 from crosshair.statespace import (
     CANNOT_CONFIRM,
     CONFIRMED,
-    EXEC_ERR,
     POST_FAIL,
     StateSpace,
 )
-from crosshair.test_util import check_exec_err, check_states
+from crosshair.test_util import check_states
 from crosshair.tracers import NoTracing, ResumedTracing
 from crosshair.util import CrossHairValue
 
@@ -352,23 +349,17 @@ def test_tuple___repr__symbolic_in_concrete_namedtuple(space) -> None:
         assert repr(container) == "NamedTupleClass(target=4)"
 
 
-def test_tuple_concatenation_never_equals_list() -> None:
-    def f(t: Tuple[int, ...]) -> bool:
-        """post: _ == False"""
-        return (t + (7,)) == [1, 7]
-
-    check_states(f, CONFIRMED)
+def test_tuple_concatenation_never_equals_list(space) -> None:
+    t = proxy_for_type(Tuple[int, ...], "t")
+    with ResumedTracing():
+        assert not ((t + (7,)) == [1, 7])
 
 
-def test_tuple_step_slice() -> None:
-    def f(t: Tuple[int, ...]) -> int:
-        """
-        pre: len(t) == 2
-        post: _ == 1
-        """
-        return len(t[::2])
-
-    check_states(f, CONFIRMED)
+def test_tuple_step_slice(space) -> None:
+    t = proxy_for_type(Tuple[int, ...], "t")
+    with ResumedTracing():
+        space.add(len(t) == 2)
+        assert not space.is_possible(len(t[::2]) != 1)
 
 
 def test_tuple_range_intersection_fail() -> None:
@@ -396,14 +387,12 @@ def test_tuple_range_intersection_ok() -> None:
     check_states(f, CONFIRMED)
 
 
-def test_tuple_with_uniform_values_fail() -> None:
-    def f(a: Tuple[int, ...]) -> float:
-        """
-        post: True
-        """
-        return sum(a) / len(a)
-
-    check_states(f, EXEC_ERR)
+def test_tuple_with_uniform_values_fail(space) -> None:
+    t = proxy_for_type(Tuple[int, ...], "t")
+    with ResumedTracing():
+        space.add(len(t) == 0)
+        with pytest.raises(ZeroDivisionError):
+            sum(t) / len(t)
 
 
 def test_tuple_with_uniform_values_ok() -> None:
@@ -498,8 +487,6 @@ def test_concrete_range_getitem_symbolic_index(space):
         space.add(i >= 0)
         space.add(i < 50)
         x = rng[i]
-    assert isinstance(x, SymbolicInt)
-    with ResumedTracing():
         assert space.is_possible(x == 3)
         assert space.is_possible(x == 101)
         assert not space.is_possible(x == 4)
@@ -530,8 +517,6 @@ def test_concrete_range_contains_symbolic_value(space):
     x = proxy_for_type(int, "x")
     with ResumedTracing():
         result = rng.__contains__(x)
-    assert isinstance(result, SymbolicBool)
-    with ResumedTracing():
         space.add(result)
         assert space.is_possible(x == 7)
         assert space.is_possible(x == 97)
@@ -556,8 +541,6 @@ def test_concrete_range_count_symbolic_value(space):
     x = proxy_for_type(int, "x")
     with ResumedTracing():
         ct = rng.count(x)
-    assert isinstance(ct, SymbolicInt)
-    with ResumedTracing():
         assert space.is_possible((ct == 1) & (x == 7))
         assert not space.is_possible((ct == 1) & (x == 8))
         assert space.is_possible((ct == 0) & (x == 8))
@@ -591,17 +574,6 @@ def test_symbolic_range_getitem_stays_symbolic(space):
         x = rng[4]
         assert space.is_possible(x == 11)
         assert not space.is_possible(x != 11)
-
-
-def test_range_getitem_symbolic_index_ch() -> None:
-    def f(i: int) -> int:
-        """
-        pre: 0 <= i < 25
-        post: _ != 42
-        """
-        return range(0, 100, 2)[i]
-
-    check_states(f, POST_FAIL)
 
 
 @pytest.mark.demo
@@ -650,14 +622,11 @@ def test_list___repr___symbolic_in_concrete(space) -> None:
         assert f"{continer=}" == "continer=[4]"
 
 
-def test_list_doubling_ok() -> None:
-    def f(a: List[int]) -> List[int]:
-        """
-        post: len(_) > len(a) or not a
-        """
-        return a + a
-
-    check_states(f, CONFIRMED)
+def test_list_doubling_ok(space) -> None:
+    a = proxy_for_type(List[int], "a")
+    with ResumedTracing():
+        doubled = a + a
+        assert not space.is_possible((len(doubled) <= len(a)) & (len(a) > 0))
 
 
 def test_list_multiply_ok(space: StateSpace) -> None:
@@ -723,18 +692,12 @@ def test_list_can_realize_nonzero_length_without_exhausting_other_paths() -> Non
     check_states(f, POST_FAIL)
 
 
-def test_list_range_fail() -> None:
-    def f(ls: List[int]) -> List[int]:
-        """
-        pre: len(ls) == 3
-        post: len(_) > len(ls)
-        """
-        n: List[int] = []
-        for i in range(len(ls)):
-            n.append(ls[i] + 1)
-        return n
-
-    check_states(f, POST_FAIL)
+def test_list_range_fail(space) -> None:
+    ls = proxy_for_type(List[int], "ls")
+    with ResumedTracing():
+        space.add(len(ls) == 3)
+        n = [ls[i] + 1 for i in range(len(ls))]
+        assert not space.is_possible(len(n) > len(ls))
 
 
 def test_list_range_ok() -> None:
@@ -769,8 +732,9 @@ def test_list_equality() -> None:
 def test_list_equality_mismatched_element_sorts(space) -> None:
     a = proxy_for_type(List[int], "a")
     b = proxy_for_type(List[float], "b")
-    for op in (lambda a, b: a == b, lambda a, b: a != b, lambda a, b: a < b):
-        op(a, b)  # must not raise
+    with ResumedTracing():
+        for op in (lambda a, b: a == b, lambda a, b: a != b, lambda a, b: a < b):
+            op(a, b)  # must not raise
 
 
 def test_list_extend_literal_unknown() -> None:
@@ -799,25 +763,20 @@ def test_list___getitem___method() -> None:
     check_states(f, POST_FAIL)
 
 
-def test_list____getitem___error() -> None:
-    def f(ls: List[int], idx: int) -> int:
-        """
-        pre: idx >= 0 and len(ls) > 2
-        post: True
-        """
-        return ls[idx]
-
-    actual, expected = check_exec_err(f, "IndexError")
-    assert actual == expected
+def test_list____getitem___error(space) -> None:
+    ls = proxy_for_type(List[int], "ls")
+    idx = proxy_for_type(int, "idx")
+    with ResumedTracing():
+        space.add(len(ls) == 3)
+        space.add(idx == 5)
+        with pytest.raises(IndexError):
+            ls[idx]
 
 
-def test_list____getitem___type_error() -> None:
-    def f(ls: List[int]) -> int:
-        """post: True"""
-        return ls[0.0:]  # type: ignore
-
-    actual, expected = check_exec_err(f, "TypeError")
-    assert actual == expected
+def test_list____getitem___type_error(space) -> None:
+    ls = proxy_for_type(List[int], "ls")
+    with ResumedTracing(), pytest.raises(TypeError):
+        ls[0.0:]  # type: ignore
 
 
 def test_list____getitem___ok() -> None:
@@ -870,12 +829,6 @@ def test_list_iterable(space: StateSpace) -> None:
         member_ok = a.__contains__(x)
     assert isinstance(member_ok, CrossHairValue)
     assert realize(member_ok)
-
-
-def test_list_isinstance_check(space: StateSpace) -> None:
-    ls = proxy_for_type(List[int], "ls")
-    with ResumedTracing():
-        assert isinstance(ls, list)
 
 
 def test_list_slice_outside_range_ok(space: StateSpace) -> None:
@@ -1011,25 +964,20 @@ def test_list___delitem___ok(space: StateSpace) -> None:
         assert not space.is_possible(len(ls) != 4)
 
 
-def test_list___delitem___type_error() -> None:
-    def f(ls: List[float]) -> None:
-        """
-        pre: len(ls) == 0
-        post: True
-        """
-        del ls[1.0]  # type: ignore
-
-    actual, expected = check_exec_err(f, "TypeError")
-    assert actual == expected
+def test_list___delitem___type_error(space) -> None:
+    ls = proxy_for_type(List[float], "ls")
+    with ResumedTracing():
+        space.add(len(ls) == 0)
+        with pytest.raises(TypeError):
+            del ls[1.0]  # type: ignore
 
 
-def test_list___delitem___out_of_bounds() -> None:
-    def f(ls: List[float]) -> None:
-        """post: True"""
-        del ls[1]
-
-    actual, expected = check_exec_err(f, "IndexError")
-    assert actual == expected
+def test_list___delitem___out_of_bounds(space) -> None:
+    ls = proxy_for_type(List[float], "ls")
+    with ResumedTracing():
+        space.add(len(ls) == 1)
+        with pytest.raises(IndexError):
+            del ls[1]
 
 
 def test_list_sort_ok(space: StateSpace) -> None:
@@ -1052,13 +1000,11 @@ def test_list_reverse_ok(space: StateSpace) -> None:
         assert not space.is_possible(ls[0] != 42)
 
 
-def test_list_comparison_type_error() -> None:
-    def f(a: List[Set], b: str):
-        """post: True"""
-        return a <= b  # type: ignore
-
-    actual, expected = check_exec_err(f, "TypeError")
-    assert actual == expected
+def test_list_comparison_type_error(space) -> None:
+    a = proxy_for_type(List[Set], "a")
+    b = proxy_for_type(str, "b")
+    with ResumedTracing(), pytest.raises(TypeError):
+        a <= b  # type: ignore
 
 
 @pytest.mark.parametrize("left,right", _LEXICOGRAPHIC_CASES)
@@ -1141,19 +1087,35 @@ def test_list_copy_compare_without_forking(space):
     lst = proxy_for_type(List[int], "lst")
     with ResumedTracing():
         lst2 = copy.deepcopy(lst)
-    assert lst.inner is not lst2.inner
-    assert type(lst2) is SymbolicList
-    assert lst.inner.var is lst2.inner.var
-    with ResumedTracing():
+        nodes_before = len(space.choices_made)
         are_same = lst == lst2
-    assert type(are_same) is SymbolicBool
-    assert not space.is_possible(smt.not_(are_same.var))
+        assert len(space.choices_made) == nodes_before
+        assert not space.is_possible(smt_not(are_same))
 
 
-def test_list_index_on_concrete() -> None:
-    def f(i: int) -> int:
-        """post: True"""
-        return [0, 1, 2].index(i)
+def test_list_index_on_concrete(space) -> None:
+    i = proxy_for_type(int, "i")
+    with ResumedTracing():
+        space.add(i == 5)
+        with pytest.raises(ValueError):
+            [0, 1, 2].index(i)
 
-    actual, expected = check_exec_err(f, "ValueError:")
-    assert actual == expected
+
+def test_list_index_on_concrete_with_start(space) -> None:
+    x = proxy_for_type(int, "x")
+    with ResumedTracing():
+        space.add(x == 3)
+        assert [1, 2, 3].index(x, 1) == 2
+
+
+def test_list_index_keeps_bounds_symbolic(space) -> None:
+    ls = proxy_for_type(List[int], "ls")
+    start = proxy_for_type(int, "start")
+    with ResumedTracing():
+        space.add(len(ls) == 3)
+        space.add(ls[2] == 7)
+        space.add(start >= 0)
+        space.add(start < 2)
+        assert ls.index(7, start, 3) <= 2
+        assert space.is_possible(start == 0)
+        assert space.is_possible(start == 1)

@@ -35,12 +35,11 @@ from crosshair.core_and_libs import (
 from crosshair.fnutil import FunctionInfo, walk_qualname
 from crosshair.libimpl.builtinslib import (
     ModelingDirector,
-    PreciseIeeeSymbolicFloat,
     RealBasedSymbolicFloat,
     SymbolicBool,
     SymbolicInt,
 )
-from crosshair.libimpl.builtinslib.strings import LazyIntSymbolicStr
+from crosshair.libimpl.builtinslib.strings import AnySymbolicStr
 from crosshair.options import DEFAULT_OPTIONS, AnalysisOptionSet
 from crosshair.statespace import (
     CANNOT_CONFIRM,
@@ -376,14 +375,12 @@ def test_proxy_in_list() -> None:
     check_states(f, CONFIRMED)
 
 
-def test_class_with_explicit_signature() -> None:
-    def f(c: ClassWithExplicitSignature) -> int:
-        """post: _ != 42"""
-        return c.x
-
+def test_class_with_explicit_signature(space) -> None:
     # pydantic sets __signature__ on the class, so we look for that as well as on
     # __init__ (see https://github.com/samuelcolvin/pydantic/pull/1034)
-    check_states(f, POST_FAIL)
+    c = proxy_for_type(ClassWithExplicitSignature, "c")
+    with ResumedTracing():
+        assert space.is_possible(c.x == 42)
 
 
 def test_preconditioned_init():
@@ -722,54 +719,28 @@ def test_pep316_contract_on_decorated_method_is_checked():
     assert actual == expected
 
 
-def test_methods_directly() -> None:
+@pytest.mark.parametrize(
+    "method_name", ["a_regular_method", "a_class_method", "a_static_method"]
+)
+def test_methods_directly(method_name) -> None:
     # Running analysis on individual methods directly works a little
     # differently, especially for staticmethod/classmethod. Confirm these
     # don't explode:
-    messages = analyze_any(
-        walk_qualname(Person, "a_regular_method"),
-        AnalysisOptionSet(),
-    )
+    messages = analyze_any(walk_qualname(Person, method_name), AnalysisOptionSet())
     actual, expected = check_messages(messages, state=MessageType.CONFIRMED)
     assert actual == expected
 
 
-def test_class_method() -> None:
-    messages = analyze_any(
-        walk_qualname(Person, "a_class_method"),
-        AnalysisOptionSet(),
-    )
-    actual, expected = check_messages(messages, state=MessageType.CONFIRMED)
-    assert actual == expected
+def test_extend_namedtuple(space) -> None:
+    p = proxy_for_type(PersonTuple, "p")
+    with ResumedTracing():
+        assert space.is_possible(PersonTuple(p.name, p.age + 1).age == 222)
 
 
-def test_static_method() -> None:
-    messages = analyze_any(
-        walk_qualname(Person, "a_static_method"),
-        AnalysisOptionSet(),
-    )
-    actual, expected = check_messages(messages, state=MessageType.CONFIRMED)
-    assert actual == expected
-
-
-def test_extend_namedtuple() -> None:
-    def f(p: PersonTuple) -> PersonTuple:
-        """
-        post: _.age != 222
-        """
-        return PersonTuple(p.name, p.age + 1)
-
-    check_states(f, POST_FAIL)
-
-
-def test_without_typed_attributes() -> None:
-    def f(p: PersonWithoutAttributes) -> PersonWithoutAttributes:
-        """
-        post: _.age != 222
-        """
-        return PersonTuple(p.name, p.age + 1)  # type: ignore
-
-    check_states(f, POST_FAIL)
+def test_without_typed_attributes(space) -> None:
+    p = proxy_for_type(PersonWithoutAttributes, "p")
+    with ResumedTracing():
+        assert space.is_possible(p.age == 221)
 
 
 def test_property() -> None:
@@ -950,43 +921,18 @@ def test_check_parent_conditions():
     assert actual == expected
 
 
-def test_final_with_concrete_proxy():
+def test_final_with_concrete_proxy(space):
     from typing import Final
 
     class FinalCat:
         legs: Final[int] = 4
 
-        def __repr__(self):
-            return f"FinalCat with {self.legs} legs"
-
-    def f(cat: FinalCat, strides: int) -> int:
-        """
-        pre: strides > 0
-        post: __return__ >= 4
-        """
-        return strides * cat.legs
-
-    check_states(f, CONFIRMED)
+    cat = proxy_for_type(FinalCat, "cat")
+    with ResumedTracing():
+        assert not space.is_possible(cat.legs != 4)
 
 
 # TODO: precondition strengthening check
-def TODO_test_cannot_strengthen_inherited_preconditions():
-    class PowerHungrySmokeDetector(SmokeDetector):
-        _battery_power: int
-
-        def signaling_alarm(self, air_samples: List[int]) -> bool:
-            """
-            pre: self._is_plugged_in
-            pre: self._battery_power > 0
-            """
-            return AirSample.SMOKE in air_samples
-
-    actual, expected = check_messages(
-        analyze_class(PowerHungrySmokeDetector), state=MessageType.PRE_UNSAT
-    )
-    assert actual == expected
-
-
 def test_newtype() -> None:
     T = TypeVar("T")
     Number = NewType("Number", int)
@@ -1076,7 +1022,7 @@ def test_parameterized_type_statement() -> None:
     Pair = env["Pair"]
     with standalone_statespace:
         x = proxy_for_type(Pair[int, str], "x")
-    assert isinstance(x[0], LazyIntSymbolicStr)
+    assert isinstance(x[0], AnySymbolicStr)
     assert isinstance(x[1], SymbolicInt)
 
 
@@ -1098,7 +1044,7 @@ def test_type_statement_of_annotated() -> None:
 @pytest.mark.parametrize(
     "annotation,symbolic_type",
     [
-        (typing_extensions.LiteralString, LazyIntSymbolicStr),
+        (typing_extensions.LiteralString, AnySymbolicStr),
         (typing_extensions.TypeGuard[str], SymbolicBool),
         (dataclasses.InitVar[int], SymbolicInt),
         (Final[int], SymbolicInt),
@@ -1113,14 +1059,11 @@ def test_special_form_parameter(annotation, symbolic_type) -> None:
 _UserId = NewType("_UserId", int)
 
 
-def test_newtype_in_container() -> None:
-    def f(ids: List[_UserId]) -> int:
-        """
-        post: _ != 7
-        """
-        return ids[-1] if ids else 0
-
-    check_states(f, POST_FAIL)
+def test_newtype_in_container(space) -> None:
+    ids = proxy_for_type(List[_UserId], "ids")
+    with ResumedTracing():
+        space.add(len(ids) == 1)
+        assert space.is_possible(ids[0] == 7)
 
 
 class _Tally:
@@ -1141,7 +1084,7 @@ def test_self_parameter() -> None:
     assert actual == expected
 
 
-def test_dataclass_with_initvar() -> None:
+def test_dataclass_with_initvar(space) -> None:
     @dataclasses.dataclass
     class Scaled:
         value: int
@@ -1150,13 +1093,9 @@ def test_dataclass_with_initvar() -> None:
         def __post_init__(self, scale: int) -> None:
             self.value *= scale
 
-    def f(s: Scaled) -> int:
-        """
-        post: _ != 6
-        """
-        return s.value
-
-    check_states(f, POST_FAIL)
+    s = proxy_for_type(Scaled, "s")
+    with ResumedTracing():
+        assert space.is_possible(s.value == 6)
 
 
 class _Options(TypedDict):
@@ -1284,7 +1223,7 @@ def test_proxy_for_multi_typevar_generic() -> None:
         with NoTracing():
             obj = proxy_for_class(Pair[int, str], "x")
     assert isinstance(obj.first, SymbolicInt)
-    assert isinstance(obj.second, LazyIntSymbolicStr)
+    assert isinstance(obj.second, AnySymbolicStr)
 
 
 def test_proxy_for_class_with_unresolvable_forward_ref() -> None:
@@ -1318,8 +1257,8 @@ def test_meeting_class_preconditions() -> None:
         pokeable.safe_pokeby(-1)
         return pokeable.x
 
-    analyze_function(f)
-    # TODO: this doesn't test anything?
+    actual, expected = check_exec_err(f, "PreconditionFailed")
+    assert actual == expected
 
 
 def test_enforced_fn_preconditions() -> None:
@@ -1519,15 +1458,12 @@ def test_optional_can_be_none_fail() -> None:
     check_states(f, POST_FAIL)
 
 
-def test_implicit_heapref_conversions() -> None:
-    def f(foo: List[List]) -> None:
-        """
-        pre: len(foo) > 0
-        post: True
-        """
+def test_implicit_heapref_conversions(space) -> None:
+    foo = proxy_for_type(List[List], "foo")
+    with ResumedTracing():
+        space.add(len(foo) > 0)
         foo[0].append(42)
-
-    check_states(f, CONFIRMED)
+        assert foo[0][-1] == 42
 
 
 def test_nonuniform_list_types_1() -> None:
@@ -1672,12 +1608,11 @@ def test_mutation_through_aliased_argument_elements() -> None:
     check_states(f, POST_FAIL)
 
 
-def test_nonatomic_comparison() -> None:
-    def f(x: int, ls: List[str]) -> bool:
-        """post: not _"""
-        return ls == x
-
-    check_states(f, CONFIRMED)
+def test_nonatomic_comparison(space) -> None:
+    x = proxy_for_type(int, "x")
+    ls = proxy_for_type(List[str], "ls")
+    with ResumedTracing():
+        assert not space.is_possible(ls == x)
 
 
 def test_difficult_equality() -> None:
@@ -1738,15 +1673,12 @@ def test_unrelated_regex() -> None:
     check_states(f, CANNOT_CONFIRM)
 
 
-def test_new_style_type_hints():
-    def f(ls: list[int]) -> List[int]:
-        """
-        pre: len(ls) == 1
-        post: _[0] != 'a'
-        """
-        return ls
-
-    check_states(f, CONFIRMED)
+def test_new_style_type_hints(space):
+    ls = proxy_for_type(list[int], "ls")
+    with ResumedTracing():
+        space.add(len(ls) == 1)
+        assert space.is_possible(ls[0] == 5)
+        assert space.is_possible(ls[0] != 5)
 
 
 def test_nondeterministic_detected_via_condition() -> None:
@@ -2101,34 +2033,6 @@ def test_max_iterations_zero_does_not_crash():
     assert EXEC_ERR not in states
 
 
-def profile():
-    # This is a scratch area to run quick profiles.
-    def f(x: int) -> int:
-        """
-        post: _ != 123456
-        """
-        return hash(x)
-
-    check_states(f, AnalysisOptionSet(max_iterations=20)) == {
-        MessageType.CANNOT_CONFIRM
-    }
-
-
-if __name__ == "__main__":
-    if ("-v" in sys.argv) or ("--verbose" in sys.argv):
-        set_debug(True)
-    if "-p" in sys.argv:
-        import time
-
-        t0 = time.time()
-        profile()
-        print("check seconds:", time.time() - t0)
-    elif "-t" in sys.argv:
-        import cProfile
-
-        cProfile.run("profile()", "out.pprof")
-
-
 def test_unreproducible_float_counterexample_is_not_reported() -> None:
     def f(x: int) -> float:
         """
@@ -2205,11 +2109,6 @@ def test_float_precondition_unmet_by_real_floats() -> None:
         pre: math.isfinite(x) and x + 1.0 == x
         post: False
         """
-        with NoTracing():
-            if space := optional_context_statespace():
-                space.extra(ModelingDirector).global_representations[float] = (
-                    PreciseIeeeSymbolicFloat
-                )
         return x
 
     check_states(f, POST_FAIL)

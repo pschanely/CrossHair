@@ -732,9 +732,7 @@ def run_symbolic_pinned(
     search_root = RootNode()
     with COMPOSITE_TRACER, NoTracing():
         for _itr in range(1, max_pin_iters + 1):
-            space = StateSpace(
-                process_time() + pin_timeout, 3.0, search_root=search_root
-            )
+            space = StateSpace(process_time() + pin_timeout, search_root=search_root)
             try:
                 with Patched(), StateSpaceContext(space):
                     if float_model.symbolic_type is not None:
