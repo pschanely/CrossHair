@@ -8,3 +8,7 @@
   query that needed more than half of the budget ended the path as unknown,
   which could prevent CrossHair from meeting preconditions that only IEEE float
   semantics satisfy.
+* Fixed a ``TypeError`` when repeating a bytes, list, or tuple by a symbolic
+  bool (for example, ``b"/" * flag``).
+* Fixed an internal error when checking whether a symbolic substring (such as a
+  slice with a symbolic start) is in a concrete string.

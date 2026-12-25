@@ -1,5 +1,6 @@
 import operator
 import sys
+from copy import deepcopy
 from pathlib import PurePosixPath, PureWindowsPath
 from typing import Tuple, Union
 
@@ -14,6 +15,12 @@ SameFlavorPair = Union[
 ]
 
 
+def _copies_faithfully(obj) -> bool:
+    # Before 3.13, copying can change a path: deepcopy(PureWindowsPath("/F:"))
+    # is PureWindowsPath("F:").
+    return sys.version_info >= (3, 13) or deepcopy(obj) == obj
+
+
 def _invoker(method_name):
     def invoke(obj, *args):
         return getattr(obj, method_name)(*args)
@@ -22,67 +29,104 @@ def _invoker(method_name):
 
 
 def check_str(p: AnyPurePath) -> ResultComparison:
-    """post: _"""
+    """
+    pre: _copies_faithfully(p)
+    post: _
+    """
     return compare_results(str, p)
 
 
 def check_name(p: AnyPurePath) -> ResultComparison:
-    """post: _"""
+    """
+    pre: _copies_faithfully(p)
+    post: _
+    """
     return compare_results(lambda p: p.name, p)
 
 
 def check_suffix(p: AnyPurePath) -> ResultComparison:
-    """post: _"""
+    """
+    pre: _copies_faithfully(p)
+    post: _
+    """
     return compare_results(lambda p: p.suffix, p)
 
 
 def check_suffixes(p: AnyPurePath) -> ResultComparison:
-    """post: _"""
+    """
+    pre: _copies_faithfully(p)
+    post: _
+    """
     return compare_results(lambda p: p.suffixes, p)
 
 
 def check_stem(p: AnyPurePath) -> ResultComparison:
-    """post: _"""
+    """
+    pre: _copies_faithfully(p)
+    post: _
+    """
     return compare_results(lambda p: p.stem, p)
 
 
 def check_parts(p: AnyPurePath) -> ResultComparison:
-    """post: _"""
+    """
+    pre: _copies_faithfully(p)
+    post: _
+    """
     return compare_results(lambda p: p.parts, p)
 
 
 def check_anchor(p: AnyPurePath) -> ResultComparison:
-    """post: _"""
+    """
+    pre: _copies_faithfully(p)
+    post: _
+    """
     return compare_results(lambda p: p.anchor, p)
 
 
 def check_parent(p: AnyPurePath) -> ResultComparison:
-    """post: _"""
+    """
+    pre: _copies_faithfully(p)
+    post: _
+    """
     return compare_results(lambda p: p.parent, p)
 
 
 def check_parents(p: AnyPurePath) -> ResultComparison:
-    """post: _"""
+    """
+    pre: _copies_faithfully(p)
+    post: _
+    """
     return compare_results(lambda p: tuple(p.parents), p)
 
 
 def check_is_absolute(p: AnyPurePath) -> ResultComparison:
-    """post: _"""
+    """
+    pre: _copies_faithfully(p)
+    post: _
+    """
     return compare_results(_invoker("is_absolute"), p)
 
 
 def check_as_posix(p: AnyPurePath) -> ResultComparison:
-    """post: _"""
+    """
+    pre: _copies_faithfully(p)
+    post: _
+    """
     return compare_results(_invoker("as_posix"), p)
 
 
 def check_with_name(p: AnyPurePath, name: str) -> ResultComparison:
-    """post: _"""
+    """
+    pre: _copies_faithfully(p)
+    post: _
+    """
     return compare_results(_invoker("with_name"), p, name)
 
 
 def check_with_stem(p: AnyPurePath, stem: str) -> ResultComparison:
     """
+    pre: _copies_faithfully(p)
     pre: p.name
     post: _
     """
@@ -90,42 +134,66 @@ def check_with_stem(p: AnyPurePath, stem: str) -> ResultComparison:
 
 
 def check_with_suffix(p: AnyPurePath, suffix: str) -> ResultComparison:
-    """post: _"""
+    """
+    pre: _copies_faithfully(p)
+    post: _
+    """
     return compare_results(_invoker("with_suffix"), p, suffix)
 
 
 def check_joinpath(p: AnyPurePath, other: str) -> ResultComparison:
-    """post: _"""
+    """
+    pre: _copies_faithfully(p)
+    post: _
+    """
     return compare_results(_invoker("joinpath"), p, other)
 
 
 def check_match(p: AnyPurePath, pattern: str) -> ResultComparison:
-    """post: _"""
+    """
+    pre: _copies_faithfully(p)
+    post: _
+    """
     return compare_results(_invoker("match"), p, pattern)
 
 
 def check_relative_to(pair: SameFlavorPair) -> ResultComparison:
-    """post: _"""
+    """
+    pre: _copies_faithfully(pair)
+    post: _
+    """
     return compare_results(_invoker("relative_to"), *pair)
 
 
 def check_is_relative_to(pair: SameFlavorPair) -> ResultComparison:
-    """post: _"""
+    """
+    pre: _copies_faithfully(pair)
+    post: _
+    """
     return compare_results(_invoker("is_relative_to"), *pair)
 
 
 def check_eq(pair: SameFlavorPair) -> ResultComparison:
-    """post: _"""
+    """
+    pre: _copies_faithfully(pair)
+    post: _
+    """
     return compare_results(operator.eq, *pair)
 
 
 def check_lt(pair: SameFlavorPair) -> ResultComparison:
-    """post: _"""
+    """
+    pre: _copies_faithfully(pair)
+    post: _
+    """
     return compare_results(operator.lt, *pair)
 
 
 def check_hash(p: AnyPurePath) -> ResultComparison:
-    """post: _"""
+    """
+    pre: _copies_faithfully(p)
+    post: _
+    """
     return compare_results(hash, p)
 
 
