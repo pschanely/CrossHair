@@ -2,7 +2,7 @@ import functools
 import inspect
 
 from crosshair.core import proxy_for_type, standalone_statespace
-from crosshair.libimpl.builtinslib import LazyIntSymbolicStr
+from crosshair.libimpl.builtinslib.strings import LazyIntSymbolicStr
 from crosshair.tracers import NoTracing, ResumedTracing
 
 

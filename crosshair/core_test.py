@@ -34,13 +34,13 @@ from crosshair.core_and_libs import (
 )
 from crosshair.fnutil import FunctionInfo, walk_qualname
 from crosshair.libimpl.builtinslib import (
-    LazyIntSymbolicStr,
     ModelingDirector,
     PreciseIeeeSymbolicFloat,
     RealBasedSymbolicFloat,
     SymbolicBool,
     SymbolicInt,
 )
+from crosshair.libimpl.builtinslib.strings import LazyIntSymbolicStr
 from crosshair.options import DEFAULT_OPTIONS, AnalysisOptionSet
 from crosshair.statespace import (
     CANNOT_CONFIRM,

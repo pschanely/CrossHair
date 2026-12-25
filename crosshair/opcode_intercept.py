@@ -14,7 +14,6 @@ from crosshair.core import (
     with_uniform_probabilities,
 )
 from crosshair.libimpl.builtinslib import (
-    AnySymbolicStr,
     AtomicSymbolicValue,
     ModelingDirector,
     SymbolicBool,
@@ -25,6 +24,7 @@ from crosshair.libimpl.builtinslib import (
     invoke_dunder,
     python_types_using_atomic_symbolics,
 )
+from crosshair.libimpl.builtinslib.strings import AnySymbolicStr
 from crosshair.simplestructs import (
     LinearSet,
     ShellMutableSet,

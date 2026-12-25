@@ -21,15 +21,17 @@ from crosshair.core import (
 from crosshair.libimpl.builtinslib import (
     _MISSING,
     _ORD_OF_ZERO,
-    LazyIntSymbolicStr,
     SymbolicBoundedIntTuple,
     SymbolicIntable,
+    _Missing,
+)
+from crosshair.libimpl.builtinslib.strings import LazyIntSymbolicStr
+from crosshair.libimpl.builtinslib.text import (
+    AbcString,
     _join,
     _make_percent_format,
-    _Missing,
     select_first,
 )
-from crosshair.libimpl.builtinslib.text import AbcString
 from crosshair.simplestructs import (
     ShellMutableSequence,
     ShellSequence,

@@ -1,4 +1,3 @@
-import codecs
 import collections
 import copy
 import enum
@@ -7,18 +6,15 @@ import io
 import operator as ops
 import os
 import re
-import string
 import sys
 import typing
 import warnings
-from abc import abstractmethod
 from collections.abc import Mapping
 from dataclasses import dataclass
 from fractions import Fraction
-from itertools import zip_longest
 from math import inf, isfinite, isinf, isnan, nan, nextafter
 from numbers import Integral, Number, Real
-from sys import maxunicode, version_info
+from sys import version_info
 from types import FunctionType, MethodDescriptorType, WrapperDescriptorType
 from typing import (
     AbstractSet,
@@ -73,11 +69,9 @@ from crosshair.core import (
     with_symbolic_self,
     with_uniform_probabilities,
 )
-from crosshair.libimpl.builtinslib.text import AbcString
 from crosshair.simplestructs import (
     FrozenSetBase,
     LinearSet,
-    SequenceConcatenation,
     ShellMutableMap,
     ShellMutableSequence,
     ShellMutableSet,
@@ -94,51 +88,7 @@ from crosshair.statespace import (
     context_statespace,
     prefer_true,
 )
-from crosshair.tracers import (
-    NoTracing,
-    ResumedTracing,
-    is_tracing,
-    tracing_iter,
-)
-from crosshair.unicode_categories import (
-    SmtFn,
-    smt_casefold_1st,
-    smt_casefold_2nd,
-    smt_casefold_3rd,
-    smt_casefold_changes,
-    smt_casefold_has_2nd,
-    smt_casefold_has_3rd,
-    smt_is_alnum,
-    smt_is_alpha,
-    smt_is_ascii,
-    smt_is_case_ignorable,
-    smt_is_cased,
-    smt_is_decimal,
-    smt_is_digit,
-    smt_is_lower,
-    smt_is_newline,
-    smt_is_numeric,
-    smt_is_printable,
-    smt_is_space,
-    smt_is_title,
-    smt_is_upper,
-    smt_lower_1st,
-    smt_lower_2nd,
-    smt_lower_changes,
-    smt_lower_has_2nd,
-    smt_title_1st,
-    smt_title_2nd,
-    smt_title_3rd,
-    smt_title_changes,
-    smt_title_has_2nd,
-    smt_title_has_3rd,
-    smt_upper_1st,
-    smt_upper_2nd,
-    smt_upper_3rd,
-    smt_upper_changes,
-    smt_upper_has_2nd,
-    smt_upper_has_3rd,
-)
+from crosshair.tracers import NoTracing, ResumedTracing, is_tracing, tracing_iter
 from crosshair.util import (
     MAX_REALIZED_INT_BITS,
     CrossHairInternal,
@@ -3442,628 +3392,6 @@ class SymbolicBoundedIntTuple(collections.abc.Sequence):
         raise ValueError
 
 
-_ASCII_IDENTIFIER_RE = re.compile("[a-zA-Z_][a-zA-Z0-9_]*")
-
-
-@assert_tracing(True)
-def split_parts_lazy(
-    patt: re.Pattern, string: Union[str, bytes], maxsplit: int
-) -> List:
-    """Like ``re.split(patt, string, maxsplit)`` without capturing groups or
-    zero-width delimiter semantics (those use :func:`_ORIGINAL_PATTERN_SPLIT`).
-
-    ``maxsplit`` follows :func:`re.split` / :meth:`re.Pattern.split`, not
-    :meth:`str.split`: ``0`` means unlimited splits; any negative value means
-    no splits (the whole string is one segment).
-    """
-    concrete_ms = realize(maxsplit)
-    n = realize(len(string))
-    if not isinstance(concrete_ms, int):
-        raise TypeError
-    parts: List = []
-    pos = 0
-    splits = 0
-    unlimited = concrete_ms == 0
-    empty_tail: Union[str, bytes] = (
-        b"" if isinstance(string, (bytes, bytearray)) else ""
-    )
-    while True:
-        if not unlimited and splits >= concrete_ms:
-            parts.append(string[pos:])
-            break
-        m = patt.search(string, pos)
-        if m is None:
-            parts.append(string[pos:])
-            break
-        if realize(m.start()) == realize(m.end()):
-            with NoTracing():
-                return patt.split(realize(string), concrete_ms)
-        parts.append(string[pos : m.start()])
-        pos = m.end()
-        splits += 1
-        if pos == n:
-            parts.append(empty_tail)
-            break
-    return parts
-
-
-def select_first(
-    conditions: Sequence[Union[bool, SymbolicBool]],
-    values: Sequence[Union[int, SymbolicInt]],
-    default: int,
-) -> Union[int, SymbolicInt]:
-    """
-    Return the value paired with the first true condition, or ``default``.
-
-    Symbolic conditions yield a symbolic result rather than a branch.
-    """
-    with NoTracing():
-        result: Union[int, SymbolicInt] = default
-        for condition, value in zip(reversed(conditions), reversed(values)):
-            if isinstance(condition, SymbolicBool):
-                result = SymbolicInt(
-                    smt.ite(
-                        condition.var,
-                        force_to_smt_sort(value, SymbolicInt),
-                        force_to_smt_sort(result, SymbolicInt),
-                    )
-                )
-            elif condition:
-                result = value
-        return result
-
-
-class AnySymbolicStr(AbcString, EmulatesTypeAttributes):
-    _ch_select_first = staticmethod(select_first)
-
-    def __ch_is_deeply_immutable__(self) -> bool:
-        return True
-
-    def __deepcopy__(self, memo):
-        return self
-
-    def __ch_pytype__(self):
-        return str
-
-    @abstractmethod
-    def __ch_realize__(self):
-        # AnySymbolicStr is an ABC (via AbcString), so a concrete subclass that
-        # forgets to override __ch_realize__ fails to instantiate. Reaching this
-        # body means that enforcement was bypassed, which is a CrossHair bug.
-        raise CrossHairInternal("abstract AnySymbolicStr.__ch_realize__ reached")
-
-    def __str__(self):
-        with NoTracing():
-            return self.__ch_realize__()
-
-    def __repr__(self):
-        return repr(self.__str__())  # TODO symbolic repr'ing should be possible
-
-    def _cmp_op(self, other, op):
-        assert op in (ops.lt, ops.le, ops.gt, ops.ge)
-        if not isinstance(other, str):
-            raise TypeError
-        if self == other:
-            return True if op in (ops.le, ops.ge) else False
-        for mych, otherch in zip_longest(iter(self), iter(other)):
-            if mych == otherch:
-                continue
-            if mych is None:
-                lessthan = True
-            elif otherch is None:
-                lessthan = False
-            else:
-                lessthan = ord(mych) < ord(otherch)
-            return lessthan if op in (ops.lt, ops.le) else not lessthan
-        assert False
-
-    def __lt__(self, other):
-        return self._cmp_op(other, ops.lt)
-
-    def __le__(self, other):
-        return self._cmp_op(other, ops.le)
-
-    def __gt__(self, other):
-        return self._cmp_op(other, ops.gt)
-
-    def __ge__(self, other):
-        return self._cmp_op(other, ops.ge)
-
-    def __bool__(self):
-        return realize(self.__len__() > 0)
-
-    def capitalize(self):
-        if self.__len__() == 0:
-            return ""
-        return self[0].title() + "".join(
-            [self._lower_at(idx) for idx in range(1, len(self))]
-        )
-
-    def casefold(self):
-        if len(self) != 1:
-            return "".join([ch.casefold() for ch in self])
-        char = self[0]
-        codepoint = ord(char)
-        with NoTracing():
-            space = context_statespace()
-            smt_codepoint = SymbolicInt._coerce_to_smt_sort(codepoint)
-            if not space.smt_fork(smt_casefold_changes(smt_codepoint)):
-                return char
-            smt_1st = smt_casefold_1st(smt_codepoint)
-            if not space.smt_fork(smt_casefold_has_2nd(smt_codepoint)):
-                return LazyIntSymbolicStr([SymbolicInt(smt_1st)])
-            smt_2nd = smt_casefold_2nd(smt_codepoint)
-            if not space.smt_fork(smt_casefold_has_3rd(smt_codepoint)):
-                return LazyIntSymbolicStr([SymbolicInt(smt_1st), SymbolicInt(smt_2nd)])
-            smt_3rd = smt_casefold_3rd(smt_codepoint)
-            return LazyIntSymbolicStr(
-                [SymbolicInt(smt_1st), SymbolicInt(smt_2nd), SymbolicInt(smt_3rd)]
-            )
-
-    def encode(self, encoding="utf-8", errors="strict"):
-        return codecs.encode(self, encoding, errors)
-
-    def _chars_in_maskfn(self, maskfn: smt.ExprRef, ret_if_empty=False):
-        # Holds common logic behind the str.is* methods
-        space = context_statespace()
-        with ResumedTracing():
-            if self.__len__() == 0:
-                return ret_if_empty
-            for char in self:
-                codepoint = ord(char)
-                with NoTracing():
-                    smt_codepoint = SymbolicInt._coerce_to_smt_sort(codepoint)
-                    if not space.smt_fork(maskfn(smt_codepoint)):
-                        return False
-        return True
-
-    def isalnum(self):
-        with NoTracing():
-            return self._chars_in_maskfn(smt_is_alnum)
-
-    def isalpha(self):
-        with NoTracing():
-            return self._chars_in_maskfn(smt_is_alpha)
-
-    def isascii(self):
-        with NoTracing():
-            return self._chars_in_maskfn(smt_is_ascii, ret_if_empty=True)
-
-    def isdecimal(self):
-        with NoTracing():
-            return self._chars_in_maskfn(smt_is_decimal)
-
-    def isdigit(self):
-        with NoTracing():
-            return self._chars_in_maskfn(smt_is_digit)
-
-    def isidentifier(self):
-        if _ASCII_IDENTIFIER_RE.fullmatch(self):
-            return True
-        elif self.isascii():
-            return False
-        # The full unicode rules are complex! Resort to realization.
-        # (see https://docs.python.org/3.3/reference/lexical_analysis.html#identifiers)
-        with NoTracing():
-            return realize(self).isidentifier()
-
-    def islower(self):
-        with NoTracing():
-            space = context_statespace()
-        if self.__len__() == 0:
-            return False
-        found_one = False
-        for char in self:
-            codepoint = ord(char)
-            with NoTracing():
-                smt_codepoint = SymbolicInt._coerce_to_smt_sort(codepoint)
-                # (istitle covers title and upper)
-                if space.smt_fork(smt_is_title(smt_codepoint)):
-                    return False
-                if space.smt_fork(smt_is_lower(smt_codepoint)):
-                    found_one = True
-        return found_one
-
-    def isnumeric(self):
-        with NoTracing():
-            return self._chars_in_maskfn(smt_is_numeric)
-
-    def isprintable(self):
-        with NoTracing():
-            return self._chars_in_maskfn(smt_is_printable, ret_if_empty=True)
-
-    def isspace(self):
-        with NoTracing():
-            return self._chars_in_maskfn(smt_is_space)
-
-    def istitle(self):
-        with NoTracing():
-            space = context_statespace()
-        expect_upper = True
-        found_char = False
-        for char in self:
-            codepoint = ord(char)
-            with NoTracing():
-                smt_codepoint = SymbolicInt._coerce_to_smt_sort(codepoint)
-                if space.smt_fork(smt_is_title(smt_codepoint)):
-                    if not expect_upper:
-                        return False
-                    expect_upper = False
-                    found_char = True
-                elif space.smt_fork(smt_is_lower(smt_codepoint)):
-                    if expect_upper:
-                        return False
-                else:  # (uncased)
-                    expect_upper = True
-        return found_char
-
-    def isupper(self):
-        with NoTracing():
-            space = context_statespace()
-        if self.__len__() == 0:
-            return False
-        found_one = False
-        for char in self:
-            codepoint = ord(char)
-            with NoTracing():
-                smt_codepoint = SymbolicInt._coerce_to_smt_sort(codepoint)
-                if space.smt_fork(smt_is_upper(smt_codepoint)):
-                    found_one = True
-                elif space.smt_fork(
-                    smt.or_(smt_is_lower(smt_codepoint), smt_is_title(smt_codepoint))
-                ):
-                    return False
-        return found_one
-
-    def join(self, itr):
-        return _join(self, itr, self_type=str, item_type=str)
-
-    def lower(self):
-        return "".join([self._lower_at(idx) for idx in range(len(self))])
-
-    def _lower_at(self, idx: int):
-        """Lowercase the character at `idx`, as a part of lowercasing this string."""
-        char = self[idx]
-        codepoint = ord(char)
-        with NoTracing():
-            space = context_statespace()
-            smt_codepoint = SymbolicInt._coerce_to_smt_sort(codepoint)
-            if not space.smt_fork(smt_lower_changes(smt_codepoint)):
-                return char
-            if space.smt_fork(smt.eq(smt_codepoint, smt.int_val(0x3A3))):
-                with ResumedTracing():
-                    lower_sigma = 0x3C3 - self._is_final_sigma_at(idx)
-                return LazyIntSymbolicStr([lower_sigma])
-            smt_1st = smt_lower_1st(smt_codepoint)
-            if not space.smt_fork(smt_lower_has_2nd(smt_codepoint)):
-                return LazyIntSymbolicStr([SymbolicInt(smt_1st)])
-            smt_2nd = smt_lower_2nd(smt_codepoint)
-            return LazyIntSymbolicStr([SymbolicInt(smt_1st), SymbolicInt(smt_2nd)])
-
-    def _is_final_sigma_at(self, idx: int) -> bool:
-        """
-        Whether the capital sigma at `idx` is at the end of a word.
-
-        The result is symbolic rather than a branch.
-        """
-        cased_before = False
-        for before in range(idx):
-            ignorable = self._char_at_matches(before, smt_is_case_ignorable)
-            cased = self._char_at_matches(before, smt_is_cased)
-            cased_before = (ignorable & cased_before) | (smt_not(ignorable) & cased)
-        cased_after = False
-        all_ignorable_so_far = True
-        for after in range(idx + 1, len(self)):
-            ignorable = self._char_at_matches(after, smt_is_case_ignorable)
-            cased = self._char_at_matches(after, smt_is_cased)
-            cased_after = cased_after | (
-                all_ignorable_so_far & smt_not(ignorable) & cased
-            )
-            all_ignorable_so_far = all_ignorable_so_far & ignorable
-        return cased_before & smt_not(cased_after)
-
-    def _char_at_matches(self, idx: int, maskfn: SmtFn) -> bool:
-        codepoint = ord(self[idx])
-        with NoTracing():
-            smt_codepoint = SymbolicInt._coerce_to_smt_sort(codepoint)
-            return SymbolicBool(maskfn(smt_codepoint))  # type: ignore
-
-    def lstrip(self, chars=None):
-        if chars is None:
-
-            def filter(ch):
-                return ch.isspace()
-
-        elif isinstance(chars, str):
-
-            def filter(ch):
-                return ch in chars
-
-        else:
-            raise TypeError
-        for idx, ch in enumerate(self):
-            if not filter(ch):
-                return self[idx:]
-        return ""
-
-    def rstrip(self, chars=None):
-        if chars is None:
-
-            def filter(ch):
-                return ch.isspace()
-
-        elif isinstance(chars, str):
-
-            def filter(ch):
-                return ch in chars
-
-        else:
-            raise TypeError
-        end = self.__len__()
-        while end > 0 and filter(self[end - 1]):
-            end -= 1
-        return self[:end]
-
-    def strip(self, chars=None):
-        return self.lstrip(chars).rstrip(chars)
-
-    def swapcase(self):
-        with NoTracing():
-            space = context_statespace()
-        ret = ""
-        for idx, char in enumerate(self):
-            codepoint = ord(char)
-            with NoTracing():
-                smt_codepoint = SymbolicInt._coerce_to_smt_sort(codepoint)
-                is_lower = space.smt_fork(smt_is_lower(smt_codepoint))
-                is_upper = not is_lower and space.smt_fork(smt_is_upper(smt_codepoint))
-            if is_lower:
-                ret += char.upper()
-            elif is_upper:
-                ret += self._lower_at(idx)
-            else:
-                ret += char
-        return ret
-
-    def _title_one_char(self, smt_codepoint: smt.ExprRef):
-        space = context_statespace()
-        smt_1st = smt_title_1st(smt_codepoint)
-        if not space.smt_fork(smt_title_has_2nd(smt_codepoint)):
-            return LazyIntSymbolicStr([SymbolicInt(smt_1st)])
-        smt_2nd = smt_title_2nd(smt_codepoint)
-        if not space.smt_fork(smt_title_has_3rd(smt_codepoint)):
-            return LazyIntSymbolicStr([SymbolicInt(smt_1st), SymbolicInt(smt_2nd)])
-        smt_3rd = smt_title_3rd(smt_codepoint)
-        return LazyIntSymbolicStr(
-            [SymbolicInt(smt_1st), SymbolicInt(smt_2nd), SymbolicInt(smt_3rd)]
-        )
-
-    def title(self):
-        with NoTracing():
-            space = context_statespace()
-            do_upper = True
-            ret = ""
-        for idx, ch in enumerate(self):
-            codepoint = ord(ch)
-            with NoTracing():
-                smt_codepoint = SymbolicInt._coerce_to_smt_sort(codepoint)
-                if not space.smt_fork(smt_is_cased(smt_codepoint)):
-                    ret += ch
-                    do_upper = True
-                    continue
-                if not do_upper:
-                    with ResumedTracing():
-                        ret += self._lower_at(idx)
-                    continue
-                # Title case this one
-                if space.smt_fork(smt_title_changes(smt_codepoint)):
-                    ret += self._title_one_char(smt_codepoint)
-                else:
-                    # Already title cased
-                    ret += ch
-                do_upper = False
-        return ret
-
-    def translate(self, table: Mapping[int, Union[int, str, None]]) -> str:
-        retparts: List[str] = []
-        for ch in self:
-            try:
-                target = table[ord(ch)]
-            except (KeyError, IndexError):
-                retparts.append(ch)
-                continue
-            if isinstance(target, int):
-                retparts.append(chr(target))
-            elif isinstance(target, str):
-                retparts.append(target)
-            elif target is not None:
-                raise TypeError
-        return "".join(retparts)
-
-    def upper(self):
-        if len(self) != 1:
-            return "".join([ch.upper() for ch in self])
-        char = self[0]
-        codepoint = ord(char)
-        with NoTracing():
-            space = context_statespace()
-            smt_codepoint = SymbolicInt._coerce_to_smt_sort(codepoint)
-            if not space.smt_fork(smt_upper_changes(smt_codepoint)):
-                return char
-            smt_1st = smt_upper_1st(smt_codepoint)
-            if not space.smt_fork(smt_upper_has_2nd(smt_codepoint)):
-                return LazyIntSymbolicStr([SymbolicInt(smt_1st)])
-            smt_2nd = smt_upper_2nd(smt_codepoint)
-            if not space.smt_fork(smt_upper_has_3rd(smt_codepoint)):
-                return LazyIntSymbolicStr([SymbolicInt(smt_1st), SymbolicInt(smt_2nd)])
-            smt_3rd = smt_upper_3rd(smt_codepoint)
-            return LazyIntSymbolicStr(
-                [SymbolicInt(smt_1st), SymbolicInt(smt_2nd), SymbolicInt(smt_3rd)]
-            )
-
-
-class LazyIntSymbolicStr(AnySymbolicStr, CrossHairValue):
-    """
-    A symbolic string that lazily generates SymbolicInt-based characters as needed.
-
-    It is backed by a concrete list of (SymbolicInt) codepoints.
-    """
-
-    def __init__(
-        self, smtvar: Union[str, Sequence[Union[int, SymbolicInt]]], typ: Type = str
-    ):
-        assert typ == str
-        if isinstance(smtvar, str):
-            self._codepoints: Sequence[int] = SymbolicBoundedIntTuple(
-                [(0, maxunicode)], smtvar
-            )
-        elif isinstance(
-            smtvar,
-            (
-                SymbolicBoundedIntTuple,
-                SliceView,
-                SequenceConcatenation,
-                list,  # TODO: are we sharing mutable state here?
-                tuple,
-            ),
-        ):
-            self._codepoints = smtvar
-        elif isinstance(smtvar, SymbolicList):
-            self._codepoints = smtvar.inner  # use the (immutable) contents
-        else:
-            raise CrossHairInternal(
-                f"Unexpected LazyIntSymbolicStr initializer of type {type(smtvar)}"
-            )
-
-    def __ch_realize__(self) -> object:
-        codepoints = deep_realize(self._codepoints)
-        return "".join(map(chr, codepoints))
-
-    @classmethod
-    def _ch_create_from_literal(cls, val: object) -> Optional[CrossHairValue]:
-        if isinstance(val, str):
-            return LazyIntSymbolicStr(list(map(ord, val)))
-        return None
-
-    def _smt_for_python_eq(self, other_value: Any) -> Optional[smt.ExprRef]:
-        """See :func:`~crosshair.core.smt_for_python_eq`"""
-        if isinstance(other_value, str):
-            return smt_for_python_eq(self._codepoints, list(map(ord, other_value)))
-        return None
-
-    def __hash__(self):
-        return hash(self.__str__())
-
-    def __len__(self):
-        return self._codepoints.__len__()
-
-    def __contains__(self, other):
-        if len(other) == 0:
-            return True
-        _, match, _ = self.partition(other)
-        return match != ""
-
-    def __eq__(self, other):
-        with NoTracing():
-            mypoints = self._codepoints
-            if isinstance(other, LazyIntSymbolicStr):
-                otherpoints = other._codepoints
-            elif isinstance(other, str):
-                otherpoints = [ord(ch) for ch in other]
-            else:
-                return NotImplemented
-            if isinstance(mypoints, (list, tuple)) and isinstance(
-                otherpoints, (list, tuple)
-            ):
-                if len(mypoints) != len(otherpoints):
-                    return False
-                with ResumedTracing():
-                    return all(map(ops.eq, mypoints, otherpoints))
-            with ResumedTracing():
-                return mypoints == otherpoints
-
-    def __getitem__(self, i):
-        with NoTracing():
-            if not isinstance(i, (Integral, slice)):
-                raise TypeError(type(i))
-            # This could/should? be symbolic by naming all the possibilities.
-            # Note the slice case still must realize the return length.
-            # Especially because we no longer explore realization trees except
-            # as a last resort.
-            i = deep_realize(i)
-            with ResumedTracing():
-                newcontents = self._codepoints[i]
-            if not isinstance(i, slice):
-                newcontents = [newcontents]
-            return LazyIntSymbolicStr(newcontents)
-
-    # # TODO: let's try overriding __iter__ too for performance:
-    # def __iter__(self):
-    #     for ch in self._codepoints:
-    #         with NoTracing():
-    #             ret = LazyIntSymbolicStr([ch])
-    #         yield ret
-
-    @classmethod
-    def _force_into_codepoints(cls, other):
-        assert not is_tracing()
-        other = typeable_value(other)
-        if isinstance(other, LazyIntSymbolicStr):
-            return other._codepoints
-        elif isinstance(other, str):
-            return list(map(ord, other))
-        elif isinstance(other, AnySymbolicStr):
-            with ResumedTracing():
-                return list(map(ord, other))
-        else:
-            raise TypeError
-
-    def __add__(self, other):
-        with NoTracing():
-            newpoints = LazyIntSymbolicStr._force_into_codepoints(other)
-            return LazyIntSymbolicStr(self._codepoints + newpoints)
-
-    def __radd__(self, other):
-        with NoTracing():
-            newpoints = LazyIntSymbolicStr._force_into_codepoints(other)
-            return LazyIntSymbolicStr(newpoints + self._codepoints)
-
-    def __mul__(self, other):
-        if isinstance(other, Integral):
-            ret = ""
-            while other > 0:
-                ret += self
-                other -= 1
-            return ret
-        return NotImplemented
-
-    __rmul__ = __mul__
-
-    # Hooks for the shared symbolic algorithms in AbcString (find/partition/...):
-    @property
-    def _ch_codepoints(self):
-        return self._codepoints
-
-    def _ch_make(self, codepoints):
-        with NoTracing():
-            return LazyIntSymbolicStr(codepoints)
-
-    def _ch_operand_points(self, operand):
-        if not isinstance(operand, str):
-            raise TypeError
-        return [ord(ch) for ch in operand]
-
-    def _ch_is_space(self, point):
-        with NoTracing():
-            smt_point = SymbolicInt._coerce_to_smt_sort(point)
-            return context_statespace().smt_fork(smt_is_space(smt_point))
-
-    def _ch_is_line_break(self, point):
-        with NoTracing():
-            smt_point = SymbolicInt._coerce_to_smt_sort(point)
-            return context_statespace().smt_fork(smt_is_newline(smt_point))
-
-
 #
 # Symbolic-making helpers
 #
@@ -4198,7 +3526,7 @@ def make_raiser(exc, *a) -> Callable:
 #
 
 
-def fork_on_useful_attr_names(obj: object, name: AnySymbolicStr) -> None:
+def fork_on_useful_attr_names(obj: object, name: "AnySymbolicStr") -> None:
     # This function appears to do nothing at all! However, it exists to
     # force a symbolic string into useful candidate states.
     obj = realize(obj)
@@ -4269,15 +3597,6 @@ _bin = with_realized_args(bin)
 _callable = with_realized_args(callable)
 
 
-def _chr(i: int) -> Union[str, LazyIntSymbolicStr]:
-    if i < 0 or i > 0x10FFFF:
-        raise ValueError
-    with NoTracing():
-        if isinstance(i, SymbolicInt):
-            return LazyIntSymbolicStr([i])
-    return chr(realize(i))
-
-
 def _dict(arg=_MISSING, **kwargs) -> ShellMutableMap:
     if isinstance(arg, Mapping):
         newdict = ShellMutableMap(SimpleDict(list(arg.items())))
@@ -4323,7 +3642,7 @@ def _compile(*args, **kwargs):
         return compile(*deep_realize(args), **deep_realize(kwargs))
 
 
-def _format(obj: object, format_spec: str = "") -> Union[str, AnySymbolicStr]:
+def _format(obj: object, format_spec: str = "") -> Union[str, "AnySymbolicStr"]:
     with NoTracing():
         if isinstance(format_spec, AnySymbolicStr):
             format_spec = realize(format_spec)
@@ -4515,15 +3834,6 @@ def _map(fn, *iters, **kw):
     return map(lambda *a: fn(*a), *iters, **kw)
 
 
-def _ord(c: str) -> int:
-    if len(c) != 1:
-        raise TypeError
-    with NoTracing():
-        if isinstance(c, LazyIntSymbolicStr):
-            return c._codepoints[0]
-    return ord(realize(c))
-
-
 def _pow(base, exp, mod=None):
     # TODO: we should be able to loosen this up a little.
     # TODO: move this into the __pow__ definitions. (different smt vars will have different needs)
@@ -4640,22 +3950,6 @@ def _dict_get(self: dict, key, default=None):
     return dict.get(self, key, default)
 
 
-def _join(self: _T, itr: Sequence, self_type: Type[_T], item_type: Type) -> _T:
-    # An slow implementation of join for str/bytes, but describable in terms of
-    # concatenation, which we can do symbolically.
-    # Realizes the length of the argument but not the contents.
-    if not isinstance(self, self_type):
-        raise TypeError
-    result = self_type()
-    for idx, item in enumerate(itr):
-        if not isinstance(item, item_type):
-            raise TypeError
-        if idx > 0:
-            result = result + self  # type: ignore
-        result = result + item
-    return result
-
-
 def _frozenset_repr(self):
     if not isinstance(self, frozenset):
         raise TypeError
@@ -4697,106 +3991,6 @@ def _isdisjoint_without_hashing(self_type: Type[AbstractSet]) -> Callable:
     return isdisjoint
 
 
-def _str(*a) -> Union[str, AnySymbolicStr]:
-    with NoTracing():
-        if len(a) == 1:
-            (self,) = a
-            if isinstance(self, AnySymbolicStr):
-                return self
-            with ResumedTracing():
-                return invoke_dunder(self, "__str__")
-    return str(*a)
-
-
-def _sys_intern(string: str) -> str:
-    with NoTracing():
-        if isinstance(string, AnySymbolicStr):
-            # TODO: Revisit once IS_OP is intercepted for symbolic strings; this
-            # result is not identical to other interned strings of equal value.
-            return string
-    return sys.intern(string)
-
-
-def _str_join(self, itr) -> str:
-    return _join(self, itr, self_type=str, item_type=str)
-
-
-def _make_percent_format(typ: type) -> Callable:
-    """Make a ``typ.__mod__`` patch that realizes the formatting arguments."""
-
-    def percent_format(self, other):
-        # Almost nobody uses percent formatting anymore, so it's
-        # probably OK to realize here.
-        # TODO: However, collections.namedtuple still uses percent formatting to
-        # do reprs, so we should consider handling the special case when there
-        # are only "%r" substitutions.
-        if not isinstance(self, typ):
-            raise TypeError(
-                f"descriptor '__mod__' requires a '{typ.__name__}' object but "
-                f"received a '{name_of_type(type(self))}'"
-            )
-        return self.__mod__(deep_realize(other))
-
-    return percent_format
-
-
-def _str_format(self, /, *a, **kw) -> Union[AnySymbolicStr, str]:
-    # positional-only: str.format takes a "self" keyword field ("{self}".format(self=x))
-    template = realize(self)
-    return string.Formatter().format(template, *a, **kw)
-
-
-def _str_format_map(self, map) -> Union[AnySymbolicStr, str]:
-    template = realize(self)
-    return string.Formatter().vformat(template, (), map)
-
-
-def _str_startswith(self, substr, start=None, end=None) -> bool:
-    with NoTracing():
-        if isinstance(self, LazyIntSymbolicStr):
-            with ResumedTracing():
-                return self.startswith(substr, start, end)
-        elif not isinstance(self, str):
-            raise TypeError
-        # Handle native values with native implementation:
-        if type(substr) is str:
-            return self.startswith(substr, start, end)
-        if type(substr) is tuple:
-            if all(type(s) is str for s in substr):
-                return self.startswith(substr, start, end)
-        symbolic_self = LazyIntSymbolicStr([ord(c) for c in self])
-    return symbolic_self.startswith(substr, start, end)
-
-
-def _str_contains(
-    self: str, other: Union[str, AnySymbolicStr]
-) -> Union[bool, SymbolicBool]:
-    with NoTracing():
-        if not isinstance(self, str):
-            raise TypeError
-        if not isinstance(other, AnySymbolicStr):
-            return self.__contains__(other)
-        len_to_find = realize(other.__len__())
-        my_codepoints = [ord(c) for c in self]
-        num_options = len(self) + 1 - len_to_find
-        with ResumedTracing():
-            other_codepoints: List = [ord(c) for c in other]
-        other_codepoints = list(map(SymbolicInt._coerce_to_smt_sort, other_codepoints))
-        codepoint_options = [
-            my_codepoints[i : i + len_to_find] for i in range(num_options)
-        ]
-        conjunctions = (
-            smt.and_(
-                *(
-                    smt.eq(cp1, smt.int_val(cp2))
-                    for (cp1, cp2) in zip(other_codepoints, cps)
-                )
-            )
-            for cps in codepoint_options
-        )
-        return SymbolicBool(smt.or_(*conjunctions))
-
-
 def _tuple_repr(self):
     if not isinstance(self, tuple):
         raise TypeError
@@ -4830,7 +4024,6 @@ def make_registrations():
     # register_type(int, make_concrete_or_symbolic(SymbolicInt))
     register_type(int, make_concrete_or_symbolic(SymbolicBoundedInt))
     register_type(float, make_concrete_or_symbolic(make_float))
-    register_type(str, make_concrete_or_symbolic(LazyIntSymbolicStr))
     register_type(list, make_concrete_or_symbolic(SymbolicList))
     register_type(dict, make_dictionary)
     register_type(range, make_range)
@@ -4891,7 +4084,6 @@ def make_registrations():
     register_patch(ascii, _ascii)
     register_patch(bin, _bin)
     register_patch(callable, _callable)
-    register_patch(chr, _chr)
     register_patch(eval, _eval)
     register_patch(compile, _compile)
     register_patch(filter, _filter)
@@ -4903,7 +4095,6 @@ def make_registrations():
     register_patch(isinstance, _isinstance)
     register_patch(issubclass, _issubclass)
     register_patch(len, _len)
-    register_patch(ord, _ord)
     register_patch(map, _map)
     register_patch(pow, _pow)
     register_patch(print, _print)
@@ -4919,70 +4110,6 @@ def make_registrations():
     register_patch(int, _int)
     register_patch(range, _range)
     register_patch(set, _set)
-
-    # Patches on str
-    # Note that we even patch methods with no arguments like str.isspace() - this
-    # handles (unlikely) situations like str.isspace(<symbolic string>).
-    names_to_str_patch = [
-        "capitalize",
-        "casefold",
-        "center",
-        "count",
-        "endswith",
-        "expandtabs",
-        "find",
-        # TODO patch str.format str.format_map?
-        "index",
-        "isalnum",
-        "isalpha",
-        "isascii",
-        "isdecimal",
-        "isdigit",
-        "isidentifier",
-        "islower",
-        "isnumeric",
-        "isprintable",
-        "isspace",
-        "istitle",
-        "isupper",
-        # TODO patch str.join?
-        "ljust",
-        "lower",
-        "lstrip",
-        "partition",
-        "replace",
-        "rfind",
-        "rindex",
-        "rjust",
-        "rpartition",
-        "rstrip",
-        "splitlines",
-        # TODO: patch startswith?
-        "strip",
-        "swapcase",
-        "title",
-        "translate",
-        "upper",
-        "zfill",
-        "removeprefix",
-        "removesuffix",
-    ]
-    for name in names_to_str_patch:
-        assert hasattr(str, name), f"'{name}' not on str"
-        orig_impl = getattr(str, name)
-        register_patch(orig_impl, with_symbolic_self(LazyIntSymbolicStr, orig_impl))
-
-    register_patch(str, _str)
-    register_patch(sys.intern, _sys_intern)
-    register_patch(str.encode, with_realized_args(str.encode))
-    register_patch(str.format, _str_format)
-    register_patch(str.format_map, _str_format_map)
-    register_patch(str.startswith, _str_startswith)
-    register_patch(str.__contains__, _str_contains)
-    register_patch(str.join, _str_join)
-    register_patch(str.maketrans, with_realized_args(str.maketrans, deep=True))
-    register_patch(str.__repr__, with_symbolic_self(LazyIntSymbolicStr, str.__repr__))
-    register_patch(str.__mod__, _make_percent_format(str))
 
     # Patches on list
     register_patch(list.__len__, with_checked_self(list, "__len__"))
@@ -5046,11 +4173,13 @@ def make_registrations():
 
     setup_binops()
 
+    strings.make_registrations()
     byteslike.make_registrations()
     objects.make_registrations()
 
 
 # Submodules import from this module, so they are imported last.
-from crosshair.libimpl.builtinslib import byteslike, objects
+from crosshair.libimpl.builtinslib import byteslike, objects, strings
 from crosshair.libimpl.builtinslib.byteslike import SymbolicBytes
 from crosshair.libimpl.builtinslib.objects import SymbolicObject, SymbolicType
+from crosshair.libimpl.builtinslib.strings import AnySymbolicStr, LazyIntSymbolicStr

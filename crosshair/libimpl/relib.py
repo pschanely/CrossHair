@@ -32,8 +32,10 @@ from crosshair.core import (
     register_type,
     with_realized_args,
 )
-from crosshair.libimpl.builtinslib import AnySymbolicStr, SymbolicInt, split_parts_lazy
+from crosshair.libimpl.builtinslib import SymbolicInt
 from crosshair.libimpl.builtinslib.byteslike import BytesLike
+from crosshair.libimpl.builtinslib.strings import AnySymbolicStr
+from crosshair.libimpl.builtinslib.text import split_parts_lazy
 from crosshair.statespace import IgnoreAttempt, context_statespace
 from crosshair.tracers import NoTracing, ResumedTracing, is_tracing
 from crosshair.unicode_categories import CharMask, get_char_set, get_unicode_categories
@@ -487,7 +489,7 @@ def _internal_match_patterns(
 
     >>> import sre_parse
     >>> from crosshair.core_and_libs import standalone_statespace, NoTracing
-    >>> from crosshair.libimpl.builtinslib import LazyIntSymbolicStr
+    >>> from crosshair.libimpl.builtinslib.strings import LazyIntSymbolicStr
     >>> with standalone_statespace, NoTracing():
     ...     string = LazyIntSymbolicStr(list(map(ord, 'aabb')))
     ...     _internal_match_patterns(sre_parse.parse('a+'), 0, string, 0, {}).span()

@@ -5,8 +5,9 @@ import pytest
 
 from crosshair.core import deep_realize, proxy_for_type
 from crosshair.core_and_libs import ResumedTracing, standalone_statespace
-from crosshair.libimpl.builtinslib import LazyIntSymbolicStr, SymbolicInt
+from crosshair.libimpl.builtinslib import SymbolicInt
 from crosshair.libimpl.builtinslib.byteslike import SymbolicBytes
+from crosshair.libimpl.builtinslib.strings import LazyIntSymbolicStr
 from crosshair.options import AnalysisOptionSet
 from crosshair.statespace import POST_FAIL, MessageType
 from crosshair.test_util import check_states
