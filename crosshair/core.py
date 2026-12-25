@@ -1674,7 +1674,6 @@ class Exploration(Generic[_T]):
         per_path_timeout = self.options.get_per_path_timeout()
         space = StateSpace(
             execution_deadline=process_time() + per_path_timeout,
-            model_check_timeout=per_path_timeout / 2,
             search_root=RootNode(),
         )
         with (
@@ -1709,7 +1708,6 @@ class Exploration(Generic[_T]):
                     per_path_timeout = options.get_per_path_timeout()
                     space = StateSpace(
                         execution_deadline=itr_start + per_path_timeout,
-                        model_check_timeout=per_path_timeout / 2,
                         search_root=search_root,
                     )
                     replay_args: Optional[BoundArguments] = None

@@ -32,7 +32,7 @@ def _realize_with_preference(preference_for, setup=lambda space, x: None):
     oracle = ConstrainedOracle(PreferNegativeOracle())
     root = RootNode()
     root.pathing_oracle = oracle
-    space = StateSpace(time.monotonic() + 1000, float("+inf"), root)
+    space = StateSpace(time.monotonic() + 1000, root)
     with Patched(), StateSpaceContext(space), COMPOSITE_TRACER, NoTracing():
         setup(space, x)
         oracle.prefer(preference_for(x))
@@ -81,7 +81,7 @@ def test_constrained_oracle_realization_discards_contradicted_preferences():
     oracle = ConstrainedOracle(PreferNegativeOracle())
     root = RootNode()
     root.pathing_oracle = oracle
-    space = StateSpace(time.monotonic() + 1000, float("+inf"), root)
+    space = StateSpace(time.monotonic() + 1000, root)
     with Patched(), StateSpaceContext(space), COMPOSITE_TRACER, NoTracing():
         space.add(x < 10)
         oracle.prefer(x == 4242)
