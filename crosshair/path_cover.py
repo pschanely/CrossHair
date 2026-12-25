@@ -24,6 +24,7 @@ from crosshair.tracers import (
 )
 from crosshair.util import (
     ReferencedIdentifier,
+    callable_identifier,
     ch_stack,
     debug,
     format_boundargs,
@@ -164,6 +165,9 @@ def import_statements_for_references(references: Set[ReferencedIdentifier]) -> S
     for ref in references:
         if ref.modulename == "builtins":
             continue
+        if ref.modulename == "":
+            imports.add(f"import {ref.qualname}")
+            continue
         if "." in ref.qualname:
             class_name, _ = ref.qualname.split(".", 1)
             imports.add(f"from {ref.modulename} import {class_name}")
@@ -189,12 +193,15 @@ def output_pytest_paths(
             lines.append(f"    assert {exec_fn} == {path.result}")
         else:
             imports.add("import pytest")
-            if path.exc_message is not None:
-                lines.append(
-                    f"    with pytest.raises({name_of_type(path.exc)}, match={repr(re.escape(path.exc_message))}):"
-                )
+            exc_identifier = callable_identifier(path.exc)
+            if "<locals>" in exc_identifier.qualname:
+                raises_args = name_of_type(path.exc)
             else:
-                lines.append(f"    with pytest.raises({name_of_type(path.exc)}):")
+                references.add(exc_identifier)
+                raises_args = exc_identifier.qualname
+            if path.exc_message is not None:
+                raises_args += f", match={repr(re.escape(path.exc_message))}"
+            lines.append(f"    with pytest.raises({raises_args}):")
             lines.append(f"        {exec_fn}")
         lines.append("")
         references |= path.references
