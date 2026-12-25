@@ -18,12 +18,8 @@ from crosshair.core import (
     with_realized_args,
     with_symbolic_self,
 )
-from crosshair.libimpl.builtinslib import (
-    _MISSING,
-    _ORD_OF_ZERO,
-    SymbolicIntable,
-    _Missing,
-)
+from crosshair.libimpl.builtinslib import _ORD_OF_ZERO, SymbolicIntable, _Missing
+from crosshair.libimpl.builtinslib.mappings import _MISSING
 from crosshair.libimpl.builtinslib.sequences import (
     ShellMutableSequence,
     ShellSequence,

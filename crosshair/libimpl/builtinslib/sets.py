@@ -1,393 +1,55 @@
 import collections.abc
 import copy
+import functools
 import itertools
 import operator
-import sys
-from abc import abstractmethod
-from types import MappingProxyType
 from typing import (
+    AbstractSet,
     Any,
     Callable,
+    FrozenSet,
     Iterable,
-    Mapping,
-    MutableMapping,
-    MutableSequence,
     Optional,
     Set,
+    Type,
     Union,
 )
 
 from crosshair import smt
-from crosshair.core import deep_realize, realize, smt_for_python_eq
+from crosshair.core import (
+    SymbolicFactory,
+    deep_realize,
+    python_type,
+    realize,
+    register_patch,
+    register_type,
+    smt_for_python_eq,
+    with_checked_self,
+)
+from crosshair.libimpl.builtinslib import (
+    _SMT_INT_ZERO,
+    ArraySplit,
+    ArraySplits,
+    SymbolicBool,
+    SymbolicDictOrSet,
+    make_concrete_or_symbolic,
+    origin_of,
+    smt_eq_agrees_with_python_eq,
+    smt_to_ch_value,
+    symbolic_python_eq,
+)
+from crosshair.libimpl.builtinslib.mappings import _MISSING
+from crosshair.statespace import HeapRef, context_statespace, prefer_true
 from crosshair.tracers import NoTracing, ResumedTracing, tracing_iter
 from crosshair.util import (
     CrossHairInternal,
     CrossHairValue,
-    EmulatesTypeAttributes,
+    IgnoreAttempt,
     assert_tracing,
     is_hashable,
     is_iterable,
     name_of_type,
 )
-
-
-class DictViewBase(EmulatesTypeAttributes):
-    """Shared behavior for views over a mapping that emulate the native dict views."""
-
-    _mapping: Mapping
-
-    @abstractmethod
-    def _native_view(self, native_dict: dict) -> Any:
-        """The native view of ``native_dict`` that this view emulates."""
-
-    def __ch_pytype__(self):
-        return type(self._native_view({}))
-
-    def __ch_realize__(self):
-        return self._native_view(realize(self._mapping))
-
-    def __ch_deep_realize__(self, memo):
-        return self._native_view(deep_realize(self._mapping, memo))
-
-    def __reversed__(self):
-        return reversed(list(self))
-
-    def __repr__(self):
-        return f"{self.__class__.__name__}({list(self)!r})"
-
-    if sys.version_info >= (3, 10):
-
-        @property
-        def mapping(self) -> MappingProxyType:
-            return MappingProxyType(self._mapping)
-
-
-class dict_values(DictViewBase, collections.abc.ValuesView):
-    def _native_view(self, native_dict: dict) -> Any:
-        return native_dict.values()
-
-
-class dict_keys(DictViewBase, collections.abc.KeysView):
-    def _native_view(self, native_dict: dict) -> Any:
-        return native_dict.keys()
-
-
-class dict_items(DictViewBase, collections.abc.ItemsView):
-    def _native_view(self, native_dict: dict) -> Any:
-        return native_dict.items()
-
-    def __contains__(self, item):
-        if not isinstance(item, tuple) or len(item) != 2:
-            return False
-        key, value = item
-        try:
-            found = self._mapping[key]
-        except KeyError:
-            return False
-        return found is value or found == value
-
-
-class MapBase(collections.abc.MutableMapping, EmulatesTypeAttributes):
-    def __eq__(self, other):
-        # Make our own __eq__ because the one in abc will hash all of our keys.
-        if not isinstance(other, collections.abc.Mapping):
-            return NotImplemented
-        if len(self) != len(other):
-            return False
-        for k, self_value in self.items():
-            found = False
-            # We do a slow nested loop search because we don't want to hash the key.
-            for other_key, other_value in other.items():
-                if other_key != k:
-                    continue
-                if self_value == other_value:
-                    found = True
-                    break
-                else:
-                    return False
-            if not found:
-                return False
-        return True
-
-    @abstractmethod
-    def copy(self):
-        # MapBase is an ABC (via MutableMapping), so a concrete subclass that
-        # forgets to override copy() fails to instantiate. Reaching this body
-        # means that enforcement was bypassed, which is a CrossHair bug.
-        raise CrossHairInternal("abstract MapBase.copy() reached")
-
-    def __ch_pytype__(self):
-        return dict
-
-    def __ch_realize__(self):
-        memo = {}
-        return {deep_realize(k, memo): v for k, v in tracing_iter(self.items())}
-
-    def __ch_deep_realize__(self, memo):
-        return {
-            deep_realize(k, memo): deep_realize(v, memo)
-            for k, v in tracing_iter(self.items())
-        }
-
-    def __repr__(self):
-        contents = ", ".join(f"{repr(k)}: {repr(v)}" for (k, v) in self.items())
-        return "{" + contents + "}"
-
-    def __or__(self, other: object) -> Mapping:
-        if not isinstance(other, dict):
-            return NotImplemented
-        union_map = self.copy()
-        union_map.update(other)
-        return union_map
-
-    def __ror__(self, other: object) -> Mapping:
-        if not isinstance(other, dict):
-            return NotImplemented
-        union_map = ShellMutableMap(SimpleDict(list(other.items())))
-        union_map.update(self)
-        return union_map
-
-    def __ior__(self, other: object) -> "MapBase":
-        self.update(other)  # type: ignore
-        return self
-
-    def values(self):
-        return dict_values(self)
-
-    def keys(self):
-        return dict_keys(self)
-
-    def items(self):
-        return dict_items(self)
-
-
-_MISSING = object()
-
-
-class SimpleDict(MapBase):
-    """
-    A pure Python implementation of a dictionary.
-    Intentionally does no hashing (linear searches).
-
-    #inv: set(self.keys()) == set(dict(self.items()).keys())
-
-    >>> d = SimpleDict([(1, 'one'), (2, 'two')])
-    >>> d
-    {1: 'one', 2: 'two'}
-    >>> d[3] = 'three'
-    >>> len(d)
-    3
-    >>> d[2] = 'cat'
-    >>> d[2]
-    'cat'
-    >>> del d[1]
-    >>> list(d.keys())
-    [2, 3]
-    """
-
-    contents_: MutableSequence
-
-    def __init__(self, contents: MutableSequence):
-        """
-        Initialize with (key, value) pairs.
-
-        ``contents`` is assumed to not have duplicate keys.
-        """
-        self.contents_ = contents
-
-    def _index_of(self, key) -> Optional[int]:
-        if not is_hashable(key):
-            raise TypeError("unhashable type")
-        for i, (k, _) in enumerate(self.contents_):
-            # The identity check is required to implement the semantics of NaN keys.
-            if k is key or k == key:
-                return i
-        return None
-
-    def __getitem__(self, key, default=_MISSING):
-        idx = self._index_of(key)
-        if idx is not None:
-            return self.contents_[idx][1]
-        if default is _MISSING:
-            raise KeyError
-        return default
-
-    def __setitem__(self, key, value):
-        idx = self._index_of(key)
-        if idx is None:
-            self.contents_.append((key, value))
-        else:
-            self.contents_[idx] = (self.contents_[idx][0], value)
-
-    def __delitem__(self, key):
-        idx = self._index_of(key)
-        if idx is None:
-            raise KeyError
-        del self.contents_[idx]
-
-    def __iter__(self):
-        return (k for (k, v) in self.contents_)
-
-    def __reversed__(self):
-        return (k for (k, v) in reversed(self.contents_))
-
-    def __bool__(self):
-        return (len(self.contents_) > 0).__bool__()
-
-    def __len__(self):
-        return self.contents_.__len__()
-
-    def popitem(self):
-        if not self.contents_:
-            raise KeyError
-        k, v = self.contents_.pop()
-        return (k, v)
-
-    def copy(self):
-        return SimpleDict(self.contents_[:])
-
-
-_DELETED = object()
-_NOT_FOUND = object()
-
-
-class ShellMutableMap(MapBase, collections.abc.MutableMapping):
-    """
-    A mutable mapping layered over an immutable (and possibly symbolic) one.
-
-    Keys of ``_inner`` keep their position; ``_patches`` maps them to a
-    replacement value or ``_DELETED``. ``_appended`` holds keys that iterate
-    after the ``_inner`` keys: new keys, and ``_inner`` keys that were deleted
-    and then re-added.
-    """
-
-    def __init__(self, inner: Mapping):
-        self._inner = inner
-        self._patches: MutableMapping = SimpleDict([])
-        self._appended: MutableMapping = SimpleDict([])
-        self._len = inner.__len__()
-
-    def _is_unmodified(self) -> bool:
-        return not self._patches and not self._appended
-
-    def _deleted_keys(self) -> list:
-        return [k for k, v in self._patches.items() if v is _DELETED]
-
-    def _smt_for_python_eq(self, other_value: Any) -> Optional[smt.ExprRef]:
-        """See :func:`~crosshair.core.smt_for_python_eq`"""
-        if self._is_unmodified():
-            return smt_for_python_eq(self._inner, other_value)
-        return None
-
-    def __getitem__(self, key):
-        ret = self._appended.get(key, _NOT_FOUND)
-        if ret is not _NOT_FOUND:
-            return ret
-        ret = self._patches.get(key, _NOT_FOUND)
-        if ret is _DELETED:
-            raise KeyError
-        elif ret is _NOT_FOUND:
-            return self._inner.__getitem__(key)
-        else:
-            return ret
-
-    def __reversed__(self):
-        return self._reversed()
-
-    def _reversed(self):
-        yield from reversed(self._appended)
-        deleted = self._deleted_keys()  # check against list to avoid hash
-        for k in reversed(self._inner):
-            if k not in deleted:
-                yield k
-
-    def __iter__(self):
-        deleted = self._deleted_keys()  # check against list to avoid hash
-        for k in self._inner:
-            if k not in deleted:
-                yield k
-        yield from self._appended
-
-    def __eq__(self, other):
-        if self._is_unmodified():
-            with NoTracing():
-                if isinstance(other, ShellMutableMap) and other._is_unmodified():
-                    other = other._inner
-            return self._inner.__eq__(other)
-        if not isinstance(other, collections.abc.Mapping):
-            return False
-        if len(self) != len(other):
-            return False
-        for k, v in other.items():
-            if k not in self or self[k] != v:
-                return False
-        return True
-
-    def __bool__(self):
-        return bool(self._len > 0)
-
-    def __len__(self):
-        return self._len
-
-    def __setitem__(self, key, val):
-        appended = self._appended
-        if key in appended:
-            appended[key] = val
-            return
-        patch = self._patches.get(key, _NOT_FOUND)
-        if patch is _NOT_FOUND:
-            if key in self._inner:
-                self._patches[key] = val
-                return
-        elif patch is not _DELETED:
-            self._patches[key] = val
-            return
-        appended[key] = val
-        self._len += 1
-
-    def __delitem__(self, key):
-        appended = self._appended
-        if key in appended:
-            del appended[key]
-        else:
-            patch = self._patches.get(key, _NOT_FOUND)
-            if patch is _DELETED:
-                raise KeyError
-            if patch is _NOT_FOUND and key not in self._inner:
-                raise KeyError
-            self._patches[key] = _DELETED
-        self._len -= 1
-
-    def pop(self, key, default=_MISSING):
-        # CPython checks the empty case before attempting to hash the key.
-        # So this must happen before the hash-ability check:
-        if self._len > 0:
-            try:
-                value = self[key]
-            except KeyError:
-                pass
-            else:
-                del self[key]
-                return value
-        # Not found:
-        if default is _MISSING:
-            raise KeyError(key)
-        return default
-
-    def popitem(self):
-        for key in self._reversed():
-            val = self.__getitem__(key)
-            self.__delitem__(key)
-            return (key, val)
-        raise KeyError
-
-    def copy(self):
-        m = ShellMutableMap(self._inner)
-        m._patches = self._patches.copy()
-        m._appended = self._appended.copy()
-        m._len = self._len
-        return m
-
 
 AbcSet = collections.abc.Set
 AbcMutableSet = collections.abc.MutableSet
@@ -816,3 +478,307 @@ class ShellMutableSet(SetBase, AbcMutableSet):
                 lambda x, y: x and not y, self._inner, _force_arg_to_set(x)
             )
             return self
+
+
+class SymbolicFrozenSet(SymbolicDictOrSet, FrozenSetBase):
+    def __init__(self, smtvar: Union[str, smt.ExprRef], typ: Type):
+        if origin_of(typ) != frozenset:
+            raise CrossHairInternal
+        SymbolicDictOrSet.__init__(self, smtvar, typ)
+        self.empty = smt.const_array(self.smt_key_sort, smt.false)
+        space = context_statespace()
+        space.add(
+            smt.eq(smt.eq(self._arr(), self.empty), smt.eq(self._len(), _SMT_INT_ZERO))
+        )
+        space.defer_assumption("symbolic set is consistent", self._is_consistent)
+
+    @assert_tracing(True)
+    def _is_consistent(self) -> SymbolicBool:
+        """
+        Checks whether the set size is consistent with the SMT array size
+
+        Realizes the size. (but not the values)
+        """
+        my_len = len(self)
+        with NoTracing():
+            target_len = 0
+            space = context_statespace()
+            comparison_smt_array = self.empty
+            items = []
+            while True:
+                with ResumedTracing():
+                    if target_len == my_len:
+                        break
+                item = smt.const(f"set_{target_len}_{space.uniq()}", self.smt_key_sort)
+                items.append(item)
+                comparison_smt_array = smt.store(comparison_smt_array, item, smt.true)
+                target_len += 1
+            if len(items) >= 2:
+                space.add(smt.distinct(*items))
+            return SymbolicBool(smt.eq(comparison_smt_array, self._arr()))
+
+    def __ch_is_deeply_immutable__(self) -> bool:
+        return True
+
+    def __ch_realize__(self):
+        return python_type(self)(map(realize, self))
+
+    def _smt_for_python_eq(self, other_value: Any) -> Optional[smt.ExprRef]:
+        """See :func:`~crosshair.core.smt_for_python_eq`"""
+        ch_key_type = self.ch_key_type
+        if ch_key_type is None or not smt_eq_agrees_with_python_eq(ch_key_type):
+            return None
+        if isinstance(other_value, SymbolicFrozenSet):
+            if other_value.ch_key_type is not ch_key_type:
+                return None
+            (self_arr, self_len), (other_arr, other_len) = self.var, other_value.var
+            return smt.and_(smt.eq(self_len, other_len), smt.eq(self_arr, other_arr))
+        if type(other_value) not in (set, frozenset):
+            return None
+        otherlen = len(other_value)
+        comparison_smt_array = self.empty
+        for other_item in other_value:
+            other_item_smt = ch_key_type._coerce_to_smt_sort(other_item)
+            if other_item_smt is None:
+                return None
+            comparison_smt_array = smt.store(
+                comparison_smt_array, other_item_smt, smt.true
+            )
+        return smt.and_(
+            smt.eq(self._len(), smt.int_val(otherlen)),
+            smt.eq(comparison_smt_array, self._arr()),
+        )
+
+    def __repr__(self):
+        if self:
+            return "frozenset({" + ", ".join(map(repr, self)) + "})"
+        else:
+            return "frozenset()"
+
+    def __hash__(self):
+        return deep_realize(self).__hash__()
+
+    def __eq__(self, other):
+        with NoTracing():
+            symbolic_eq = symbolic_python_eq(self, other)
+        if symbolic_eq is not None:
+            return symbolic_eq
+        if not isinstance(
+            other, (set, frozenset, SymbolicFrozenSet, collections.abc.Set)
+        ):
+            return False
+        # Manually check equality. Drive size from the (likely) concrete value 'other':
+        if len(self) != len(other):
+            return False
+        # Then iterate on self (iteration will create a lot of good symbolic constraints):
+        for item in self:
+            # We iterate over other instead of just checking "if item in other:" because we
+            # don't want to hash our symbolic item, which would materialize it.
+            found = False
+            for oitem in other:
+                if item == oitem:
+                    found = True
+                    break
+            if not found:
+                return False
+        return True
+
+    def __init_var__(self, typ, varname):
+        assert typ == self.python_type
+        space = context_statespace()
+        return (
+            smt.const(
+                varname + "_map" + space.uniq(),
+                smt.array_sort(self.smt_key_sort, smt.bool_sort),
+            ),
+            smt.const(varname + "_len" + space.uniq(), smt.int_sort),
+        )
+
+    def __contains__(self, key):
+        with NoTracing():
+            if getattr(key, "__hash__", None) is None:
+                raise TypeError("unhashable type")
+            if self.ch_key_type:
+                k = self.ch_key_type._coerce_to_smt_sort(key)
+            else:
+                k = None
+            if k is not None:
+                present = smt.select(self._arr(), k)
+                return SymbolicBool(present)
+        # Fall back to standard equality and iteration
+        for self_item in self:
+            if self_item == key:
+                return True
+        return False
+
+    def __iter__(self):
+        with NoTracing():
+            arr_var, len_var = self.var
+            space = context_statespace()
+            splits = space.extra(ArraySplits)
+            idx = 0
+            key_sort = self.smt_key_sort
+            arr_sort = smt.array_sort(key_sort, smt.bool_sort)
+            keys_on_heap = key_sort == HeapRef
+            already_yielded = []
+            while True:
+                split = splits.get(arr_var)
+                if split is None:
+                    if not SymbolicBool(smt.gt(len_var, smt.int_val(idx))).__bool__():
+                        break
+                    if space.choose_possible(
+                        smt.eq(arr_var, self.empty), probability_true=0.0
+                    ):
+                        raise IgnoreAttempt("SymbolicFrozenSet in inconsistent state")
+                    k = smt.const("k" + str(idx) + space.uniq(), key_sort)
+                    remaining = smt.const(
+                        "remaining" + str(idx) + space.uniq(), arr_sort
+                    )
+                    space.add(smt.eq(arr_var, smt.store(remaining, k, smt.true)))
+                    # TODO: this seems like it won't work the same for heaprefs which can be distinct but equal:
+                    space.add(smt.not_(smt.select(remaining, k)))
+                    split = ArraySplit(k, remaining)
+                    splits.record(arr_var, split)
+                idx += 1
+                ch_value = smt_to_ch_value(space, self.heap, split.key, self.key_pytype)
+                with ResumedTracing():
+                    if keys_on_heap:
+                        # need to confirm that we do not yield two keys that are __eq__
+                        for previous_value in already_yielded:
+                            unequal = ch_value != previous_value
+                            with NoTracing():
+                                if not prefer_true(unequal):
+                                    raise IgnoreAttempt("Duplicate items in set")
+                        already_yielded.append(ch_value)
+                    # NOTE: yield from within tracing/notracing context managers should
+                    # be avoided. In the case of a NoTracing + ResumedTracing (only!),
+                    # this work out, because it leaves the config stack as it left it,
+                    # and, whenever __del__ runs, it also won't harm the config stack.
+                    yield ch_value
+                arr_var = split.remaining
+            # In this conditional, we reconcile the parallel symbolic variables for length
+            # and contents:
+            if space.choose_possible(
+                smt.distinct(arr_var, self.empty), probability_true=0.0
+            ):
+                raise IgnoreAttempt("SymbolicFrozenSet in inconsistent state")
+
+    def _set_op(self, attr, other):
+        # We need to check the type of other here, because builtin sets
+        # do not accept iterable args (but the abc Set does)
+        if isinstance(other, collections.abc.Set):
+            return getattr(collections.abc.Set, attr)(self, other)
+        else:
+            raise TypeError
+
+    # Hardwire some operations into abc methods
+    # (SymbolicValue defaults these operations into
+    # TypeErrors, but must appear first in the mro)
+    def __ge__(self, other):
+        return self._set_op("__ge__", other)
+
+    def __gt__(self, other):
+        return self._set_op("__gt__", other)
+
+    def __le__(self, other):
+        return self._set_op("__le__", other)
+
+    def __lt__(self, other):
+        return self._set_op("__lt__", other)
+
+    def __and__(self, other):
+        return self._set_op("__and__", other)
+
+    __rand__ = __and__
+
+    def __or__(self, other):
+        return self._set_op("__or__", other)
+
+    __ror__ = __or__
+
+    def __xor__(self, other):
+        return self._set_op("__xor__", other)
+
+    __rxor__ = __xor__
+
+    def __sub__(self, other):
+        return self._set_op("__sub__", other)
+
+
+def make_set(creator: SymbolicFactory, *type_args) -> ShellMutableSet:
+    if type_args:
+        return ShellMutableSet(creator(FrozenSet.__getitem__(*type_args)))  # type: ignore
+    else:
+        return ShellMutableSet(creator(FrozenSet))
+
+
+def _frozenset(itr=()) -> Union[set, LinearSet]:
+    if isinstance(itr, set):
+        return LinearSet(itr)
+    else:
+        return LinearSet.check_unique_and_create(itr)
+
+
+def _set(itr=_MISSING) -> Union[set, ShellMutableSet]:
+    with NoTracing():
+        return ShellMutableSet() if itr is _MISSING else ShellMutableSet(itr)
+
+
+def _frozenset_repr(self):
+    if not isinstance(self, frozenset):
+        raise TypeError
+    if not self:
+        return "frozenset()"
+    contents = ", ".join(map(repr, self))
+    return "frozenset({" + contents + "})"
+
+
+def _set_repr(self):
+    if not isinstance(self, set):
+        raise TypeError
+    if not self:
+        return "set()"
+    contents = ", ".join(map(repr, self))
+    return "{" + contents + "}"
+
+
+def _isdisjoint_without_hashing(self_type: Type[AbstractSet]) -> Callable:
+    native_isdisjoint = self_type.isdisjoint
+
+    def isdisjoint(self, other):
+        with NoTracing():
+            self_pytype = python_type(self)
+            if not issubclass(self_pytype, self_type):
+                raise TypeError(
+                    f"descriptor 'isdisjoint' for '{self_type.__name__}' objects "
+                    f"doesn't apply to a '{name_of_type(self_pytype)}' object"
+                )
+            both_native = type(self) is self_type and type(other) in (set, frozenset)
+        if both_native:
+            return native_isdisjoint(self, other)
+        for item in other:
+            if item in self:
+                return False
+        return True
+
+    functools.update_wrapper(isdisjoint, native_isdisjoint)
+    return isdisjoint
+
+
+def make_registrations() -> None:
+    register_type(set, make_set)
+    register_type(frozenset, make_concrete_or_symbolic(SymbolicFrozenSet))
+    register_patch(frozenset, _frozenset)
+    register_patch(set, _set)
+
+    # Patches on set/frozenset
+    register_patch(set.__repr__, _set_repr)
+    register_patch(frozenset.__repr__, _frozenset_repr)
+    register_patch(set.copy, with_checked_self(set, "copy"))
+    register_patch(frozenset.copy, with_checked_self(frozenset, "copy"))
+    register_patch(set.pop, with_checked_self(set, "pop"))
+    set_like_type: Any
+    for set_like_type in (set, frozenset, type({}.keys()), type({}.items())):
+        register_patch(
+            set_like_type.isdisjoint, _isdisjoint_without_hashing(set_like_type)
+        )

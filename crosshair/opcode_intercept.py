@@ -22,19 +22,14 @@ from crosshair.libimpl.builtinslib import (
     invoke_dunder,
     python_types_using_atomic_symbolics,
 )
+from crosshair.libimpl.builtinslib.mappings import SimpleDict, dict_items, dict_keys
 from crosshair.libimpl.builtinslib.sequences import (
     SliceView,
     SymbolicList,
     SymbolicRange,
 )
+from crosshair.libimpl.builtinslib.sets import LinearSet, ShellMutableSet
 from crosshair.libimpl.builtinslib.strings import AnySymbolicStr
-from crosshair.simplestructs import (
-    LinearSet,
-    ShellMutableSet,
-    SimpleDict,
-    dict_items,
-    dict_keys,
-)
 from crosshair.statespace import NONE_OF_THE_ABOVE, context_statespace
 from crosshair.tracers import (
     COMPOSITE_TRACER,

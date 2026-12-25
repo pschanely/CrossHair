@@ -28,7 +28,6 @@ from crosshair.core import (
     with_symbolic_self,
 )
 from crosshair.libimpl.builtinslib import (
-    _MISSING,
     _SMT_INT_ZERO,
     AtomicSymbolicValue,
     ModelingDirector,
@@ -45,6 +44,7 @@ from crosshair.libimpl.builtinslib import (
     smt_to_ch_value,
     symbolic_python_eq,
 )
+from crosshair.libimpl.builtinslib.mappings import _MISSING
 from crosshair.statespace import HeapRef, context_statespace
 from crosshair.tracers import NoTracing, ResumedTracing, is_tracing, tracing_iter
 from crosshair.util import (

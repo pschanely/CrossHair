@@ -1,4 +1,3 @@
-import collections
 import copy
 import enum
 import functools
@@ -9,7 +8,6 @@ import re
 import sys
 import typing
 import warnings
-from collections.abc import Mapping
 from dataclasses import dataclass
 from fractions import Fraction
 from math import inf, isfinite, isinf, isnan, nan, nextafter
@@ -17,13 +15,11 @@ from numbers import Integral, Number, Real
 from sys import version_info
 from types import FunctionType, MethodDescriptorType, WrapperDescriptorType
 from typing import (
-    AbstractSet,
     Any,
     BinaryIO,
     Callable,
     Dict,
     Final,
-    FrozenSet,
     Hashable,
     Iterable,
     List,
@@ -67,20 +63,12 @@ from crosshair.core import (
     with_realized_args,
     with_uniform_probabilities,
 )
-from crosshair.simplestructs import (
-    FrozenSetBase,
-    LinearSet,
-    ShellMutableMap,
-    ShellMutableSet,
-    SimpleDict,
-)
 from crosshair.statespace import (
     HeapRef,
     StateSpace,
     SymbolicHeap,
     VerificationStatus,
     context_statespace,
-    prefer_true,
 )
 from crosshair.tracers import NoTracing, ResumedTracing, is_tracing, tracing_iter
 from crosshair.util import (
@@ -2242,421 +2230,6 @@ class SymbolicDictOrSet(SymbolicValue):
             return SymbolicBool(smt.distinct(self._len(), _SMT_INT_ZERO)).__bool__()
 
 
-# TODO: rename to SymbolicImmutableMap (ShellMutableMap is the real symbolic `dict` class)
-class SymbolicDict(SymbolicDictOrSet, collections.abc.Mapping):
-    """An immutable symbolic dictionary."""
-
-    def __init__(self, smtvar: Union[str, smt.ExprRef], typ: Type):
-        space = context_statespace()
-        self.val_pytype = normalize_pytype(type_arg_of(typ, 1))
-        val_ch_type = space.extra(ModelingDirector).get(self.val_pytype)
-        if val_ch_type:
-            self.ch_val_type: Optional[Type[AtomicSymbolicValue]] = val_ch_type
-            self.smt_val_sort = self.ch_val_type._ch_smt_sort()
-        else:
-            self.ch_val_type = None
-            self.smt_val_sort = HeapRef
-            self.heap = space.heap
-        SymbolicDictOrSet.__init__(self, smtvar, typ)
-        arr_var = self._arr()
-        len_var = self._len()
-        maybe_val = possibly_missing(self.smt_val_sort)
-        self.val_missing_checker = maybe_val.recognizers["missing"]
-        self.val_constructor = maybe_val.constructors["present"]
-        self.val_accessor = maybe_val.accessors["valueat"]
-        self.empty = smt.const_array(
-            self.smt_key_sort, smt.apply(maybe_val.constructors["missing"])
-        )
-        space.add(smt.eq(smt.eq(arr_var, self.empty), smt.eq(len_var, _SMT_INT_ZERO)))
-
-        def dict_can_be_iterated():
-            list(self.__iter__())
-            return True
-
-        space.defer_assumption(
-            "dict iteration is consistent with items", dict_can_be_iterated
-        )
-
-    def __init_var__(self, typ, varname):
-        assert typ == self.python_type
-        arr_smt_sort = smt.array_sort(
-            self.smt_key_sort, possibly_missing(self.smt_val_sort).sort
-        )
-        space = context_statespace()
-        return (
-            smt.const(varname + "_map" + space.uniq(), arr_smt_sort),
-            smt.const(varname + "_len" + space.uniq(), smt.int_sort),
-        )
-
-    def _smt_for_python_eq(self, other_dict: Any) -> Optional[smt.ExprRef]:
-        """See :func:`~crosshair.core.smt_for_python_eq`"""
-        ch_key_type, ch_val_type = self.ch_key_type, self.ch_val_type
-        if (
-            ch_key_type is None
-            or ch_val_type is None
-            or not smt_eq_agrees_with_python_eq(ch_key_type, ch_val_type)
-        ):
-            return None
-        if isinstance(other_dict, SymbolicDict):
-            if (other_dict.ch_key_type, other_dict.ch_val_type) != (
-                ch_key_type,
-                ch_val_type,
-            ):
-                return None
-            (self_arr, self_len), (other_arr, other_len) = self.var, other_dict.var
-            return smt.and_(smt.eq(self_len, other_len), smt.eq(self_arr, other_arr))
-        if type(other_dict) is not dict:
-            return None
-        otherlen = len(other_dict)
-        comparison_smt_array = self.empty
-        for other_key, other_value in other_dict.items():
-            other_key_smt = ch_key_type._coerce_to_smt_sort(other_key)
-            other_value_smt = ch_val_type._coerce_to_smt_sort(other_value)
-            if other_key_smt is None or other_value_smt is None:
-                return None
-            comparison_smt_array = smt.store(
-                comparison_smt_array,
-                other_key_smt,
-                smt.apply(self.val_constructor, other_value_smt),
-            )
-        return smt.and_(
-            smt.eq(self._len(), smt.int_val(otherlen)),
-            smt.eq(comparison_smt_array, self._arr()),
-        )
-
-    def __eq__(self, other):
-        with NoTracing():
-            symbolic_eq = symbolic_python_eq(self, other)
-        if symbolic_eq is not None:
-            return symbolic_eq
-        # Manually check equality. Drive the loop from the (likely) concrete value 'other':
-        if not isinstance(other, collections.abc.Mapping):
-            return False
-        if len(self) != len(other):
-            return False
-        for k, v in other.items():
-            self_v = self.get(k, _MISSING)
-            if self_v is _MISSING or self[k] != v:
-                return False
-        return True
-
-    def __repr__(self):
-        return str(dict(self.items()))
-        # TODO: symbolic repr; something like this?:
-        # itemiter = self.items()
-        # with NoTracing():
-        #     return "{" + ", ".join(f"{repr(deep_realize(k))}: {repr(deep_realize(v))}" for k, v in tracing_iter(itemiter)) + "}"
-
-    # TODO: __contains__ could be implemented without any path forks
-
-    def __getitem__(self, k):
-        with NoTracing():
-            smt_key = None
-            if self.ch_key_type:
-                smt_key = self.ch_key_type._coerce_to_smt_sort(k)
-            if smt_key is None:
-                # TODO: this class isn't used with heap-able keys any more I think.
-                # So, remove?
-                if getattr(k, "__hash__", None) is None:
-                    raise TypeError("unhashable type")
-                for self_k in iter(self):
-                    if self_k == k:
-                        return self[self_k]
-                raise KeyError
-            possibly_missing = smt.select(self._arr(), smt_key)
-            is_missing = smt.apply(self.val_missing_checker, possibly_missing)
-            if SymbolicBool(is_missing).__bool__():
-                raise KeyError
-            if SymbolicBool(smt.eq(self._len(), _SMT_INT_ZERO)).__bool__():
-                raise IgnoreAttempt("SymbolicDict in inconsistent state")
-            return smt_to_ch_value(
-                context_statespace(),
-                self.heap,
-                smt.apply(self.val_accessor, possibly_missing),
-                self.val_pytype,
-            )
-
-    def __reversed__(self):
-        return reversed(list(self))
-
-    def __iter__(self):
-        with NoTracing():
-            arr_var, len_var = self.var
-            space = context_statespace()
-            splits = space.extra(ArraySplits)
-            idx = 0
-            key_sort = self.smt_key_sort
-            arr_sort = smt.array_sort(
-                key_sort, possibly_missing(self.smt_val_sort).sort
-            )
-            val_constructor = self.val_constructor
-            val_sort = self.smt_val_sort
-            is_missing = self.val_missing_checker
-            while True:
-                split = splits.get(arr_var)
-                if split is None:
-                    if not SymbolicBool(smt.gt(len_var, smt.int_val(idx))).__bool__():
-                        break
-                    if space.choose_possible(
-                        smt.eq(arr_var, self.empty), probability_true=0.0
-                    ):
-                        raise IgnoreAttempt("SymbolicDict in inconsistent state")
-                    k = smt.const("k" + str(idx) + space.uniq(), key_sort)
-                    v = smt.const("v" + str(idx) + space.uniq(), val_sort)
-                    remaining = smt.const(
-                        "remaining" + str(idx) + space.uniq(), arr_sort
-                    )
-                    space.add(
-                        smt.eq(
-                            arr_var,
-                            smt.store(remaining, k, smt.apply(val_constructor, v)),
-                        )
-                    )
-                    space.add(smt.apply(is_missing, smt.select(remaining, k)))
-                    split = ArraySplit(k, remaining)
-                    splits.record(arr_var, split)
-                idx += 1
-                yieldval = smt_to_ch_value(space, self.heap, split.key, self.key_pytype)
-                with ResumedTracing():
-                    yield yieldval
-                arr_var = split.remaining
-            # In this conditional, we reconcile the parallel symbolic variables for
-            # length and contents:
-            if space.choose_possible(
-                smt.distinct(arr_var, self.empty), probability_true=0.0
-            ):
-                raise IgnoreAttempt("SymbolicDict in inconsistent state")
-
-    def copy(self):
-        with NoTracing():
-            return SymbolicDict(self.var, self.python_type)
-
-
-class SymbolicFrozenSet(SymbolicDictOrSet, FrozenSetBase):
-    def __init__(self, smtvar: Union[str, smt.ExprRef], typ: Type):
-        if origin_of(typ) != frozenset:
-            raise CrossHairInternal
-        SymbolicDictOrSet.__init__(self, smtvar, typ)
-        self.empty = smt.const_array(self.smt_key_sort, smt.false)
-        space = context_statespace()
-        space.add(
-            smt.eq(smt.eq(self._arr(), self.empty), smt.eq(self._len(), _SMT_INT_ZERO))
-        )
-        space.defer_assumption("symbolic set is consistent", self._is_consistent)
-
-    @assert_tracing(True)
-    def _is_consistent(self) -> SymbolicBool:
-        """
-        Checks whether the set size is consistent with the SMT array size
-
-        Realizes the size. (but not the values)
-        """
-        my_len = len(self)
-        with NoTracing():
-            target_len = 0
-            space = context_statespace()
-            comparison_smt_array = self.empty
-            items = []
-            while True:
-                with ResumedTracing():
-                    if target_len == my_len:
-                        break
-                item = smt.const(f"set_{target_len}_{space.uniq()}", self.smt_key_sort)
-                items.append(item)
-                comparison_smt_array = smt.store(comparison_smt_array, item, smt.true)
-                target_len += 1
-            if len(items) >= 2:
-                space.add(smt.distinct(*items))
-            return SymbolicBool(smt.eq(comparison_smt_array, self._arr()))
-
-    def __ch_is_deeply_immutable__(self) -> bool:
-        return True
-
-    def __ch_realize__(self):
-        return python_type(self)(map(realize, self))
-
-    def _smt_for_python_eq(self, other_value: Any) -> Optional[smt.ExprRef]:
-        """See :func:`~crosshair.core.smt_for_python_eq`"""
-        ch_key_type = self.ch_key_type
-        if ch_key_type is None or not smt_eq_agrees_with_python_eq(ch_key_type):
-            return None
-        if isinstance(other_value, SymbolicFrozenSet):
-            if other_value.ch_key_type is not ch_key_type:
-                return None
-            (self_arr, self_len), (other_arr, other_len) = self.var, other_value.var
-            return smt.and_(smt.eq(self_len, other_len), smt.eq(self_arr, other_arr))
-        if type(other_value) not in (set, frozenset):
-            return None
-        otherlen = len(other_value)
-        comparison_smt_array = self.empty
-        for other_item in other_value:
-            other_item_smt = ch_key_type._coerce_to_smt_sort(other_item)
-            if other_item_smt is None:
-                return None
-            comparison_smt_array = smt.store(
-                comparison_smt_array, other_item_smt, smt.true
-            )
-        return smt.and_(
-            smt.eq(self._len(), smt.int_val(otherlen)),
-            smt.eq(comparison_smt_array, self._arr()),
-        )
-
-    def __repr__(self):
-        if self:
-            return "frozenset({" + ", ".join(map(repr, self)) + "})"
-        else:
-            return "frozenset()"
-
-    def __hash__(self):
-        return deep_realize(self).__hash__()
-
-    def __eq__(self, other):
-        with NoTracing():
-            symbolic_eq = symbolic_python_eq(self, other)
-        if symbolic_eq is not None:
-            return symbolic_eq
-        if not isinstance(
-            other, (set, frozenset, SymbolicFrozenSet, collections.abc.Set)
-        ):
-            return False
-        # Manually check equality. Drive size from the (likely) concrete value 'other':
-        if len(self) != len(other):
-            return False
-        # Then iterate on self (iteration will create a lot of good symbolic constraints):
-        for item in self:
-            # We iterate over other instead of just checking "if item in other:" because we
-            # don't want to hash our symbolic item, which would materialize it.
-            found = False
-            for oitem in other:
-                if item == oitem:
-                    found = True
-                    break
-            if not found:
-                return False
-        return True
-
-    def __init_var__(self, typ, varname):
-        assert typ == self.python_type
-        space = context_statespace()
-        return (
-            smt.const(
-                varname + "_map" + space.uniq(),
-                smt.array_sort(self.smt_key_sort, smt.bool_sort),
-            ),
-            smt.const(varname + "_len" + space.uniq(), smt.int_sort),
-        )
-
-    def __contains__(self, key):
-        with NoTracing():
-            if getattr(key, "__hash__", None) is None:
-                raise TypeError("unhashable type")
-            if self.ch_key_type:
-                k = self.ch_key_type._coerce_to_smt_sort(key)
-            else:
-                k = None
-            if k is not None:
-                present = smt.select(self._arr(), k)
-                return SymbolicBool(present)
-        # Fall back to standard equality and iteration
-        for self_item in self:
-            if self_item == key:
-                return True
-        return False
-
-    def __iter__(self):
-        with NoTracing():
-            arr_var, len_var = self.var
-            space = context_statespace()
-            splits = space.extra(ArraySplits)
-            idx = 0
-            key_sort = self.smt_key_sort
-            arr_sort = smt.array_sort(key_sort, smt.bool_sort)
-            keys_on_heap = key_sort == HeapRef
-            already_yielded = []
-            while True:
-                split = splits.get(arr_var)
-                if split is None:
-                    if not SymbolicBool(smt.gt(len_var, smt.int_val(idx))).__bool__():
-                        break
-                    if space.choose_possible(
-                        smt.eq(arr_var, self.empty), probability_true=0.0
-                    ):
-                        raise IgnoreAttempt("SymbolicFrozenSet in inconsistent state")
-                    k = smt.const("k" + str(idx) + space.uniq(), key_sort)
-                    remaining = smt.const(
-                        "remaining" + str(idx) + space.uniq(), arr_sort
-                    )
-                    space.add(smt.eq(arr_var, smt.store(remaining, k, smt.true)))
-                    # TODO: this seems like it won't work the same for heaprefs which can be distinct but equal:
-                    space.add(smt.not_(smt.select(remaining, k)))
-                    split = ArraySplit(k, remaining)
-                    splits.record(arr_var, split)
-                idx += 1
-                ch_value = smt_to_ch_value(space, self.heap, split.key, self.key_pytype)
-                with ResumedTracing():
-                    if keys_on_heap:
-                        # need to confirm that we do not yield two keys that are __eq__
-                        for previous_value in already_yielded:
-                            unequal = ch_value != previous_value
-                            with NoTracing():
-                                if not prefer_true(unequal):
-                                    raise IgnoreAttempt("Duplicate items in set")
-                        already_yielded.append(ch_value)
-                    # NOTE: yield from within tracing/notracing context managers should
-                    # be avoided. In the case of a NoTracing + ResumedTracing (only!),
-                    # this work out, because it leaves the config stack as it left it,
-                    # and, whenever __del__ runs, it also won't harm the config stack.
-                    yield ch_value
-                arr_var = split.remaining
-            # In this conditional, we reconcile the parallel symbolic variables for length
-            # and contents:
-            if space.choose_possible(
-                smt.distinct(arr_var, self.empty), probability_true=0.0
-            ):
-                raise IgnoreAttempt("SymbolicFrozenSet in inconsistent state")
-
-    def _set_op(self, attr, other):
-        # We need to check the type of other here, because builtin sets
-        # do not accept iterable args (but the abc Set does)
-        if isinstance(other, collections.abc.Set):
-            return getattr(collections.abc.Set, attr)(self, other)
-        else:
-            raise TypeError
-
-    # Hardwire some operations into abc methods
-    # (SymbolicValue defaults these operations into
-    # TypeErrors, but must appear first in the mro)
-    def __ge__(self, other):
-        return self._set_op("__ge__", other)
-
-    def __gt__(self, other):
-        return self._set_op("__gt__", other)
-
-    def __le__(self, other):
-        return self._set_op("__le__", other)
-
-    def __lt__(self, other):
-        return self._set_op("__lt__", other)
-
-    def __and__(self, other):
-        return self._set_op("__and__", other)
-
-    __rand__ = __and__
-
-    def __or__(self, other):
-        return self._set_op("__or__", other)
-
-    __ror__ = __or__
-
-    def __xor__(self, other):
-        return self._set_op("__xor__", other)
-
-    __rxor__ = __xor__
-
-    def __sub__(self, other):
-        return self._set_op("__sub__", other)
-
-
 #
 # Symbolic-making helpers
 #
@@ -2711,24 +2284,6 @@ def make_concrete_or_symbolic(typ: type):
     return make
 
 
-def make_dictionary(creator: SymbolicFactory, key_type=Any, value_type=Any):
-    space, varname = creator.space, creator.varname
-    if pytype_uses_heap(key_type):
-        kv = proxy_for_type(
-            List[Tuple[key_type, value_type]],  # type: ignore
-            varname + "items",
-            allow_subtypes=False,
-        )
-        orig_kv = kv[:]
-
-        def ensure_keys_are_unique() -> bool:
-            return len(set(deep_realize(k) for k, _ in orig_kv)) == len(orig_kv)
-
-        space.defer_assumption("dict keys are unique", ensure_keys_are_unique)
-        return SimpleDict(kv)
-    return ShellMutableMap(SymbolicDict(varname, creator.pytype))
-
-
 @assert_tracing(False)
 def make_float(varname: str, pytype: Type):
     if os.environ.get("CROSSHAIR_ONLY_FINITE_FLOATS") == "1":
@@ -2749,13 +2304,6 @@ def make_float(varname: str, pytype: Type):
         return inf
     else:
         return chosen_typ(varname, pytype)
-
-
-def make_set(creator: SymbolicFactory, *type_args) -> ShellMutableSet:
-    if type_args:
-        return ShellMutableSet(creator(FrozenSet.__getitem__(*type_args)))  # type: ignore
-    else:
-        return ShellMutableSet(creator(FrozenSet))
 
 
 def make_raiser(exc, *a) -> Callable:
@@ -2839,37 +2387,6 @@ _bin = with_realized_args(bin)
 
 
 _callable = with_realized_args(callable)
-
-
-def _dict(arg=_MISSING, **kwargs) -> ShellMutableMap:
-    if isinstance(arg, Mapping):
-        newdict = ShellMutableMap(SimpleDict(list(arg.items())))
-    elif arg is _MISSING:
-        newdict = ShellMutableMap(SimpleDict([]))
-    elif is_iterable(arg):
-        keys: List = []
-        key_compares: List = []
-        all_items: List = []
-        for pair in arg:  # NOTE: `arg` can be an iterator; scan only once
-            if len(pair) != 2:
-                raise ValueError
-            key, val = pair
-            if not is_hashable(key):
-                raise ValueError
-            all_items.append(pair)
-            key_compares.extend(key == k for k in keys)
-            keys.append(key)
-        if not any(key_compares):
-            simpledict = SimpleDict(all_items)
-        else:  # we have one or more key conflicts:
-            simpledict = SimpleDict([])
-            for key, val in all_items:
-                simpledict[key] = val
-        newdict = ShellMutableMap(simpledict)
-    else:
-        raise TypeError
-    newdict.update(kwargs)
-    return newdict
 
 
 def _eval(expr: str, _globals=None, _locals=None) -> object:
@@ -3021,13 +2538,6 @@ def _float(val=0.0):
     return float(realize(val))
 
 
-def _frozenset(itr=()) -> Union[set, LinearSet]:
-    if isinstance(itr, set):
-        return LinearSet(itr)
-    else:
-        return LinearSet.check_unique_and_create(itr)
-
-
 # Trick the system into believing that symbolic values are
 # native types.
 def _issubclass(subclass, superclass):
@@ -3097,11 +2607,6 @@ def _repr(obj: object) -> str:
     return invoke_dunder(obj, "__repr__")
 
 
-def _set(itr=_MISSING) -> Union[set, ShellMutableSet]:
-    with NoTracing():
-        return ShellMutableSet() if itr is _MISSING else ShellMutableSet(itr)
-
-
 def _setattr(obj: object, name: str, value: object) -> None:
     # TODO: we could do symbolic stuff like getattr does here!
     with NoTracing():
@@ -3141,69 +2646,6 @@ def _type(*a) -> type:
 #
 
 
-def _dict_repr(self):  # de-optimize
-    if not isinstance(self, dict):
-        raise TypeError
-    contents = ", ".join([repr(k) + ": " + repr(v) for k, v in self.items()])
-    return "{" + contents + "}"
-
-
-def _dict_get(self: dict, key, default=None):
-    # Special handling for when concrete dict might be indexed by a symbolic key:
-    with NoTracing():
-        # We might check for CrossHairValue, but we also want to cover cases where the
-        # key is, for instance, a tuple with symbolic contents. Err on the side of
-        # assuming the key is symbolic.
-        if not isinstance(key, (int, float, str)):
-            if not isinstance(self, dict):
-                raise TypeError
-            symbolic_self = SimpleDict(list(self.items()))
-            with ResumedTracing():
-                return symbolic_self.get(key, default)
-    return dict.get(self, key, default)
-
-
-def _frozenset_repr(self):
-    if not isinstance(self, frozenset):
-        raise TypeError
-    if not self:
-        return "frozenset()"
-    contents = ", ".join(map(repr, self))
-    return "frozenset({" + contents + "})"
-
-
-def _set_repr(self):
-    if not isinstance(self, set):
-        raise TypeError
-    if not self:
-        return "set()"
-    contents = ", ".join(map(repr, self))
-    return "{" + contents + "}"
-
-
-def _isdisjoint_without_hashing(self_type: Type[AbstractSet]) -> Callable:
-    native_isdisjoint = self_type.isdisjoint
-
-    def isdisjoint(self, other):
-        with NoTracing():
-            self_pytype = python_type(self)
-            if not issubclass(self_pytype, self_type):
-                raise TypeError(
-                    f"descriptor 'isdisjoint' for '{self_type.__name__}' objects "
-                    f"doesn't apply to a '{name_of_type(self_pytype)}' object"
-                )
-            both_native = type(self) is self_type and type(other) in (set, frozenset)
-        if both_native:
-            return native_isdisjoint(self, other)
-        for item in other:
-            if item in self:
-                return False
-        return True
-
-    functools.update_wrapper(isdisjoint, native_isdisjoint)
-    return isdisjoint
-
-
 #
 # Registrations
 #
@@ -3228,9 +2670,6 @@ def make_registrations():
     # register_type(int, make_concrete_or_symbolic(SymbolicInt))
     register_type(int, make_concrete_or_symbolic(SymbolicBoundedInt))
     register_type(float, make_concrete_or_symbolic(make_float))
-    register_type(dict, make_dictionary)
-    register_type(set, make_set)
-    register_type(frozenset, make_concrete_or_symbolic(SymbolicFrozenSet))
 
     # Most types are not directly modeled in the solver, rather they are built
     # on top of the modeled types. Such types are enumerated here:
@@ -3303,32 +2742,8 @@ def make_registrations():
     register_patch(type, _type)
 
     # Patches on constructors
-    register_patch(dict, _dict)
     register_patch(float, _float)
-    register_patch(frozenset, _frozenset)
     register_patch(int, _int)
-    register_patch(set, _set)
-
-    # Patches on dict
-    register_patch(dict.__len__, with_checked_self(dict, "__len__"))
-    register_patch(dict.__repr__, _dict_repr)
-    register_patch(dict.copy, with_checked_self(dict, "copy"))
-    register_patch(dict.items, with_checked_self(dict, "items"))
-    register_patch(dict.keys, with_checked_self(dict, "keys"))
-    # TODO: dict.update (concrete w/ symbolic argument), __getitem__, & more?
-    register_patch(dict.get, _dict_get)
-    register_patch(dict.values, with_checked_self(dict, "values"))
-
-    # Patches on set/frozenset
-    register_patch(set.__repr__, _set_repr)
-    register_patch(frozenset.__repr__, _frozenset_repr)
-    register_patch(set.copy, with_checked_self(set, "copy"))
-    register_patch(frozenset.copy, with_checked_self(frozenset, "copy"))
-    register_patch(set.pop, with_checked_self(set, "pop"))
-    for set_like_type in (set, frozenset, type({}.keys()), type({}.items())):
-        register_patch(
-            set_like_type.isdisjoint, _isdisjoint_without_hashing(set_like_type)
-        )
 
     # Patches on int
     register_patch(int.__repr__, with_checked_self(int, "__repr__"))
@@ -3352,13 +2767,22 @@ def make_registrations():
     setup_binops()
 
     sequences.make_registrations()
+    sets.make_registrations()
+    mappings.make_registrations()
     strings.make_registrations()
     byteslike.make_registrations()
     objects.make_registrations()
 
 
 # Submodules import from this module, so they are imported last.
-from crosshair.libimpl.builtinslib import byteslike, objects, sequences, strings
+from crosshair.libimpl.builtinslib import (
+    byteslike,
+    mappings,
+    objects,
+    sequences,
+    sets,
+    strings,
+)
 from crosshair.libimpl.builtinslib.byteslike import SymbolicBytes
 from crosshair.libimpl.builtinslib.objects import SymbolicObject, SymbolicType
 from crosshair.libimpl.builtinslib.strings import AnySymbolicStr, LazyIntSymbolicStr

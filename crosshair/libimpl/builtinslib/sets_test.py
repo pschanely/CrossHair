@@ -1,0 +1,406 @@
+import copy
+import operator
+from abc import ABC, abstractmethod
+from typing import Dict, FrozenSet, Set, Union
+
+import pytest
+
+from crosshair import type_repo
+from crosshair.core import proxy_for_type, realize, standalone_statespace
+from crosshair.libimpl.builtinslib.sets import (
+    LazySetCombination,
+    ShellMutableSet,
+    SingletonSet,
+)
+from crosshair.options import AnalysisOptionSet
+from crosshair.statespace import (
+    CANNOT_CONFIRM,
+    CONFIRMED,
+    POST_FAIL,
+    MessageType,
+    StateSpace,
+)
+from crosshair.test_util import check_states
+from crosshair.tracers import NoTracing, ResumedTracing
+
+
+class AbstractBase(ABC):
+    @abstractmethod
+    def do(self):
+        pass
+
+
+class ConcreteSubclass(AbstractBase):
+    def do(self):
+        pass
+
+
+# Type repo doesn't load crosshair classes by default; load manually:
+type_repo._add_class(AbstractBase)
+type_repo._add_class(ConcreteSubclass)
+
+
+def test_LazySetCombination_xor() -> None:
+    a = {2, 4, 6}
+    b = {4, 5, 6, 7}
+    s = LazySetCombination(operator.xor, a, b)
+    assert s == {2, 5, 7}
+    assert 4 not in s
+    assert 5 in s
+
+
+def test_ShellMutableSet_deepcopy() -> None:
+    ls = ["0", "1", "2", "3"]
+    shell = ShellMutableSet(ls)
+    # deep_realize(shell)
+    copy.deepcopy(shell)
+
+
+def test_SingletonSet_arg_types() -> None:
+    s = SingletonSet(42)
+    with pytest.raises(TypeError):
+        s | [3, 5]
+    with pytest.raises(TypeError):
+        [3, 5] ^ s  # type: ignore
+    with pytest.raises(TypeError):
+        s - [3, 5]
+
+
+def test_ShellMutableSet_members() -> None:
+    shell = ShellMutableSet([6, 4, 8, 2])
+    assert shell == shell
+    assert shell == {2, 4, 6, 8}
+    shell.pop()
+    assert list(shell) == [4, 8, 2]
+    shell.add(0)
+    assert list(shell) == [4, 8, 2, 0]
+    shell.clear()
+    assert list(shell) == []
+
+
+def test_ShellMutableSet_comparisons() -> None:
+    # Truths
+    assert ShellMutableSet([2, 4]) >= {2, 4}
+    assert ShellMutableSet([2, 4]) < {2, 3, 4}
+    assert ShellMutableSet([2, 4]) == {4, 2}
+    assert ShellMutableSet([2, 4]) != {}
+    assert ShellMutableSet([2, 4]).isdisjoint({1, 3, 5})
+    # Falsehoods
+    assert not (ShellMutableSet([2, 4]) > {2, 4})
+    assert not (ShellMutableSet([2, 4]) <= {4, 5})
+    assert not (ShellMutableSet([2, 4]).isdisjoint({1, 4, 5}))
+
+
+def test_ShellMutableSet_operators() -> None:
+    shell = ShellMutableSet([2, 4])
+    shell = shell | {6}
+    assert len(shell) == 3
+    assert list(shell) == [2, 4, 6]
+    shell = shell & {2, 6, 8}
+    assert list(shell) == [2, 6]
+    shell = shell ^ {0, 2, 4, 6}
+    assert list(shell) == [0, 4]
+    shell = shell - {0, 1}
+    assert list(shell) == [4]
+    shell = {3, 4, 5} - shell  # type: ignore
+    assert isinstance(shell, ShellMutableSet)
+    assert list(shell) == [3, 5]
+
+
+def test_ShellMutableSet_mutating_operators() -> None:
+    shell = ShellMutableSet([2, 4])
+    shell |= {6}
+    assert list(shell) == [2, 4, 6]
+    shell &= {2, 6, 8}
+    assert list(shell) == [2, 6]
+    shell ^= {0, 2, 4, 6}
+    assert list(shell) == [0, 4]
+    shell -= {0, 1}
+    assert list(shell) == [4]
+
+
+def test_ShellMutableSet_errors() -> None:
+    with pytest.raises(KeyError):
+        ShellMutableSet([2]).remove(3)
+    with pytest.raises(KeyError):
+        ShellMutableSet([]).pop()
+    with pytest.raises(TypeError):
+        ShellMutableSet(4)  # type: ignore
+
+
+@pytest.mark.smoke
+def test_set_basic_fail() -> None:
+    def f(a: Set[int], k: int) -> None:
+        """
+        pre: len(a) <= 2
+        post[a]: k+1 in a
+        """
+        a.add(k)
+
+    check_states(f, POST_FAIL)
+
+
+def test_set_basic_ok() -> None:
+    def f(a: Set[int], k: int) -> None:
+        """
+        post[a]: k in a
+        """
+        a.add(k)
+
+    check_states(f, CONFIRMED)
+
+
+def test_set_union_fail() -> None:
+    def f(a: Set[str], b: Set[str]) -> Set[str]:
+        """
+        pre: len(a) == len(b) == 1  # (just for test performance)
+        post: all(((i in a) and (i in b)) for i in _)
+        """
+        return a | b
+
+    check_states(f, POST_FAIL)
+
+
+def test_set_union_ok() -> None:
+    def f(a: Set[str], b: Set[str]) -> Set[str]:
+        """
+        post: all(((i in a) or (i in b)) for i in _)
+        """
+        return a | b
+
+    check_states(f, CANNOT_CONFIRM)
+
+
+def test_set_contains_different_but_equivalent() -> None:
+    def f(s: Set[Union[int, str]]) -> str:
+        """
+        pre: "foobar" in s
+        post: (_ + "bar") in s
+        """
+        return "foo"
+
+    check_states(f, CANNOT_CONFIRM)
+
+
+@pytest.mark.parametrize(
+    "concrete",
+    [{12345, 67890}, frozenset([12345, 67890]), {12345: 0, 67890: 0}.keys()],
+)
+def test_concrete_set_isdisjoint_with_symbolic(concrete) -> None:
+    def f(s: Set[int]) -> bool:
+        """
+        post: _
+        """
+        return concrete.isdisjoint(s)
+
+    check_states(f, POST_FAIL)
+
+
+def test_concrete_dict_items_isdisjoint_with_symbolic() -> None:
+    items = {12345: 6, 67890: 8}.items()
+
+    def f(d: Dict[int, int]) -> bool:
+        """
+        post: _
+        """
+        return items.isdisjoint(d.items())
+
+    check_states(f, POST_FAIL)
+
+
+def test_concrete_set_isdisjoint_errors_like_native(space):
+    with ResumedTracing():
+        with pytest.raises(TypeError):
+            {1}.isdisjoint([[]])
+        with pytest.raises(TypeError):
+            {1}.isdisjoint(42)
+
+
+def test_set_subset_compare_ok() -> None:
+    # a >= b with {'a': {0.0, 1.0}, 'b': {2.0}}
+    def f(s1: Set[int], s2: Set[int]) -> bool:
+        """
+        pre: s1 == {0, 1}
+        pre: s2 == {2}
+        post: not _
+        """
+        return s1 >= s2
+
+    check_states(f, CONFIRMED)
+
+
+def test_set_numeric_promotion(space: StateSpace) -> None:
+    b = proxy_for_type(bool, "b")
+    s = proxy_for_type(Set[int], "s")
+    with ResumedTracing():
+        space.add(b)
+        space.add(len(s) == 1)
+        space.add(s.__contains__(1))
+        assert b in s
+
+
+def test_set_runtime_type_ok(space: StateSpace) -> None:
+    s: set = proxy_for_type(set, "s")
+    with ResumedTracing():
+        assert isinstance(s, set)
+
+
+def test_set_isinstance_check(space: StateSpace) -> None:
+    s = proxy_for_type(Set[object], "s")
+    with ResumedTracing():
+        assert isinstance(s, set)
+
+
+def test_frozenset___eq__(space):
+    fs = proxy_for_type(Set[FrozenSet[int]], "fs")
+    with ResumedTracing():
+        space.add(len(fs) == 1)
+        space.add(len(next(iter(fs))) == 0)
+        linearset = set([frozenset()])
+        iseq = realize(fs == linearset)
+    assert iseq is True
+
+
+def test_set___eq__() -> None:
+    def f(a: Set[FrozenSet[int]]) -> object:
+        """
+        pre: a == {frozenset({7}), frozenset({42})}
+        post: _ in ('{frozenset({7}), frozenset({42})}', '{frozenset({42}), frozenset({7})}')
+        """
+        return repr(a)
+
+    check_states(
+        f,
+        MessageType.CONFIRMED,
+        AnalysisOptionSet(per_path_timeout=10, per_condition_timeout=10),
+    )
+
+
+def test_frozenset___repr__symbolic_in_concrete(space) -> None:
+    x = proxy_for_type(int, "x")
+    with ResumedTracing():
+        space.add(x == 4)  # type: ignore
+        container = frozenset([x])
+        assert repr(container) == "frozenset({4})"
+
+
+def test_set___repr__symbolic_in_concrete(space) -> None:
+    x = proxy_for_type(int, "x")
+    with ResumedTracing():
+        space.add(x == 4)  # type: ignore
+        container = {x}
+        assert repr(container) == "{4}"
+
+
+def test_set_copy(space):
+    x = proxy_for_type(Set[int], "x")
+    with ResumedTracing():
+        space.add(len(x) == 1)
+        y, z = copy.deepcopy((x, x))
+        assert not space.is_possible(len(y) != 1)
+        assert not space.is_possible(list(x)[0] != list(y)[0])
+
+
+def test_set_no_duplicates() -> None:
+    def f(s: Set[int]) -> int:
+        """
+        pre: len(s) == 2
+        post: _
+        """
+        i = iter(s)
+        x = next(i)
+        y = next(i)
+        return x != y
+
+    check_states(f, CONFIRMED)
+
+
+def test_set_additions_to_concrete() -> None:
+    class F:
+        set_type = set
+
+    def f(self: F, x: int) -> Set[int]:
+        """
+        post: _ != set([1234])
+        """
+        return self.set_type([x, x])
+
+    check_states(f, POST_FAIL)
+
+
+def test_frozenset_realize():
+    with standalone_statespace as space:
+        with NoTracing():
+            x = proxy_for_type(FrozenSet[int], "x")
+            y = realize(x)
+            assert type(y) is frozenset
+        assert type(x) is frozenset
+
+
+def test_frozenset_covariance():
+    with standalone_statespace as space:
+        frozen_set = proxy_for_type(FrozenSet[AbstractBase], "x")
+        space.add(frozen_set.__len__() == 1)
+        with NoTracing():
+            assert isinstance(next(iter(frozen_set)), ConcreteSubclass)
+
+
+def test_set_invariance():
+    # `set` is invariant, but that doesn't mean it cannot contain subclasses -
+    # it just means that something *typed* as a subclass container cannot be
+    # assigned to a superclass container.
+    # Therefore, CrossHair should happily create set contents using subclasses:
+    with standalone_statespace as space:
+        mutable_set = proxy_for_type(Set[AbstractBase], "x")
+        space.add(mutable_set.__len__() == 1)
+        with NoTracing():
+            assert isinstance(next(iter(mutable_set)), ConcreteSubclass)
+
+
+def test_set_realize():
+    with standalone_statespace as space:
+        with NoTracing():
+            x = proxy_for_type(Set[str], "x")
+            assert type(x) is not set
+            y = realize(x)
+            assert type(y) is set
+        assert type(x) is set
+
+
+def test_set_iter_partial():
+    with standalone_statespace as space:
+        with NoTracing():
+            x = proxy_for_type(Set[int], "x")
+        space.add(x.__len__() == 2)
+        itr = iter(x)
+        first = next(itr)
+
+
+def test_set_containment_check_without_iteration():
+    with standalone_statespace as space:
+        x = proxy_for_type(FrozenSet[int], "x")
+        with ResumedTracing():
+            space.add(len(x) == 1)
+            assert space.is_possible(x._is_consistent())
+            space.add(x.__contains__(42))
+            assert space.is_possible(x._is_consistent())
+            space.add(x.__contains__(10))
+            assert not space.is_possible(x._is_consistent())
+
+
+def test_set_independence(space):
+    with ResumedTracing():
+        s = set()
+        copy = set(s)
+        s |= s
+        s != copy
+
+
+def test_frozenset___or__(space):
+    x = proxy_for_type(int, "x")
+    y = proxy_for_type(int, "y")
+    with ResumedTracing():
+        space.add(x != y)
+        s1 = frozenset([x])
+        s2 = frozenset([y])
+        assert len(s1 | s2) == 2
