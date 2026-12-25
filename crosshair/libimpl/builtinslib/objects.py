@@ -17,12 +17,12 @@ from crosshair.core import (
 from crosshair.libimpl.builtinslib import (
     AtomicSymbolicValue,
     SymbolicBool,
-    SymbolicList,
     SymbolicValue,
     make_concrete_or_symbolic,
     origin_of,
     register_atomic_representations,
 )
+from crosshair.libimpl.builtinslib.sequences import SymbolicList
 from crosshair.objectproxy import ObjectProxy
 from crosshair.statespace import context_statespace
 from crosshair.tracers import NoTracing, ResumedTracing, Untracable, is_tracing

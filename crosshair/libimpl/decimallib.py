@@ -45,7 +45,7 @@ from crosshair.core import (
     smt_for_python_eq,
 )
 from crosshair.libimpl.arraylib import SymbolicArray
-from crosshair.libimpl.builtinslib import SymbolicBoundedIntTuple
+from crosshair.libimpl.builtinslib.sequences import SymbolicBoundedIntTuple
 from crosshair.libimpl.builtinslib.strings import LazyIntSymbolicStr
 from crosshair.statespace import context_statespace
 from crosshair.tracers import NoTracing, ResumedTracing

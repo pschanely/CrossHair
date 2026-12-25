@@ -31,7 +31,6 @@ from typing import (
     NamedTuple,
     NoReturn,
     Optional,
-    Sequence,
     Set,
     SupportsAbs,
     SupportsBytes,
@@ -66,19 +65,14 @@ from crosshair.core import (
     smt_for_python_eq,
     with_checked_self,
     with_realized_args,
-    with_symbolic_self,
     with_uniform_probabilities,
 )
 from crosshair.simplestructs import (
     FrozenSetBase,
     LinearSet,
     ShellMutableMap,
-    ShellMutableSequence,
     ShellMutableSet,
-    ShellSequence,
     SimpleDict,
-    SliceView,
-    concatenate_sequences,
 )
 from crosshair.statespace import (
     HeapRef,
@@ -94,7 +88,6 @@ from crosshair.util import (
     CrossHairInternal,
     CrosshairUnsupported,
     CrossHairValue,
-    EmulatesTypeAttributes,
     IdKeyedDict,
     IgnoreAttempt,
     assert_tracing,
@@ -121,8 +114,6 @@ class _Missing(enum.Enum):
     value = 0
 
 
-_LIST_INDEX_START_DEFAULT = 0
-_LIST_INDEX_STOP_DEFAULT = 9223372036854775807
 _MISSING: Final[_Missing] = _Missing.value
 NoneType = type(None)
 
@@ -2666,732 +2657,6 @@ class SymbolicFrozenSet(SymbolicDictOrSet, FrozenSetBase):
         return self._set_op("__sub__", other)
 
 
-def flip_slice_vs_bounded_len(
-    i: Union[int, slice],
-    bounded_len: SymbolicBoundedInt,
-) -> Union[int, Tuple[int, int]]:
-    def normalize_symbolic_index(idx: int) -> int:
-        return idx if idx >= 0 else (bounded_len + idx)
-
-    if isinstance(i, Integral):
-        if any([i >= bounded_len, i < -bounded_len]):
-            raise IndexError
-        return normalize_symbolic_index(i)
-    elif isinstance(i, slice):
-        start, stop, step = (i.start, i.stop, i.step)
-        for x in (start, stop, step):
-            if (x is not None) and (not hasattr(x, "__index__")):
-                raise TypeError(
-                    "slice indices must be integers or None or have an __index__ method"
-                )
-        if i.start is None:
-            start = 0
-        else:
-            start = normalize_symbolic_index(start)
-        if i.stop is None:
-            stop = bounded_len
-        else:
-            stop = normalize_symbolic_index(stop)
-        return (start, stop)
-    else:
-        raise TypeError("indices must be integers or slices, not " + str(type(i)))
-
-
-def clip_range_to_bounded_len(
-    start: int,
-    stop: int,
-    bounded_len: SymbolicBoundedInt,
-) -> Tuple[int, int]:
-    if start < 0:
-        start = 0
-    elif bounded_len < start:
-        start = bounded_len  # type: ignore
-    if stop < 0:
-        stop = 0
-    elif bounded_len < stop:
-        stop = bounded_len  # type: ignore
-    return (start, stop)
-
-
-def process_slice_vs_bounded_len(
-    i: Union[int, slice],
-    bounded_len: SymbolicBoundedInt,
-) -> Union[int, Tuple[int, int]]:
-    ret = flip_slice_vs_bounded_len(i, bounded_len)
-    if isinstance(ret, tuple):
-        start, stop = ret
-        return clip_range_to_bounded_len(start, stop, bounded_len)
-    return ret
-
-
-class SymbolicSequence(SymbolicValue, collections.abc.Sequence):
-    def __ch_realize__(self):
-        return origin_of(self.python_type)(self)
-
-    def __iter__(self):
-        idx = 0
-        while len(self) > idx:
-            yield self[idx]
-            idx += 1
-
-    def __len__(self):
-        with NoTracing():
-            return SymbolicInt(smt.seq_len(self.var))
-
-    def __bool__(self):
-        with NoTracing():
-            return SymbolicBool(smt.gt(smt.seq_len(self.var), _SMT_INT_ZERO)).__bool__()
-
-    def __mul__(self, other):
-        if not isinstance(other, int):
-            raise TypeError("can't multiply by non-int")
-        if other <= 0:
-            return self[0:0]
-        ret = self
-        for idx in range(1, other):
-            ret = self.__add__(ret)
-        return ret
-
-    def __rmul__(self, other):
-        return self.__mul__(other)
-
-
-class SymbolicArrayBasedUniformTuple(SymbolicSequence):
-    def __init__(self, smtvar: Union[str, smt.ExprRef], typ: Any):
-        if type(smtvar) == str:
-            pass
-        else:
-            assert type(smtvar) is tuple, f"incorrect type {type(smtvar)}"
-            assert len(smtvar) == 2
-
-        self.val_pytype = normalize_pytype(type_arg_of(typ, 0))
-        space = context_statespace()
-        val_ch_type = space.extra(ModelingDirector).get(self.val_pytype)
-        if val_ch_type:
-            self.ch_item_type: Optional[Type[AtomicSymbolicValue]] = val_ch_type
-            self.item_smt_sort = self.ch_item_type._ch_smt_sort()
-        else:
-            self.ch_item_type = None
-            self.item_smt_sort = HeapRef
-            self.heap = space.heap
-
-        SymbolicValue.__init__(self, smtvar, typ)
-        self._len_int = SymbolicBoundedInt(self._len(), int, minimum=0)
-
-    def __init_var__(self, typ, varname):
-        assert typ == self.python_type
-        arr_smt_type = smt.array_sort(smt.int_sort, self.item_smt_sort)
-        space = context_statespace()
-        return (
-            smt.const(varname + "_map" + space.uniq(), arr_smt_type),
-            smt.const(varname + "_len" + space.uniq(), smt.int_sort),
-        )
-
-    def _arr(self):
-        return self.var[0]
-
-    def _len(self):
-        return self.var[1]
-
-    def _smt_for_python_eq(self, other_value: Any) -> Optional[smt.ExprRef]:
-        """
-        See :func:`~crosshair.core.smt_for_python_eq`.
-
-        Compares contents only: the operand may be any sequence type.
-        """
-        ch_item_type = self.ch_item_type
-        if ch_item_type is None or not smt_eq_agrees_with_python_eq(ch_item_type):
-            return None
-        if isinstance(other_value, SymbolicArrayBasedUniformTuple):
-            if other_value.ch_item_type is not ch_item_type:
-                return None
-            self_len = self._len()
-            idx = smt.const("eq_idx" + context_statespace().uniq(), smt.int_sort)
-            in_range = smt.and_(smt.le(_SMT_INT_ZERO, idx), smt.lt(idx, self_len))
-            items_equal = smt.eq(
-                smt.select(self._arr(), idx), smt.select(other_value._arr(), idx)
-            )
-            return smt.and_(
-                smt.eq(self_len, other_value._len()),
-                smt.forall([idx], smt.or_(smt.not_(in_range), items_equal)),
-            )
-        if isinstance(other_value, CrossHairValue) or not isinstance(
-            other_value, collections.abc.Sequence
-        ):
-            return None
-        otherlen = len(other_value)
-        requirements = [smt.eq(self._len(), smt.int_val(otherlen))]
-        if otherlen == 0:
-            return requirements[0]
-        arr = self._arr()
-        for idx, other_item in enumerate(other_value):
-            other_item_smt = ch_item_type._coerce_to_smt_sort(other_item)
-            if other_item_smt is None:
-                return None
-            requirements.append(
-                smt.eq(smt.select(arr, smt.int_val(idx)), other_item_smt)
-            )
-        return smt.and_(*requirements)
-
-    def __len__(self):
-        return self._len_int
-
-    def __bool__(self) -> bool:
-        return bool(self._len_int > 0)
-
-    def __eq__(self, other):
-        with NoTracing():
-            if self is other:
-                return True
-            if isinstance(other, (list, tuple, SymbolicArrayBasedUniformTuple)):
-                symbolic_eq = symbolic_python_eq(self, other)
-                if symbolic_eq is not None:
-                    return symbolic_eq
-            if not is_iterable(other):
-                return False
-        if len(self) != len(other):
-            return False
-        for idx, otherval in enumerate(other):
-            myval = self[idx]
-            if myval is otherval:
-                continue
-            if myval != otherval:
-                return False
-        return True
-
-    def _lexicographic_compare(self, other, on_first_diff, on_prefix):
-        # `on_first_diff` decides the result from the first differing element;
-        # `on_prefix` decides it from the lengths when one is a prefix of the
-        # other (or they're equal).
-        for v1, v2 in zip(self, other):
-            if v1 == v2:
-                continue
-            return on_first_diff(v1, v2)
-        return on_prefix(len(self), len(other))
-
-    def __lt__(self, other):
-        if not is_iterable(other):
-            return NotImplemented
-        return self._lexicographic_compare(other, ops.lt, ops.lt)
-
-    def __le__(self, other):
-        if not is_iterable(other):
-            return NotImplemented
-        return self._lexicographic_compare(other, ops.lt, ops.le)
-
-    def __gt__(self, other):
-        if not is_iterable(other):
-            return NotImplemented
-        return self._lexicographic_compare(other, ops.gt, ops.gt)
-
-    def __ge__(self, other):
-        if not is_iterable(other):
-            return NotImplemented
-        return self._lexicographic_compare(other, ops.gt, ops.ge)
-
-    def __repr__(self):
-        return str(list(self))
-
-    def __iter__(self):
-        with NoTracing():
-            space = context_statespace()
-            arr_var, _ = self.var
-            len_int = self._len_int
-            idx = 0
-            while idx < len_int:
-                val = smt_to_ch_value(
-                    space,
-                    self.heap,
-                    smt.select(arr_var, smt.int_val(idx)),
-                    self.val_pytype,
-                )
-                with ResumedTracing():
-                    yield val
-                idx += 1
-
-    def __add__(self, other: object):
-        if isinstance(other, collections.abc.Sequence):
-            return concatenate_sequences(self, other)
-        return NotImplemented
-
-    def __radd__(self, other: object):
-        if isinstance(other, collections.abc.Sequence):
-            return concatenate_sequences(other, self)
-        return NotImplemented
-
-    def __contains__(self, other):
-        space = context_statespace()
-        with NoTracing():
-            if self.item_smt_sort != HeapRef:
-                smt_other = self.ch_item_type._coerce_to_smt_sort(other)
-                if smt_other is not None:
-                    # OK to perform a symbolic comparison
-                    idx = smt.const("possible_idx" + space.uniq(), smt.int_sort)
-                    idx_in_range = smt.exists(
-                        [idx],
-                        smt.and_(
-                            smt.le(_SMT_INT_ZERO, idx),
-                            smt.lt(idx, self._len()),
-                            smt.eq(smt.select(self._arr(), idx), smt_other),
-                        ),
-                    )
-                    return SymbolicBool(idx_in_range)
-        # Fall back to standard equality and iteration
-        for self_item in self:
-            if self_item == other:
-                return True
-        return False
-
-    def __getitem__(self, i):
-        space = context_statespace()
-        with NoTracing():
-            if isinstance(i, slice):
-                if i.start is None and i.stop is None and i.step is None:
-                    return self
-                if i.step is not None:
-                    with ResumedTracing():
-                        if i.step != 1:
-                            return list(self)[i]
-            with ResumedTracing():
-                idx_or_pair = process_slice_vs_bounded_len(i, self._len_int)
-            if isinstance(idx_or_pair, tuple):
-                start, stop = idx_or_pair
-                with ResumedTracing():
-                    return SliceView.slice(self, start, stop)
-            else:
-                smt_result = smt.select(
-                    self._arr(), force_to_smt_sort(idx_or_pair, SymbolicInt)
-                )
-                return smt_to_ch_value(space, self.heap, smt_result, self.val_pytype)
-
-    def index(
-        self,
-        value: object,
-        start: int = _LIST_INDEX_START_DEFAULT,
-        stop: int = _LIST_INDEX_STOP_DEFAULT,
-    ) -> int:
-        try:
-            start, stop = start.__index__(), stop.__index__()
-        except AttributeError:
-            # Re-create the error that list.index would give on bad start/stop values:
-            raise TypeError(
-                "slice indices must be integers or have an __index__ method"
-            )
-        mylen = len(self)
-        if start < 0:
-            start += mylen
-        if stop < 0:
-            stop += mylen
-        start = 0 if start is _LIST_INDEX_START_DEFAULT else max(start, 0)
-        stop = mylen if stop is _LIST_INDEX_STOP_DEFAULT else min(stop, mylen)
-        for idx in range(start, stop):
-            if self[idx] == value:
-                return idx
-        raise ValueError
-
-
-class SymbolicRange(EmulatesTypeAttributes):
-    start: Union[int, SymbolicInt]
-    stop: Union[int, SymbolicInt]
-    step: Union[int, SymbolicInt]
-
-    def __init__(
-        self,
-        a: Union[int, SymbolicInt],
-        b: Union[int, SymbolicInt, _Missing] = _MISSING,
-        c: Union[int, SymbolicInt, _Missing] = _MISSING,
-    ):
-        with NoTracing():
-            if not isinstance(a, (int, SymbolicInt)):
-                raise TypeError
-            if b is _MISSING:
-                self.start, self.stop, self.step = 0, a, 1
-            else:
-                if not isinstance(b, (int, SymbolicInt)):
-                    raise TypeError
-                if c is _MISSING:
-                    c = 1
-                else:
-                    if not isinstance(c, (int, SymbolicInt)):
-                        raise TypeError
-                    with ResumedTracing():
-                        if c == 0:
-                            raise ValueError
-                self.start, self.stop, self.step = a, b, c
-
-    @classmethod
-    def _ch_create_from_literal(cls, val: object) -> Optional["SymbolicRange"]:
-        if not isinstance(val, range):
-            return None
-        ret = cls.__new__(cls)
-        ret.start = val.start
-        ret.stop = val.stop
-        ret.step = val.step
-        return ret
-
-    def __ch_realize__(self):
-        start, stop, step = self.start, self.stop, self.step
-        return range(realize(start), realize(stop), realize(step))
-
-    def __ch_pytype__(self):
-        return range
-
-    def __getitem__(self, idx_or_slice):
-        # TODO: compose ranges (Python does this; e.g. `range(10)[:5] == range(5)`)
-        with NoTracing():
-            if isinstance(idx_or_slice, slice):
-                return realize(self).__getitem__(idx_or_slice)
-            i = idx_or_slice
-            if not isinstance(i, (int, SymbolicIntable)):
-                index_method = getattr(type(i), "__index__", None)
-                if index_method is None:
-                    raise TypeError(
-                        "range indices must be integers or slices, not "
-                        + name_of_type(type(i))
-                    )
-                with ResumedTracing():
-                    i = index_method(i)
-        length = self.__len__()
-        i = i + (i < 0) * length
-        if any([i < 0, i >= length]):
-            raise IndexError("range object index out of range")
-        return self.start + self.step * i
-
-    def __contains__(self, value):
-        if not isinstance(value, int):
-            return any([item == value for item in self])
-        start, stop, step = self.start, self.stop, self.step
-        if step > 0:
-            return all([start <= value, value < stop, (value - start) % step == 0])
-        else:
-            return all([stop < value, value <= start, (value - start) % step == 0])
-
-    def count(self, value):
-        if isinstance(value, int):
-            return self.__contains__(value).__int__()
-        return sum([item == value for item in self])
-
-    def index(self, value):
-        if isinstance(value, int):
-            if value in self:
-                return (value - self.start) // self.step
-        else:
-            idx = 0
-            for item in self:
-                if item == value:
-                    return idx
-                idx += 1
-        raise ValueError("value is not in range")
-
-    def __iter__(self):
-        start, stop, step = self.start, self.stop, self.step
-        if step < 0:
-            while start > stop:
-                yield start
-                start += step
-        else:
-            while start < stop:
-                yield start
-                start += step
-
-    def __hash__(self):
-        with NoTracing():
-            start = realize(self.start)
-            stop = realize(self.stop)
-            step = realize(self.step)
-            return hash(range(start, stop, step))
-
-    def __eq__(self, other):
-        if not isinstance(other, range):
-            return False
-        if len(self) != len(other):
-            return False
-        for v1, v2 in zip(self, other):
-            if v1 != v2:
-                return False
-        return True
-
-    def __bool__(self):
-        return self.__len__() > 0
-
-    def __len__(self):
-        start, stop, step = self.start, self.stop, self.step
-        if (step > 0) != (stop > start):
-            return 0
-        width = abs(stop - start)
-        if step != 1:
-            step = abs(step)
-            return (width // step) + min(1, width % step)
-        else:
-            return width
-
-    def __repr__(self):
-        start, stop, step = self.start, self.stop, self.step
-        if step == 1:
-            return f"range({start}, {stop})"
-        else:
-            return f"range({start}, {stop}, {step})"
-
-    def __reversed__(self):
-        start, stop, step = self.start, self.stop, self.step
-        if step < 1:
-            width = start - stop
-            if width <= 0:
-                return iter(())
-            revstep = -step
-            ll = (width // revstep) + min(1, width % revstep)
-            tail_space = width - ((ll - 1) * revstep)
-            return iter(SymbolicRange(stop + tail_space, start + tail_space, revstep))
-        else:
-            width = stop - start
-            if width <= 0:
-                return iter(())
-            ll = (width // step) + min(1, width % step)
-            tail_space = width - ((ll - 1) * step)
-            return iter(SymbolicRange(stop - tail_space, start - tail_space, -step))
-
-
-class SymbolicList(ShellMutableSequence):
-    def __init__(self, arg: Union[Sequence, str], typ=list):
-        if isinstance(arg, str):
-            ShellMutableSequence.__init__(
-                self, SymbolicArrayBasedUniformTuple(arg, typ)
-            )
-        else:
-            ShellMutableSequence.__init__(self, arg)
-
-    def __mod__(self, *a):
-        raise TypeError
-
-
-class SymbolicTuple(ShellSequence):
-    def __init__(self, arg: Union[Sequence, str], typ=tuple):
-        if isinstance(arg, str):
-            ShellSequence.__init__(self, SymbolicArrayBasedUniformTuple(arg, typ))
-        else:
-            ShellSequence.__init__(self, arg)
-
-
-class SymbolicBoundedIntTuple(collections.abc.Sequence):
-    def __init__(self, ranges: List[Tuple[int, int]], varname: str):
-        assert not is_tracing()
-        assert ranges
-        self._ranges = ranges
-        self._varname = varname
-        self._len = SymbolicBoundedInt(varname + "len", int, 0, None)
-        self._created_vars: List[SymbolicInt] = []
-        self._new_var_queue: List[SymbolicInt] = []
-
-    def __ch_deep_realize__(self, memo):
-        # Right now, SymbolicBoundedIntTuple falls short of being a CrossHairValue,
-        # but it happens to be handy to have it realize like one would.
-        concrete_size = realize(self._len)
-        self._create_up_to(concrete_size)
-        return tuple(realize(v) for v in self._created_vars[:concrete_size])
-
-    def _smt_for_python_eq(self, other_value: Any) -> Optional[smt.ExprRef]:
-        """See :func:`~crosshair.core.smt_for_python_eq`"""
-        if isinstance(other_value, CrossHairValue):
-            return None
-        try:
-            otherlen = len(other_value)
-        except TypeError:
-            return None
-        assert isinstance(otherlen, int)
-        requirements = [smt.eq(self._len.var, smt.int_val(otherlen))]
-        if otherlen == 0:
-            return requirements[0]
-
-        for my_value, other_value in zip(
-            self._get_smt_component_prefix(otherlen), other_value
-        ):
-            other_value_smt = SymbolicInt._coerce_to_smt_sort(other_value)
-            if other_value_smt is None:
-                return None
-            requirements.append(smt.eq(my_value.var, other_value_smt))
-        return smt.and_(*requirements)
-
-    @assert_tracing(False)
-    def _create_up_to(self, size: int) -> None:
-        new_var_queue = self._new_var_queue
-        num_to_add = size - len(self._created_vars)
-        if len(new_var_queue) < num_to_add:
-            self._queue_up_to(size)
-        self._new_var_queue = new_var_queue[num_to_add:]
-        self._created_vars.extend(new_var_queue[:num_to_add])
-
-    def _get_smt_component_prefix(self, num_components: int) -> List[smt.ExprRef]:
-        if num_components < len(self._created_vars):
-            return self._created_vars[:num_components]
-        else:
-            self._queue_up_to(num_components)
-            num_from_queue = num_components - len(self._created_vars)
-            return self._created_vars + self._new_var_queue[:num_from_queue]
-
-    def _queue_up_to(self, size: int) -> None:
-        space = context_statespace()
-        new_var_queue = self._new_var_queue
-        starting_idx = len(self._created_vars) + len(new_var_queue)
-        num_to_add = size - starting_idx
-        ranges = self._ranges
-        for idx in range(num_to_add):
-            varname = self._varname + "@" + str(starting_idx + idx)
-            if len(ranges) <= 1:
-                new_var_queue.append(SymbolicBoundedInt(varname, int, *ranges[0]))
-            else:
-                smtval = smt.const(varname, smt.int_sort)
-                constraints = [
-                    smt.and_(
-                        smt.le(smt.int_val(minval), smtval),
-                        smt.le(smtval, smt.int_val(maxval)),
-                    )
-                    for minval, maxval in ranges
-                ]
-                space.add(smt.or_(*constraints))
-                global_min = min(start for start, _ in ranges)
-                global_max = max(end for _, end in ranges)
-                new_var_queue.append(
-                    SymbolicBoundedInt(smtval, int, global_min, global_max)
-                )
-            if idx % 1_000 == 999:
-                space.check_timeout()
-
-    def __len__(self):
-        return self._len
-
-    def __bool__(self) -> bool:
-        with NoTracing():
-            return SymbolicBool(smt.gt(self._len.var, _SMT_INT_ZERO)).__bool__()
-
-    def __eq__(self, other):
-        if self is other:
-            return True
-        if not is_iterable(other):
-            return False
-        otherlen = len(other)
-        with NoTracing():
-            otherlen = realize(otherlen)
-            constraints = [smt.eq(self._len.var, smt.int_val(otherlen))]
-            for int1, int2 in zip(
-                self._get_smt_component_prefix(otherlen), tracing_iter(other)
-            ):
-                smtint2 = force_to_smt_sort(int2, SymbolicInt)
-                constraints.append(smt.eq(int1.var, smtint2))
-            return SymbolicBool(smt.and_(*constraints))
-
-    def __hash__(self):
-        return hash(tuple(self))
-
-    def __repr__(self):
-        return str(tuple(self))
-
-    def __iter__(self):
-        with NoTracing():
-            my_len = self._len
-            created_vars = self._created_vars
-            idx = 0
-            while True:
-                needed_size = idx + 1
-                with ResumedTracing():
-                    if not (idx < my_len):
-                        return
-                self._create_up_to(needed_size)
-                with ResumedTracing():
-                    yield created_vars[idx]
-                idx += 1
-
-    def __add__(self, other: object):
-        if isinstance(other, collections.abc.Sequence):
-            return concatenate_sequences(self, other)
-        return NotImplemented
-
-    def __radd__(self, other: object):
-        if isinstance(other, collections.abc.Sequence):
-            return concatenate_sequences(other, self)
-        return NotImplemented
-
-    def __getitem__(self, argument):
-        with NoTracing():
-            space = context_statespace()
-            if isinstance(argument, slice):
-                start, stop, step = argument.start, argument.stop, argument.step
-                if start is None and stop is None and step is None:
-                    return self
-                start, stop, step = realize(start), realize(stop), realize(step)
-                mylen = self._len
-                if (
-                    # Can we use a prefix of my created vars?:
-                    (stop is not None and stop >= 0)  # a non-negative stop is given
-                    and (step is None or step > 0)  # we slice forward
-                    and (
-                        start is None or 0 <= start
-                    )  # start is not negative (handling this would require realizing my length)
-                    and space.smt_fork(
-                        smt.ge(mylen.var, smt.int_val(stop))
-                    )  # stop doesn't exceed mny length
-                ):
-                    self._create_up_to(stop)
-                elif (
-                    # Is it ok to return a (lazy) suffix of myself?:
-                    stop is None
-                    and step is None
-                    and (
-                        start is None
-                        or (
-                            0 <= start
-                            and space.smt_fork(smt.ge(mylen.var, smt.int_val(start)))
-                        )
-                    )
-                ):
-                    return SliceView(self, start, mylen)
-                else:
-                    # fallback: realize my exact length
-                    actual_len = realize(mylen)
-                    self._create_up_to(actual_len)
-                    if len(self._created_vars) > actual_len:
-                        raise CrossHairInternal(
-                            f"SymbolicBoundedIntTuple._created_vars exceeded actual length: {len(self._created_vars)} > {actual_len}"
-                        )
-                return self._created_vars[start:stop:step]
-            else:
-                argument = realize(argument)
-                if argument >= 0 and space.smt_fork(
-                    smt.gt(self._len.var, smt.int_val(argument))
-                ):
-                    self._create_up_to(realize(argument) + 1)
-                else:
-                    self._create_up_to(realize(self._len))
-                try:
-                    return self._created_vars[argument]
-                except IndexError:
-                    raise IndexError("string index out of range")
-
-    def index(
-        self,
-        value: object,
-        start: int = _LIST_INDEX_START_DEFAULT,
-        stop: int = _LIST_INDEX_STOP_DEFAULT,
-    ) -> int:
-        try:
-            start, stop = start.__index__(), stop.__index__()
-        except AttributeError:
-            # Re-create the error that list.index would give on bad start/stop values:
-            raise TypeError(
-                "slice indices must be integers or have an __index__ method"
-            )
-        mylen = len(self)
-        if start < 0:
-            start += mylen
-        if stop < 0:
-            stop += mylen
-        start = 0 if start is _LIST_INDEX_START_DEFAULT else max(start, 0)
-        stop = mylen if stop is _LIST_INDEX_STOP_DEFAULT else min(stop, mylen)
-        for idx in range(start, stop):
-            if self[idx] == value:
-                return idx
-        raise ValueError
-
-
 #
 # Symbolic-making helpers
 #
@@ -3484,27 +2749,6 @@ def make_float(varname: str, pytype: Type):
         return inf
     else:
         return chosen_typ(varname, pytype)
-
-
-def make_tuple(creator: SymbolicFactory, *type_args):
-    if not type_args and getattr(creator.pytype, "__args__", None) != ():
-        type_args = (object, ...)  # type: ignore
-    if len(type_args) == 2 and type_args[1] == ...:
-        return SymbolicTuple(creator.varname, creator.pytype)
-    elif type_args in ((), ((),)):
-        # In python, the type for the empty tuple is written like Tuple[()]
-        return ()
-    else:
-        return tuple(
-            proxy_for_type(t, creator.varname + "_at_" + str(idx), allow_subtypes=True)
-            for (idx, t) in enumerate(type_args)
-        )
-
-
-def make_range(creator: SymbolicFactory) -> SymbolicRange:
-    step = SymbolicInt(creator.varname + "_step")
-    creator.space.add(smt.distinct(step.var, _SMT_INT_ZERO))
-    return SymbolicRange(creator(int, "_start"), creator(int, "_stop"), step)
 
 
 def make_set(creator: SymbolicFactory, *type_args) -> ShellMutableSet:
@@ -3844,10 +3088,6 @@ def _print(*a: object, **kw: Any) -> None:
     print(*deep_realize(a), **deep_realize(kw))
 
 
-def _range(*a):
-    return SymbolicRange(*a)
-
-
 def _repr(obj: object) -> str:
     """
     post[]: True
@@ -3908,33 +3148,6 @@ def _dict_repr(self):  # de-optimize
     return "{" + contents + "}"
 
 
-def _list_index(
-    self, value, start=_LIST_INDEX_START_DEFAULT, stop=_LIST_INDEX_STOP_DEFAULT
-):
-    with NoTracing():
-        if not isinstance(self, list):
-            raise TypeError
-        if (
-            start is not _LIST_INDEX_START_DEFAULT
-            or stop is not _LIST_INDEX_STOP_DEFAULT
-        ):
-            self = self[start:stop]
-        for idx, self_value in enumerate(self):
-            with ResumedTracing():
-                isequal = value == self_value
-            if isequal:
-                return idx
-        raise ValueError
-
-
-def _list_repr(self):
-    # de-optimize
-    if not isinstance(self, list):
-        raise TypeError
-    contents = ", ".join([repr(x) for x in self])
-    return "[" + contents + "]"
-
-
 def _dict_get(self: dict, key, default=None):
     # Special handling for when concrete dict might be indexed by a symbolic key:
     with NoTracing():
@@ -3991,15 +3204,6 @@ def _isdisjoint_without_hashing(self_type: Type[AbstractSet]) -> Callable:
     return isdisjoint
 
 
-def _tuple_repr(self):
-    if not isinstance(self, tuple):
-        raise TypeError
-    if len(self) == 1:
-        return "(" + repr(self[0]) + ",)"
-    contents = ", ".join(map(repr, self))
-    return "(" + contents + ")"
-
-
 #
 # Registrations
 #
@@ -4024,10 +3228,7 @@ def make_registrations():
     # register_type(int, make_concrete_or_symbolic(SymbolicInt))
     register_type(int, make_concrete_or_symbolic(SymbolicBoundedInt))
     register_type(float, make_concrete_or_symbolic(make_float))
-    register_type(list, make_concrete_or_symbolic(SymbolicList))
     register_type(dict, make_dictionary)
-    register_type(range, make_range)
-    register_type(tuple, make_tuple)
     register_type(set, make_set)
     register_type(frozenset, make_concrete_or_symbolic(SymbolicFrozenSet))
 
@@ -4056,8 +3257,6 @@ def make_registrations():
     # Awaitable,
     # Coroutine: (handled via typeshed)
     # Generator: (handled via typeshed)
-
-    register_type(NamedTuple, lambda p, *t: p(Tuple.__getitem__(tuple(t))))
 
     # re.Pattern and re.Match are registered in relib.py.
 
@@ -4108,15 +3307,7 @@ def make_registrations():
     register_patch(float, _float)
     register_patch(frozenset, _frozenset)
     register_patch(int, _int)
-    register_patch(range, _range)
     register_patch(set, _set)
-
-    # Patches on list
-    register_patch(list.__len__, with_checked_self(list, "__len__"))
-    register_patch(list.__repr__, _list_repr)
-    register_patch(list.copy, with_checked_self(list, "copy"))
-    register_patch(list.index, _list_index)
-    register_patch(list.pop, with_checked_self(list, "pop"))
 
     # Patches on dict
     register_patch(dict.__len__, with_checked_self(dict, "__len__"))
@@ -4127,16 +3318,6 @@ def make_registrations():
     # TODO: dict.update (concrete w/ symbolic argument), __getitem__, & more?
     register_patch(dict.get, _dict_get)
     register_patch(dict.values, with_checked_self(dict, "values"))
-
-    # Patches on range
-    register_patch(
-        range.__contains__, with_symbolic_self(SymbolicRange, range.__contains__)
-    )
-    register_patch(
-        range.__getitem__, with_symbolic_self(SymbolicRange, range.__getitem__)
-    )
-    register_patch(range.count, with_symbolic_self(SymbolicRange, range.count))
-    register_patch(range.index, with_symbolic_self(SymbolicRange, range.index))
 
     # Patches on set/frozenset
     register_patch(set.__repr__, _set_repr)
@@ -4168,18 +3349,16 @@ def make_registrations():
     register_patch(float.hex, with_checked_self(float, "hex"))
     register_patch(float.is_integer, with_checked_self(float, "is_integer"))
 
-    # Patches on tuples
-    register_patch(tuple.__repr__, _tuple_repr)
-
     setup_binops()
 
+    sequences.make_registrations()
     strings.make_registrations()
     byteslike.make_registrations()
     objects.make_registrations()
 
 
 # Submodules import from this module, so they are imported last.
-from crosshair.libimpl.builtinslib import byteslike, objects, strings
+from crosshair.libimpl.builtinslib import byteslike, objects, sequences, strings
 from crosshair.libimpl.builtinslib.byteslike import SymbolicBytes
 from crosshair.libimpl.builtinslib.objects import SymbolicObject, SymbolicType
 from crosshair.libimpl.builtinslib.strings import AnySymbolicStr, LazyIntSymbolicStr

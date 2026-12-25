@@ -21,9 +21,15 @@ from crosshair.core import (
 from crosshair.libimpl.builtinslib import (
     _MISSING,
     _ORD_OF_ZERO,
-    SymbolicBoundedIntTuple,
     SymbolicIntable,
     _Missing,
+)
+from crosshair.libimpl.builtinslib.sequences import (
+    ShellMutableSequence,
+    ShellSequence,
+    SliceView,
+    SymbolicBoundedIntTuple,
+    compose_slices,
 )
 from crosshair.libimpl.builtinslib.strings import LazyIntSymbolicStr
 from crosshair.libimpl.builtinslib.text import (
@@ -31,12 +37,6 @@ from crosshair.libimpl.builtinslib.text import (
     _join,
     _make_percent_format,
     select_first,
-)
-from crosshair.simplestructs import (
-    ShellMutableSequence,
-    ShellSequence,
-    SliceView,
-    compose_slices,
 )
 from crosshair.tracers import NoTracing, ResumedTracing, is_tracing, tracing_iter
 from crosshair.util import CrossHairValue, assert_tracing, is_bytes_like, is_iterable

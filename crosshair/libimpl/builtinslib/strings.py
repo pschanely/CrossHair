@@ -22,13 +22,17 @@ from crosshair.core import (
 )
 from crosshair.libimpl.builtinslib import (
     SymbolicBool,
-    SymbolicBoundedIntTuple,
     SymbolicInt,
-    SymbolicList,
     invoke_dunder,
     make_concrete_or_symbolic,
     smt_not,
     typeable_value,
+)
+from crosshair.libimpl.builtinslib.sequences import (
+    SequenceConcatenation,
+    SliceView,
+    SymbolicBoundedIntTuple,
+    SymbolicList,
 )
 from crosshair.libimpl.builtinslib.text import (
     AbcString,
@@ -36,7 +40,6 @@ from crosshair.libimpl.builtinslib.text import (
     _make_percent_format,
     select_first,
 )
-from crosshair.simplestructs import SequenceConcatenation, SliceView
 from crosshair.statespace import context_statespace
 from crosshair.tracers import NoTracing, ResumedTracing, is_tracing
 from crosshair.unicode_categories import (

@@ -18,18 +18,20 @@ from crosshair.libimpl.builtinslib import (
     ModelingDirector,
     SymbolicBool,
     SymbolicInt,
-    SymbolicList,
-    SymbolicRange,
     _repr,
     invoke_dunder,
     python_types_using_atomic_symbolics,
+)
+from crosshair.libimpl.builtinslib.sequences import (
+    SliceView,
+    SymbolicList,
+    SymbolicRange,
 )
 from crosshair.libimpl.builtinslib.strings import AnySymbolicStr
 from crosshair.simplestructs import (
     LinearSet,
     ShellMutableSet,
     SimpleDict,
-    SliceView,
     dict_items,
     dict_keys,
 )
