@@ -223,6 +223,14 @@ def test_bool_as_numbers(space: StateSpace) -> None:
         assert not space.is_possible(result == 3)
 
 
+@pytest.mark.parametrize("seq", [b"ab", "ab", [1], (1,)])
+def test_bool_repeats_concrete_sequence(space, seq) -> None:
+    b = proxy_for_type(bool, "b")
+    with ResumedTracing():
+        repeated = seq * b
+        assert repeated == (seq if b else seq[:0])
+
+
 def test_int___floordiv___ok() -> None:
     for n_val in (5, -5):
         for d_val in (5, 3, -3, -5):
@@ -2719,6 +2727,16 @@ def test_str_contains():
         assert small not in "b"
         assert "c" in small
         assert "cd" not in small
+
+
+def test_str_contains_symbolic_slice_in_concrete(space):
+    s = proxy_for_type(str, "s")
+    i = proxy_for_type(int, "i")
+    with ResumedTracing():
+        space.add(s == "abc")
+        space.add(i == 1)
+        assert s[i:] in "xbc"
+        assert s[i:] not in "xyz"
 
 
 def test_str_deep_realize():

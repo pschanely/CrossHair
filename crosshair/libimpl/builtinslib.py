@@ -1479,8 +1479,7 @@ class SymbolicBool(SymbolicIntable, AtomicSymbolicValue):
         return self.__bool__().__hash__()
 
     def __index__(self):
-        with NoTracing():
-            return SymbolicInt(smt.ite(self.var, smt.int_val(1), smt.int_val(0)))
+        return int(self.__ch_realize__())
 
     def __bool__(self) -> bool:
         return self.__ch_realize__()
@@ -6094,11 +6093,11 @@ def _str_contains(
             raise TypeError
         if not isinstance(other, AnySymbolicStr):
             return self.__contains__(other)
-        len_to_find = realize(other.__len__())
         my_codepoints = [ord(c) for c in self]
-        num_options = len(self) + 1 - len_to_find
         with ResumedTracing():
+            len_to_find = realize(len(other))
             other_codepoints: List = [ord(c) for c in other]
+        num_options = len(self) + 1 - len_to_find
         other_codepoints = list(map(SymbolicInt._coerce_to_smt_sort, other_codepoints))
         codepoint_options = [
             my_codepoints[i : i + len_to_find] for i in range(num_options)
