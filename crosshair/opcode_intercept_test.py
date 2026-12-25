@@ -17,8 +17,8 @@ from crosshair.libimpl.builtinslib import (
     SymbolicBool,
     SymbolicBoundedInt,
     SymbolicInt,
-    SymbolicType,
 )
+from crosshair.libimpl.builtinslib.objects import SymbolicType
 from crosshair.opcode_intercept import FormatValueInterceptor, reachable_sequence_pairs
 from crosshair.statespace import POST_FAIL, MessageType
 from crosshair.test_util import check_states

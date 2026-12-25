@@ -8,7 +8,6 @@ import enum
 import inspect
 import math
 import operator
-import re
 import sys
 from abc import ABC, abstractmethod
 from array import array
@@ -38,7 +37,6 @@ from typing import (
     TypedDict,
     TypeVar,
     Union,
-    get_type_hints,
 )
 from unittest.mock import patch
 
@@ -48,7 +46,6 @@ import typing_extensions
 from crosshair import smt, type_repo
 from crosshair.behavior_compare import compare_returns, summarize_execution
 from crosshair.core import (
-    analyze_function,
     deep_realize,
     pin_to,
     proxy_for_type,
@@ -57,7 +54,6 @@ from crosshair.core import (
     smt_for_unification,
     standalone_statespace,
 )
-from crosshair.core_and_libs import run_checkables
 from crosshair.dynamic_typing import origin_of
 from crosshair.libimpl.builtinslib import (
     _INT_TO_FLOAT_OVERFLOW_BOUNDARY,
@@ -71,13 +67,12 @@ from crosshair.libimpl.builtinslib import (
     SymbolicBoundedIntTuple,
     SymbolicInt,
     SymbolicList,
-    SymbolicObject,
     SymbolicRange,
-    SymbolicType,
     crosshair_types_for_python_type,
     smt_not,
 )
 from crosshair.libimpl.builtinslib.byteslike import SymbolicByteArray, SymbolicBytes
+from crosshair.libimpl.builtinslib.objects import SymbolicType
 from crosshair.options import AnalysisOptionSet
 from crosshair.statespace import (
     CANNOT_CONFIRM,
@@ -87,7 +82,7 @@ from crosshair.statespace import (
     MessageType,
     StateSpace,
 )
-from crosshair.test_util import check_exec_err, check_messages, check_states
+from crosshair.test_util import check_exec_err, check_states
 from crosshair.tracers import NoTracing, ResumedTracing
 from crosshair.util import (
     CrossHairInternal,
@@ -95,16 +90,6 @@ from crosshair.util import (
     CrossHairValue,
     IgnoreAttempt,
 )
-
-
-class Cat:
-    def size(self) -> int:
-        return 1
-
-
-class BiggerCat(Cat):
-    def size(self) -> int:
-        return 2
 
 
 class AbstractBase(ABC):
@@ -129,21 +114,6 @@ class Color(enum.Enum):
     GREEN = 2
 
 
-@dataclasses.dataclass
-class SmokeDetector:
-    """inv: not (self._is_plugged_in and self._in_original_packaging)"""
-
-    _in_original_packaging: bool
-    _is_plugged_in: bool
-
-    def signaling_alarm(self, air_samples: List[str]) -> bool:
-        """
-        pre: self._is_plugged_in
-        post: implies('smoke' in air_samples, _ == True)
-        """
-        return "smoke" in air_samples
-
-
 class Movie(TypedDict):
     name: str
     year: int
@@ -155,7 +125,7 @@ NAN = float("nan")
 
 def test_crosshair_types_for_python_type() -> None:
     assert crosshair_types_for_python_type(int) == ((SymbolicInt, 1.0),)
-    assert crosshair_types_for_python_type(SmokeDetector) == ()
+    assert crosshair_types_for_python_type(ConcreteSubclass) == ()
 
 
 def test_isinstance():
@@ -1169,13 +1139,6 @@ def test_proxy_reports_emulated_type_attributes(space, typ):
         assert dir(x) == dir(pytype)
     assert x.__class__ is proxy_class
     assert not isinstance(x, pytype)
-
-
-def test_symbolic_type_reports_realized_doc(space):
-    t = proxy_for_type(type, "t")
-    with ResumedTracing():
-        doc = t.__doc__
-    assert doc == realize(t).__doc__
 
 
 def test_getdoc_on_symbolic_int() -> None:
@@ -2564,21 +2527,6 @@ def test_str_maketrans_accepts_symbolic_strs(space):
         space.add(len(src) == len(dst))
         result = str.maketrans(src, dst, drop)
     assert result == str.maketrans(realize(src), realize(dst), realize(drop))
-
-
-def test_object_deep_realize():
-    @dataclasses.dataclass
-    class Container:
-        contents: int
-
-    with standalone_statespace as space, NoTracing():
-        a = SymbolicObject("a", Container)
-        shallow = realize(a)
-        assert type(shallow) is Container
-        assert type(shallow.contents) is not int
-        deep = deep_realize(a)
-        assert type(deep) is Container
-        assert type(deep.contents) is int
 
 
 def test_seq_string_deep_realize():
@@ -4529,106 +4477,6 @@ def test_enum_in_container() -> None:
     check_states(f, POST_FAIL)
 
 
-def test_type_issubclass_ok(space: StateSpace) -> None:
-    typ = proxy_for_type(Type[SmokeDetector], "typ")
-    with ResumedTracing():
-        sub_ok = issubclass(typ, SmokeDetector)
-    # issubclass on a symbolic Type[...] stays a CrossHair boolean until realize.
-    assert isinstance(sub_ok, CrossHairValue)
-    assert realize(sub_ok)
-
-
-def test_type_can_be_a_subclass() -> None:
-    def f(typ: Type[Cat]):
-        """post: _ == "<class '__main__.Cat'>" """
-        return str(typ)
-
-    # False when the type is instantiated as "BiggerCat":
-    check_states(f, POST_FAIL)
-
-
-def test_type_issubclass_fail() -> None:
-    def f(typ: Type):
-        """post: _"""
-        return issubclass(typ, str)
-
-    check_states(f, POST_FAIL)
-
-
-def test_type_symbolics_without_literal_types() -> None:
-    def f(typ1: Type, typ2: Type[bool], typ3: Type):
-        """post: implies(_, issubclass(typ1, typ3))"""
-        # The counterexample we expect: typ1==str typ2==bool typ3==int
-        return issubclass(typ2, typ3) and typ2 != typ3
-
-    check_states(
-        f,
-        POST_FAIL,
-    )
-
-
-def test_type_instance_creation(space: StateSpace) -> None:
-    t = proxy_for_type(Type[Cat], "t")
-    with ResumedTracing():
-        inst = t()
-        assert inst.size() > 0
-
-
-class Annotated2d:
-    x: int
-    y: int
-
-
-def test_type_annotations_delegate_to_realized_type(space) -> None:
-    t = proxy_for_type(Type[Annotated2d], "t")
-    with ResumedTracing():
-        assert t.__annotations__ == {"x": int, "y": int}
-
-
-def test_callable_annotations_are_empty(space) -> None:
-    f = proxy_for_type(Callable[[int], int], "f")
-    with ResumedTracing():
-        assert f.__annotations__ == {}
-
-
-def test_type_comparison() -> None:
-    def f(t: Type) -> bool:
-        """post: _"""
-        return t == int
-
-    check_states(f, POST_FAIL)
-
-
-def test_type_as_bool(space: StateSpace) -> None:
-    t = proxy_for_type(Type, "t")
-    with ResumedTracing():
-        assert bool(t)
-
-
-def test_type_generic_object_and_type() -> None:
-    def f(thing: object, detector_kind: Type[SmokeDetector]):
-        """post: True"""
-        if isinstance(thing, detector_kind):
-            return thing._is_plugged_in
-        return False
-
-    check_states(f, CANNOT_CONFIRM)
-
-
-def test_object___eq__() -> None:
-    def f(thing: object, i: int):
-        """post: not _"""
-        return thing == i
-
-    check_states(f, POST_FAIL)
-
-
-def test_object_get_type_hints(space: StateSpace) -> None:
-    typ = proxy_for_type(type, "typ")
-    with ResumedTracing():
-        get_type_hints(typ)
-
-
 def test_issubclass_abc():
     with standalone_statespace as space:
         with NoTracing():
@@ -4646,30 +4494,6 @@ def test_issubclass_abc():
                 realize(dict_subtype)
 
 
-def test_object_with_comparison():
-    def f(obj):
-        """post: _"""
-        return obj != b"abc"
-
-    check_states(f, POST_FAIL)
-
-
-def test_object_addition():
-    def f(a, b):
-        """post: True"""
-        return a + b
-
-    actual, expected = check_messages(
-        analyze_function(f),
-        state=MessageType.EXEC_ERR,
-        # We check the message here, because we used to produce an
-        # (incorrect) counterexample of f('', '')
-        # See https://github.com/pschanely/CrossHair/issues/235
-        message="TypeError:  when calling f('', 0)",
-    )
-    assert actual == expected
-
-
 def test_invoke_integer():
     # https://github.com/pschanely/CrossHair/issues/236
     def f(a: int):
@@ -4677,101 +4501,6 @@ def test_invoke_integer():
         return a(1)  # type: ignore
 
     check_states(f, EXEC_ERR)
-
-
-def test_callable_zero_args() -> None:
-    def f(size: int, initializer: Callable[[], int]) -> Tuple[int, ...]:
-        """
-        pre: size >= 1
-        post: _[0] != 707
-        """
-        return tuple(initializer() for _ in range(size))
-
-    check_states(f, POST_FAIL)
-
-
-@pytest.mark.smoke
-def test_callable_one_arg() -> None:
-    def f(size: int, mapfn: Callable[[int], int]) -> Tuple[int, ...]:
-        """
-        pre: size >= 1
-        post: _[0] != 707
-        """
-        return tuple(mapfn(i) for i in range(size))
-
-    check_states(f, POST_FAIL)
-
-
-def test_callable_two_args() -> None:
-    def f(i: int, c: Callable[[int, int], int]) -> int:
-        """post: _ != i"""
-        return c(i, i)
-
-    check_states(f, POST_FAIL)
-
-
-def test_callable_as_bool() -> None:
-    def f(fn: Callable[[int], int]) -> bool:
-        """post: _"""
-        return bool(fn)
-
-    check_states(f, CONFIRMED)
-
-
-def test_callable_can_return_different_values(space) -> None:
-    fn = proxy_for_type(Callable[[], int], "fn")
-    with ResumedTracing():
-        first_return = fn()
-        second_return = fn()
-        returns_are_equal = first_return == second_return
-        returns_are_not_equal = first_return != second_return
-    assert space.is_possible(returns_are_equal)
-    assert space.is_possible(returns_are_not_equal)
-
-
-def test_callable_copy_after_exhaustion(space) -> None:
-    fn = proxy_for_type(Callable[[], int], "fn")
-    with ResumedTracing():
-        space.add(len(fn.values) == 1)
-        first_return = fn()
-        fn()
-        with NoTracing():
-            fn_copy = copy.copy(fn)
-        returns_can_differ = fn_copy() != first_return
-    assert not space.is_possible(returns_can_differ)
-
-
-@pytest.mark.smoke
-def test_callable_repr() -> None:
-    def f(f1: Callable[[int], int]) -> int:
-        """post: _ != 1234"""
-        return f1(4)
-
-    messages = run_checkables(analyze_function(f))
-    assert len(messages) == 1
-    assert re.compile(
-        r"false when calling f\(.*lambda.*\(which returns 1234\)"
-    ).fullmatch(messages[0].message)
-
-
-def test_callable_with_typevar_in_args() -> None:
-    T = TypeVar("T")
-
-    def f(a: Callable[[T], int], x: T) -> int:
-        """post: _ != 42"""
-        return a(x)
-
-    check_states(f, POST_FAIL)
-
-
-def test_callable_with_typevar_in_return() -> None:
-    T = TypeVar("T")
-
-    def f(a: Callable[[int], T], x: int) -> T:
-        """post: _"""
-        return a(x)
-
-    check_states(f, POST_FAIL)
 
 
 def TODO_test_callable_with_typevars() -> None:
