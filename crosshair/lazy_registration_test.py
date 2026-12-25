@@ -346,6 +346,10 @@ def test_load_lazy_registrations_propagates_callback_import_error(
         load_lazy_registrations([mod_name])
 
 
+@pytest.mark.skipif(
+    sys.version_info >= (3, 15),
+    reason="Python 3.15 removed legacy load_module() loader support from importlib",
+)
 def test_legacy_load_module_loader_supported_and_restored(lazy_cleanup):
     modules, _, _, finders = lazy_cleanup
     mod_name = "_ch_lazy_legacy_mod"
