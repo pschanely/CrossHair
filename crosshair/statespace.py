@@ -732,25 +732,20 @@ _LONGEST_SMT_TIMEOUT = 2**31 - 1
 
 class DeadlineSolver(smt.Solver):
     """
-    A solver whose checks also stop near a deadline.
+    A solver whose checks stop near a deadline.
 
-    Each check's time limit is the configured timeout, or the time remaining (as
-    reported by ``remaining_time``, in seconds) rounded up to a power of two
-    milliseconds, whichever is less.
+    Each check's time limit is the time remaining (as reported by
+    ``remaining_time``, in seconds) rounded up to a power of two milliseconds.
     """
 
     def __init__(self, remaining_time: Callable[[], float]) -> None:
         super().__init__()
         self._remaining_time = remaining_time
-        self._timeout = _LONGEST_SMT_TIMEOUT
         self._applied_timeout: Optional[int] = None
 
-    def set_timeout(self, milliseconds: int) -> None:
-        self._timeout = milliseconds
-
     def is_sat(self, *assumptions: smt.ExprRef) -> bool:
-        timeout = self._timeout
         remaining_ms = int(max(self._remaining_time(), 0.0) * 1000) + 1
+        timeout = _LONGEST_SMT_TIMEOUT
         if remaining_ms < timeout:
             timeout = 1 << (remaining_ms - 1).bit_length()
         if timeout != self._applied_timeout:
@@ -769,15 +764,9 @@ class StateSpace:
     def __init__(
         self,
         execution_deadline: float,  # using time.process_time()
-        model_check_timeout: float,  # supplied to Z3, so wall clock time
         search_root: RootNode,
     ):
         self.solver = DeadlineSolver(self.remaining_time)
-        if model_check_timeout < 1 << 63:
-            self.smt_timeout: Optional[int] = int(model_check_timeout * 1000 + 1)
-            self.solver.set_timeout(self.smt_timeout)
-        else:
-            self.smt_timeout = None
         # Optional deterministic per-check work budget (see CROSSHAIR_SMT_RLIMIT).
         # A solver timeout is wall-clock and only softly enforced -- a hard query can
         # overrun it into minutes (observed on Windows), wedging a run. `rlimit`
@@ -1369,14 +1358,11 @@ class StateSpace:
         self._deferred_assumptions.append((description, checker))
 
     def extend_timeouts(
-        self, constant_factor: float = 0.0, smt_multiple: Optional[float] = None
+        self, constant_factor: float = 0.0, rlimit_multiple: Optional[float] = None
     ) -> None:
         self.execution_deadline += constant_factor
-        if self.smt_timeout is not None and smt_multiple is not None:
-            self.smt_timeout = int(self.smt_timeout * smt_multiple)
-            self.solver.set_timeout(self.smt_timeout)
-        if self.smt_rlimit is not None and smt_multiple is not None:
-            self.smt_rlimit = int(self.smt_rlimit * smt_multiple)
+        if self.smt_rlimit is not None and rlimit_multiple is not None:
+            self.smt_rlimit = int(self.smt_rlimit * rlimit_multiple)
             self.solver.set_rlimit(self.smt_rlimit)
 
     @overload
@@ -1421,7 +1407,7 @@ class StateSpace:
                 return
             # Give ourselves a time extension for deferred assumptions and
             # (likely) counterexample generation to follow.
-            self.extend_timeouts(constant_factor=4.0, smt_multiple=2.0)
+            self.extend_timeouts(constant_factor=4.0, rlimit_multiple=2.0)
             for description, checker in self._deferred_assumptions:
                 with ResumedTracing():
                     check_ret = checker()
@@ -1503,5 +1489,5 @@ class StateSpace:
 
 class SimpleStateSpace(StateSpace):
     def __init__(self):
-        super().__init__(process_time() + 10000.0, 10000.0, RootNode())
+        super().__init__(process_time() + 10000.0, RootNode())
         self.mark_all_parent_frames()

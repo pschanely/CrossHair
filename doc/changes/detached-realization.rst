@@ -3,3 +3,8 @@
   After a counterexample is found, CrossHair now realizes values from the
   solver's existing model instead of making extra solver checks, which also
   speeds up counterexample reporting.
+* Each solver check may now use all of the time left in the current path
+  (``--per_path_timeout``), instead of half of the path's timeout. Previously, a
+  query that needed more than half of the budget ended the path as unknown,
+  which could prevent CrossHair from meeting preconditions that only IEEE float
+  semantics satisfy.
