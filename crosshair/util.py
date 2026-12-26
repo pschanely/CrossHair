@@ -582,7 +582,7 @@ class EvalFriendlyReprContext:
                 str_or_ref = hex(obj)
             if isinstance(str_or_ref, ReferencedIdentifier):
                 self.repr_references.add(str_or_ref)
-                return str_or_ref.qualname
+                return str_or_ref.qualname.rsplit("<locals>.", 1)[-1]
             value_str = str_or_ref
             if isinstance(obj, (ATOMIC_IMMUTABLE_TYPES, Enum)):
                 return value_str

@@ -1,10 +1,12 @@
 import builtins
+import collections
 import enum
 import re
+import sys
 import traceback
 from dataclasses import dataclass
 from inspect import BoundArguments
-from typing import Callable, List, Optional, Set, TextIO, Tuple, Type
+from typing import Callable, Dict, List, Optional, Set, TextIO, Tuple
 
 from crosshair.core import (
     ExceptionFilter,
@@ -24,11 +26,9 @@ from crosshair.tracers import (
 )
 from crosshair.util import (
     ReferencedIdentifier,
-    callable_identifier,
     ch_stack,
     debug,
     format_boundargs,
-    name_of_type,
 )
 
 
@@ -42,7 +42,7 @@ class PathSummary:
     args: BoundArguments
     formatted_args: str
     result: str
-    exc: Optional[Type[BaseException]]
+    exc_type: Optional[str]
     exc_message: Optional[str]
     post_args: BoundArguments
     coverage: CoverageResult
@@ -89,6 +89,11 @@ def path_cover(
             pre_args = deep_realize(pre_args)
             post_args = deep_realize(post_args)
             ret = reprer.eval_friendly_format(ret, lambda x: builtins.repr(x))
+            exc_type = None
+            if exc is not None:
+                exc_type = reprer.eval_friendly_format(
+                    type(exc), lambda x: builtins.repr(x)
+                )
             references = reprer.repr_references
 
             cov = coverage.get_results(fn)
@@ -103,7 +108,7 @@ def path_cover(
                 pre_args,
                 formatted_pre_args,
                 ret,
-                None if exc is None else type(exc),
+                exc_type,
                 exc_message,
                 post_args,
                 cov,
@@ -160,50 +165,81 @@ def output_eval_exression_paths(
     stdout.flush()
 
 
+_UNRESOLVABLE = object()
+
+
+def _resolve_binding(ref: ReferencedIdentifier) -> Tuple[str, object]:
+    """
+    Find the name that importing `ref` binds, and the value bound to it.
+
+    The value is _UNRESOLVABLE when `ref` does not name a loaded object.
+    """
+    name = ref.qualname.split(".", 1)[0]
+    if ref.modulename == "":
+        return (name, sys.modules.get(name, name))
+    bound = getattr(sys.modules.get(ref.modulename), name, _UNRESOLVABLE)
+    obj = bound
+    for part in ref.qualname.split(".")[1:]:
+        obj = getattr(obj, part, _UNRESOLVABLE)
+    return (name, _UNRESOLVABLE if obj is _UNRESOLVABLE else bound)
+
+
 def import_statements_for_references(references: Set[ReferencedIdentifier]) -> Set[str]:
-    imports: Set[str] = set()
+    """
+    Make the import statements that bind the names used by `references`.
+
+    A module is identified with an empty modulename.
+    References that do not resolve to a loaded object are not imported.
+    Neither is a name that would be bound to more than one value.
+    """
+    values_by_name: Dict[str, List[object]] = collections.defaultdict(list)
+    importable: List[Tuple[str, ReferencedIdentifier]] = []
     for ref in references:
+        name, value = _resolve_binding(ref)
+        if value is _UNRESOLVABLE:
+            continue
+        values_by_name[name].append(value)
+        importable.append((name, ref))
+    imports: Set[str] = set()
+    for name, ref in importable:
         if ref.modulename == "builtins":
+            continue
+        values = values_by_name[name]
+        if any(value is not values[0] for value in values):
             continue
         if ref.modulename == "":
             imports.add(f"import {ref.qualname}")
-            continue
-        if "." in ref.qualname:
-            class_name, _ = ref.qualname.split(".", 1)
-            imports.add(f"from {ref.modulename} import {class_name}")
         else:
-            imports.add(f"from {ref.modulename} import {ref.qualname}")
+            imports.add(f"from {ref.modulename} import {name}")
     return imports
 
 
 def output_pytest_paths(
     fn: Callable, paths: List[PathSummary]
-) -> Tuple[Set[str], List[str]]:
+) -> Tuple[Set[ReferencedIdentifier], List[str]]:
+    """
+    Make pytest test functions for `paths`.
+
+    Returns the identifiers that the tests reference, and the test source lines.
+    """
     fn_name = fn.__qualname__
     lines: List[str] = []
     references = {ReferencedIdentifier(fn.__module__, fn_name)}
-    imports: Set[str] = set()
 
     name_with_underscores = fn_name.replace(".", "_")
     for idx, path in enumerate(paths):
         test_name_suffix = "" if idx == 0 else "_" + str(idx + 1)
         exec_fn = f"{fn_name}({path.formatted_args})"
         lines.append(f"def test_{name_with_underscores}{test_name_suffix}():")
-        if path.exc is None:
+        if path.exc_type is None:
             lines.append(f"    assert {exec_fn} == {path.result}")
         else:
-            imports.add("import pytest")
-            exc_identifier = callable_identifier(path.exc)
-            if "<locals>" in exc_identifier.qualname:
-                raises_args = name_of_type(path.exc)
-            else:
-                references.add(exc_identifier)
-                raises_args = exc_identifier.qualname
+            references.add(ReferencedIdentifier("", "pytest"))
+            raises_args = path.exc_type
             if path.exc_message is not None:
                 raises_args += f", match={repr(re.escape(path.exc_message))}"
             lines.append(f"    with pytest.raises({raises_args}):")
             lines.append(f"        {exec_fn}")
         lines.append("")
         references |= path.references
-    imports |= import_statements_for_references(references)
-    return (imports, lines)
+    return (references, lines)
