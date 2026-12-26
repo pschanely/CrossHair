@@ -21,6 +21,7 @@ from typing import (
     NoReturn,
     Optional,
     Sequence,
+    Set,
     TextIO,
     Union,
     cast,
@@ -56,6 +57,7 @@ from crosshair.options import (
 )
 from crosshair.path_cover import (
     CoverageType,
+    import_statements_for_references,
     output_argument_dictionary_paths,
     output_eval_exression_paths,
     output_pytest_paths,
@@ -66,6 +68,7 @@ from crosshair.pure_importer import prefer_pure_python_imports
 from crosshair.register_contract import REGISTERED_CONTRACTS
 from crosshair.util import (
     ErrorDuringImport,
+    ReferencedIdentifier,
     add_to_pypath,
     debug,
     format_boundargs,
@@ -790,7 +793,8 @@ def cover(
     example_output_format = args.example_output_format
     options.stats = Counter()
     nondeterminism = NondeterminismNotice()
-    imports, lines = set(), []
+    references: Set[ReferencedIdentifier] = set()
+    lines: List[str] = []
     side_effect_seen = False
     for ctxfn in fns:
         debug("Begin cover on", ctxfn.name)
@@ -827,13 +831,13 @@ def cover(
         elif example_output_format == ExampleOutputFormat.EVAL_EXPRESSION:
             output_eval_exression_paths(fn, paths, stdout, stderr)
         elif example_output_format == ExampleOutputFormat.PYTEST:
-            cur_imports, cur_lines = output_pytest_paths(fn, paths)
-            imports |= cur_imports
-            # imports.add(f"import {fn.__qualname__}")
+            cur_references, cur_lines = output_pytest_paths(fn, paths)
+            references |= cur_references
             lines.extend(cur_lines)
         else:
             assert False, "unexpected output format"
     if example_output_format == ExampleOutputFormat.PYTEST:
+        imports = import_statements_for_references(references)
         stdout.write("\n".join(sorted(imports) + [""] + lines) + "\n")
         stdout.flush()
 
