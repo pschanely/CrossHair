@@ -1,4 +1,6 @@
+import operator
 from decimal import (
+    BasicContext,
     Decimal,
     DivisionByZero,
     ExtendedContext,
@@ -34,6 +36,23 @@ def test_mixed_decimal_addition() -> None:
         d2 = proxy_for_type(Decimal, "d2")
         debug("type(d2)", type(d2))
         d1 + d2
+
+
+@pytest.mark.parametrize(
+    "divide",
+    [
+        operator.truediv,
+        BasicContext.divide,
+        lambda d, f: d.remainder_near(f, context=BasicContext),
+    ],
+    ids=["truediv", "context_divide", "remainder_near"],
+)
+def test_division_by_float_is_a_type_error(space, divide):
+    d = proxy_for_type(Decimal, "d")
+    f = proxy_for_type(float, "f")
+    with ResumedTracing():
+        with pytest.raises(TypeError):
+            divide(d, f)
 
 
 def test_external_decimal_context() -> None:
