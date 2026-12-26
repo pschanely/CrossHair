@@ -667,12 +667,15 @@ class ShellMutableSequence(ShellSequence, collections.abc.MutableSequence):
 def flip_slice_vs_bounded_len(
     i: Union[int, slice],
     bounded_len: SymbolicBoundedInt,
+    index_error_message: str = "",
 ) -> Union[int, Tuple[int, int]]:
     def normalize_symbolic_index(idx: int) -> int:
         return idx if idx >= 0 else (bounded_len + idx)
 
     if isinstance(i, Integral):
         if any([i >= bounded_len, i < -bounded_len]):
+            if index_error_message:
+                raise IndexError(index_error_message)
             raise IndexError
         return normalize_symbolic_index(i)
     elif isinstance(i, slice):
@@ -714,8 +717,9 @@ def clip_range_to_bounded_len(
 def process_slice_vs_bounded_len(
     i: Union[int, slice],
     bounded_len: SymbolicBoundedInt,
+    index_error_message: str = "",
 ) -> Union[int, Tuple[int, int]]:
-    ret = flip_slice_vs_bounded_len(i, bounded_len)
+    ret = flip_slice_vs_bounded_len(i, bounded_len, index_error_message)
     if isinstance(ret, tuple):
         start, stop = ret
         return clip_range_to_bounded_len(start, stop, bounded_len)
@@ -950,8 +954,13 @@ class SymbolicArrayBasedUniformTuple(SymbolicSequence):
                     with ResumedTracing():
                         if i.step != 1:
                             return list(self)[i]
+            index_error_message = (
+                "list index out of range" if origin_of(self.python_type) is list else ""
+            )
             with ResumedTracing():
-                idx_or_pair = process_slice_vs_bounded_len(i, self._len_int)
+                idx_or_pair = process_slice_vs_bounded_len(
+                    i, self._len_int, index_error_message
+                )
             if isinstance(idx_or_pair, tuple):
                 start, stop = idx_or_pair
                 with ResumedTracing():
