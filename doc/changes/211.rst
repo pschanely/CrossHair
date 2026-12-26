@@ -1,2 +1,4 @@
 * Added symbolic support for atomic groups (``(?>...)``) and possessive
   quantifiers (``*+``, ``++``, ``?+``, ``{m,n}+``) in regular expressions.
+* Fixed ``RecursionError`` when a regular expression repeats something that
+  can match the empty string (for example, ``(?:a*)*`` or ``(a?)+``).
