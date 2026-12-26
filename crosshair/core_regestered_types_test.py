@@ -108,8 +108,6 @@ def _all_subclasses(cls: type) -> Set[type]:
 
 
 def _class_annotations(cls: type) -> dict:
-    if not hasattr(inspect, "get_annotations"):
-        return cls.__dict__.get("__annotations__", {})
     try:
         return inspect.get_annotations(cls)
     except ValueError:  # e.g. a property that proxies to a wrapped object
