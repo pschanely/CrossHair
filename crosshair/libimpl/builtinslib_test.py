@@ -10,6 +10,7 @@ import math
 import operator
 import sys
 from array import array
+from decimal import Decimal
 from fractions import Fraction
 from numbers import Integral
 from typing import (
@@ -1598,6 +1599,173 @@ def test_percent_format_symbolic_arg(space, template_type, fmt, val):
         else:
             assert type(actual) is template_type
             assert actual == expected
+
+
+@pytest.mark.parametrize(
+    "template,wrap,expected",
+    [
+        ("%s", lambda s: s, "ab"),
+        ("%r", lambda s: ReprIs(s), "ab"),
+        ("<%s|%r>%%", lambda s: (s, ReprIs(s)), "<ab|ab>%"),
+        ("%5s|%-5s|%.1s|%4.1s|%.s", lambda s: (s,) * 5, "   ab|ab   |a|   a|"),
+        ("%(k)s-%(k)5r", lambda s: {"k": ReprIs(s)}, "ab-   ab"),
+        ("%d:%s", lambda s: (7, s), "7:ab"),
+        ("%r", lambda s: ([ReprIs(s)],), "[ab]"),
+    ],
+)
+def test_percent_format_stays_symbolic(space, template, wrap, expected):
+    text = LazyIntSymbolicStr([SymbolicInt("a"), SymbolicInt("b")])
+    with ResumedTracing():
+        for ch in text._codepoints:
+            space.add(ch >= ord("a"))
+            space.add(ch <= ord("z"))
+        actual = template % wrap(text)
+        matches = actual == expected
+        assert space.is_possible(matches)
+        assert space.is_possible(smt_not(matches))
+        space.add(text == "ab")
+        assert not space.is_possible(smt_not(matches))
+
+
+@pytest.mark.parametrize("template", ["%a", "%*s", "%.*r"])
+def test_percent_format_realizes_symbolic_repr(space, template):
+    _, text = _symbolic_text(str, "a\u00e9")
+    args = (ReprIs(text),) if template == "%a" else (3, ReprIs(text))
+    concrete_args = (*args[:-1], ReprIs("a\u00e9"))
+    expected = template.__mod__(concrete_args)
+    with ResumedTracing():
+        actual = template % args
+        assert type(actual) is str
+        assert actual == expected
+
+
+class ReprIs:
+    def __init__(self, text):
+        self.text = text
+
+    def __repr__(self):
+        return self.text
+
+
+class _Width(enum.IntEnum):
+    SIX = 6
+
+
+class _OddFloat(float):
+    def __float__(self):
+        return 99.0
+
+
+class _OddInt(int):
+    def __int__(self):
+        return 99
+
+
+class _RaisingGetattr:
+    def __getattr__(self, name):
+        raise KeyError(name)
+
+
+class _BadRepr:
+    def __repr__(self):
+        return 42
+
+
+@pytest.mark.parametrize(
+    "template,args",
+    [
+        ("%*d", (_Width.SIX, 5)),
+        ("%-*s|", (_Width.SIX, "x")),
+        ("%*s|", (-4, "x")),
+        ("%.*f", (_Width.SIX, 1.5)),
+        ("%*d", ("6", 5)),
+        ("%*s", ("6", "x")),
+        ("%f", _OddFloat(1.5)),
+        ("%d", _OddInt(5)),
+        ("%x", Decimal(1)),
+        ("%d", ReprIs("x")),
+        ("%f", ReprIs("x")),
+        ("%05s|%+5r|% s", ("x", "y", "z")),
+        ("%ls %hd %Li", ("x", 1, 2)),
+        ("%c%c", ("x", 65)),
+        ("%s", _Width.SIX),
+        ("%r", (_Width.SIX,)),
+        ("%s", {"a": 1}),
+        ("%s", [1, "b"]),
+        ("%s", ((1, 2),)),
+        ("%a", "\u00e9\U0001f600'"),
+        ("%.3a", "\u00e9"),
+        ("%s", type("Raw", (), {"__str__": lambda s: _OddFloat(1)})()),
+        ("%r", _BadRepr()),
+        ("%s", (1, 2)),
+        ("%s %s", (1,)),
+        ("%s %s", 1),
+        ("%s", ()),
+        ("plain", ()),
+        ("plain", {}),
+        ("plain", 1),
+        ("%%", ()),
+        ("100%% of %s", "x"),
+        ("%5%|", ()),
+        ("%", ()),
+        ("%s %", (1,)),
+        ("%y", (1,)),
+        ("%s %y", (1, 2)),
+        ("%(a)s %(b)d %%", {"a": 1, "b": 2}),
+        ("%(a)s", {}),
+        ("%(a)s", 1),
+        ("%(a)s", "a"),
+        ("%(a)s", ({"a": 1},)),
+        ("%(a(b)c)s", {"a(b)c": 1}),
+        ("%(a", {"a": 1}),
+        ("%(a)s %s", {"a": 1}),
+        ("%(a)*d", {"a": 1}),
+        ("%()s", {"": 1}),
+        ("%99999999999999999999s", "x"),
+    ],
+)
+def test_percent_format_matches_native(space, template, args):
+    def outcome():
+        try:
+            return template % args
+        except Exception as exc:
+            return type(exc), str(exc)
+
+    expected = outcome()
+    with ResumedTracing():
+        actual = outcome()
+        assert actual == expected
+
+
+def test_percent_format_rejects_huge_width_on_symbolic(space):
+    template = "%99999999999999999999s"
+    text = LazyIntSymbolicStr([SymbolicInt("ch")])
+    with ResumedTracing():
+        with pytest.raises(ValueError, match="width too big"):
+            template % text
+
+
+def test_percent_format_ignores_instance_getattr(space):
+    template = "%s"
+    with ResumedTracing():
+        assert "_RaisingGetattr" in template % _RaisingGetattr()
+
+
+def test_namedtuple_repr_stays_symbolic(space):
+    Point = collections.namedtuple("Point", ["x", "y"])
+    x = SymbolicInt("x")
+    with ResumedTracing():
+        space.add(x >= 0)
+        space.add(x < 10)
+        actual = repr(Point(x, "z"))
+        assert space.is_possible(actual == "Point(x=3, y='z')")
+        assert space.is_possible(actual != "Point(x=3, y='z')")
+
+
+def test_repr_rejects_non_string(space):
+    with ResumedTracing():
+        with pytest.raises(TypeError, match="__repr__ returned non-string"):
+            repr(_BadRepr())
 
 
 @pytest.mark.parametrize("maxsplit", (-1, 0, 1, 2, 5))

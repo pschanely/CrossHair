@@ -3,13 +3,13 @@ import re
 from collections import UserString
 from numbers import Integral
 from sys import version_info
-from typing import Callable, List, Mapping, Sequence, Type, TypeVar, Union
+from typing import List, Mapping, Sequence, Type, TypeVar, Union
 
 from crosshair import smt
-from crosshair.core import deep_realize, realize
+from crosshair.core import realize
 from crosshair.libimpl.builtinslib import SymbolicBool, SymbolicInt, force_to_smt_sort
 from crosshair.tracers import NoTracing
-from crosshair.util import assert_tracing, name_of_type
+from crosshair.util import assert_tracing
 
 # Similar to UserString, but allows you to lazily supply the contents
 # when accessed.
@@ -647,22 +647,3 @@ def _join(self: _T, itr: Sequence, self_type: Type[_T], item_type: Type) -> _T:
             result = result + self  # type: ignore
         result = result + item
     return result
-
-
-def _make_percent_format(typ: type) -> Callable:
-    """Make a ``typ.__mod__`` patch that realizes the formatting arguments."""
-
-    def percent_format(self, other):
-        # Almost nobody uses percent formatting anymore, so it's
-        # probably OK to realize here.
-        # TODO: However, collections.namedtuple still uses percent formatting to
-        # do reprs, so we should consider handling the special case when there
-        # are only "%r" substitutions.
-        if not isinstance(self, typ):
-            raise TypeError(
-                f"descriptor '__mod__' requires a '{typ.__name__}' object but "
-                f"received a '{name_of_type(type(self))}'"
-            )
-        return self.__mod__(deep_realize(other))
-
-    return percent_format
