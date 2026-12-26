@@ -6067,6 +6067,10 @@ class _RealizingFormatArg:
 def _realizing_format_arg(value: object) -> object:
     if type(value) in _NATIVELY_FORMATTED_TYPES or hasattr(value, "__getitem__"):
         return value
+    value_type = type(value)
+    if value_type.__repr__ is object.__repr__ and value_type.__str__ is object.__str__:
+        # Such an object cannot produce a symbolic str, so keep native errors.
+        return value
     return _RealizingFormatArg(value)
 
 

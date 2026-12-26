@@ -2395,12 +2395,37 @@ def test_percent_format_symbolic_str_from_dunder(space, fmt):
 
         __str__ = __repr__
 
-    template = "".join([fmt])
+    template = fmt
     with ResumedTracing():
         actual = template % (Box(),)
         assert type(actual) is str
-        if fmt != "%a":
+        if fmt == "%a":
+            # %a escapes the repr without adding quotes, unlike ascii(str).
+            concrete = realize(symbolic)
+
+            class ConcreteBox:
+                def __repr__(self):
+                    return concrete
+
+            assert actual == "%a" % (ConcreteBox(),)
+        else:
             assert actual == symbolic
+
+
+def test_percent_format_symbolic_str_from_dunder_tuple(space):
+    symbolic = proxy_for_type(str, "symbolic")
+
+    class Box:
+        def __repr__(self):
+            return symbolic
+
+        __str__ = __repr__
+
+    obj = Box()
+    with ResumedTracing():
+        actual = "%r %s" % (obj, obj)
+        assert type(actual) is str
+        assert actual == symbolic + " " + symbolic
 
 
 def test_sys_intern_symbolic_str(space):
