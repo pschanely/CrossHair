@@ -1,0 +1,1 @@
+Preserve CPython's exception message when indexing a symbolic list out of range.

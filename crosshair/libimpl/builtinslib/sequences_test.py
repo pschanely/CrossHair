@@ -1093,6 +1093,18 @@ def test_list_copy_compare_without_forking(space):
         assert not space.is_possible(smt_not(are_same))
 
 
+def test_list_subscript_out_of_range_message():
+    def f(items: List[int]) -> str:
+        """post: _ != 'list index out of range'"""
+        try:
+            items[5]
+        except IndexError as exc:
+            return str(exc)
+        return ""
+
+    check_states(f, POST_FAIL)
+
+
 def test_list_index_on_concrete(space) -> None:
     i = proxy_for_type(int, "i")
     with ResumedTracing():
