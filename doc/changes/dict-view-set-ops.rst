@@ -8,7 +8,7 @@
   ``|``, ``-``, and ``^`` with a concrete dict view on the left, when the right
   operand is symbolic or is a list or tuple containing symbolic values.
 * Symbolic dict views now report the native view types from ``type()`` and
-  ``isinstance()``, have the ``mapping`` attribute (Python 3.10+), and
+  ``isinstance()``, have the ``mapping`` attribute, and
   realize to native views.
 * Fixed ``x in d.items()`` on a symbolic dict raising an error, rather than
   returning ``False``, when ``x`` is not a 2-tuple.

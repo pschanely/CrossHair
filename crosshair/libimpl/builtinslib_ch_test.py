@@ -554,12 +554,10 @@ def check_seq_concat_and_slice(seq1: List[int], seq2: List[int], slc: slice):
 # Check int methods
 
 
-if sys.version_info >= (3, 10):
-
-    def check_int_bit_count(val: int):
-        """post: _"""
-        realize(val in range(-3, 3))
-        return compare_results(lambda v: v.bit_count(), val)
+def check_int_bit_count(val: int):
+    """post: _"""
+    realize(val in range(-3, 3))
+    return compare_results(lambda v: v.bit_count(), val)
 
 
 def check_int_bit_length(val: int):

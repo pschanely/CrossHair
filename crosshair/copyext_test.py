@@ -1,4 +1,3 @@
-import sys
 from copy import deepcopy
 from threading import RLock
 from typing import Dict, List, Tuple
@@ -171,9 +170,6 @@ def test_deepcopyext_best_effort_reconstructs_traced(cls, space):
     assert output is not original
 
 
-@pytest.mark.skipif(
-    sys.version_info < (3, 10), reason="dict views not inspect-able before python 3.10"
-)
 def test_fsum_accepts_dict_values_argument(space):
     d = {"a": proxy_for_type(int, "b")}
     realized_vals = deepcopyext(d.values(), CopyMode.REALIZE, {})

@@ -1,5 +1,4 @@
 import collections.abc
-import sys
 from typing import (
     Dict,
     Hashable,
@@ -421,7 +420,6 @@ def test_symbolic_dict_items_contains_unhashable_key(space: StateSpace) -> None:
             ([], "ten") in a.items()
 
 
-@pytest.mark.skipif(sys.version_info < (3, 10), reason="views have .mapping on 3.10+")
 def test_symbolic_dict_views_mapping(space: StateSpace) -> None:
     a = proxy_for_type(Dict[int, str], "a")
     with ResumedTracing():

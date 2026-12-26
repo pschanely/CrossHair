@@ -3361,13 +3361,12 @@ _DOCUMENTED_MODULES_LATEST: FrozenSet[str] = frozenset(
 # reconstructed from doc(older_minor + 1) by dropping ``removed`` (modules first
 # documented in the newer version) and adding back ``restored`` (documented in the
 # older version, gone in the newer).  Applied top-down for every running minor
-# <= older_minor, so the chain rebuilds any supported version (down to 3.9).
+# <= older_minor, so the chain rebuilds any supported version (down to 3.10).
 _DOCUMENTED_MODULE_DELTAS: Tuple[Tuple[int, Tuple[str, ...], Tuple[str, ...]], ...] = (
     (13, (), ("annotationlib", "compression")),
     (12, ("lib2to3",), ("encodings",)),
     (11, (), ("xmlrpc",)),
     (10, ("binhex",), ("_tkinter", "sitecustomize", "tomllib", "usercustomize")),
-    (9, ("formatter", "parser", "symbol"), ("idlelib",)),
 )
 
 
@@ -3379,21 +3378,17 @@ def documented_stdlib_modules() -> FrozenSet[str]:
     regenerated).  This is the "is it public/documented" gate for the catalog
     surface -- undocumented internals are absent by construction.
 
-    Where the runtime exposes it (``sys.stdlib_module_names``, 3.10+), the result
-    is intersected with the modules actually PRESENT in this interpreter -- so a
-    "tombstoned" module the docs still index after removal (aifc, cgi, distutils,
-    ...) drops out on a version that no longer ships it.  Below 3.10 no such list
-    exists, so the documented set is returned unfiltered."""
+    The result is intersected with the modules actually PRESENT in this interpreter
+    (``sys.stdlib_module_names``) -- so a "tombstoned" module the docs still index
+    after removal (aifc, cgi, distutils, ...) drops out on a version that no longer
+    ships it."""
     minor = sys.version_info[1]
     mods = set(_DOCUMENTED_MODULES_LATEST)
     for boundary, restored, removed in _DOCUMENTED_MODULE_DELTAS:
         if minor <= boundary:
             mods.difference_update(removed)
             mods.update(restored)
-    present = getattr(sys, "stdlib_module_names", None)
-    if present is not None:
-        mods &= set(present)
-    return frozenset(mods)
+    return frozenset(mods & sys.stdlib_module_names)
 
 
 # The operation surface is an EXCLUSION model: rather than hand-listing the modules

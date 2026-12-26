@@ -1,5 +1,4 @@
 import collections.abc
-import sys
 from abc import abstractmethod
 from collections.abc import Mapping
 from types import MappingProxyType
@@ -77,11 +76,9 @@ class DictViewBase(EmulatesTypeAttributes):
     def __repr__(self):
         return f"{self.__class__.__name__}({list(self)!r})"
 
-    if sys.version_info >= (3, 10):
-
-        @property
-        def mapping(self) -> MappingProxyType:
-            return MappingProxyType(self._mapping)
+    @property
+    def mapping(self) -> MappingProxyType:
+        return MappingProxyType(self._mapping)
 
 
 class dict_values(DictViewBase, collections.abc.ValuesView):

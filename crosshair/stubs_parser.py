@@ -3,7 +3,6 @@ from __future__ import annotations
 import ast
 import functools
 import re
-import sys
 from collections.abc import __all__ as abc_all
 from importlib import import_module
 from inspect import Parameter, Signature, signature
@@ -66,11 +65,6 @@ def signature_from_stubs(fn: Callable) -> Tuple[List[Signature], bool]:
     return sigs, is_valid
 
 
-def _get_source_segment(source: str, node: ast.AST) -> Optional[str]:
-    """Get source code segment of the *source* that generated *node*."""
-    return ast.get_source_segment(source, node)
-
-
 @functools.lru_cache(maxsize=None)
 def _stub_namespace(module: str) -> Dict[str, Any]:
     """The namespace a module's stub annotations resolve against: this module's
@@ -93,9 +87,9 @@ def _exec_stub_definitions(
             _exec_import(node, glo)
 
         elif isinstance(node, ast.Assign):
-            value_text = _get_source_segment(stub_text, node.value)
+            value_text = ast.get_source_segment(stub_text, node.value)
             if value_text and "TypeVar" in value_text:
-                assign_text = _get_source_segment(stub_text, node)
+                assign_text = ast.get_source_segment(stub_text, node)
                 if assign_text:
                     try:
                         exec(assign_text, glo)
@@ -103,7 +97,7 @@ def _exec_stub_definitions(
                         debug("Not able to evaluate TypeVar assignment:", assign_text)
 
         elif isinstance(node, ast.If):
-            test_text = _get_source_segment(stub_text, node.test)
+            test_text = ast.get_source_segment(stub_text, node.test)
             if not test_text:
                 continue
             try:
@@ -170,7 +164,7 @@ def _sig_from_functiondef(
 ) -> Tuple[Optional[Signature], bool]:
     """Given an ast FunctionDef, return the corresponding signature."""
     # Get the source text for the function stub and parse the signature from it.
-    function_text = _get_source_segment(stub_text, fn_def)
+    function_text = ast.get_source_segment(stub_text, fn_def)
     if function_text:
         exec(function_text, glo)
         sig_or_error = resolve_signature(glo[fn_def.name])
@@ -224,62 +218,9 @@ def _parse_sig(sig: Signature, glo: Dict[str, Any]) -> Tuple[Signature, bool]:
 
 def _parse_annotation(annotation: Any, glo: Dict[str, Any]) -> Tuple[Any, bool]:
     if isinstance(annotation, str):
-        if sys.version_info < (3, 10):
-            annotation = _rewrite_with_union(annotation)
         try:
             return eval(annotation, glo), True
         except Exception as e:
             debug("Not able to parse annotation:", annotation, "Error:", e)
             return Parameter.empty, False
     return annotation, True
-
-
-def _rewrite_with_union(s: str) -> str:
-    """
-    Undo PEP 604 to be compliant with Python < 3.10.
-
-    For example `Dict[str | int]` will become `Dict[Union[str, int]]`
-
-    Main idea of the algorithm:
-    - Walk through the string and remember each opening parenthesis or bracket (push the
-      current state to the saved states).
-    - Uppon closing a parenthesis or bracket, if a `|` was found since the opening
-      parenthesis, surround with `Union[]` and replace `|` by `,`. Then pop the state
-      from the saved states.
-    Note: the given string is assumed to have a valid syntax.
-    """
-    s_new = s  # The new string being built
-    saved_states: List[Tuple[int, bool]] = []  # Stack of saved states
-    start: int = 0  # Index (in s_new) where Union would begin
-    found: bool = False  # True if a `|` was found since `start`
-    idx: int = 0  # Current index in `s_new`
-
-    for char in s:
-        if char == "|":
-            found = True
-
-        # Closing the current scope. Surround with `Union[]` if a `|` was found.
-        if char == ")" or char == "]" or char == ",":
-            if found:
-                s_new = (
-                    s_new[: start + 1]
-                    + "Union["
-                    + s_new[start + 1 : idx].replace("|", ",")
-                    + "]"
-                    + s_new[idx:]
-                )
-                idx += len("Union[]")
-            if char != ",":
-                start, found = saved_states.pop()  # Restore previous scope.
-
-        # Opening a new scope.
-        if char == "(" or char == "[" or char == ",":
-            if char != ",":
-                saved_states.append((start, found))  # Save the current scope.
-            start = idx
-            found = False
-        idx += 1
-
-    if found:
-        s_new = "Union[" + s_new.replace("|", ",") + "]"
-    return s_new

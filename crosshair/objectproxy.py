@@ -1,6 +1,5 @@
 import copy
 import operator
-import sys
 
 from crosshair.tracers import NoTracing
 from crosshair.util import CrossHairInternal, CrosshairUnsupported
@@ -119,10 +118,8 @@ class ObjectProxy:
     def __round__(self):
         return round(self._wrapped())
 
-    if sys.hexversion >= 0x03070000:
-
-        def __mro_entries__(self, bases):
-            return (self._wrapped(),)
+    def __mro_entries__(self, bases):
+        return (self._wrapped(),)
 
     def __lt__(self, other):
         return self._wrapped() < other
