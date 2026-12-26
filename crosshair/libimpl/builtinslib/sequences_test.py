@@ -3,7 +3,7 @@ import copy
 import sys
 from array import array
 from bisect import bisect_left
-from typing import Dict, List, Optional, Sequence, Set, Tuple
+from typing import Deque, Dict, List, Optional, Sequence, Set, Tuple
 
 import pytest
 
@@ -1103,6 +1103,58 @@ def test_list_subscript_out_of_range_message():
         return ""
 
     check_states(f, POST_FAIL)
+
+
+@pytest.mark.parametrize(
+    "typ", [List[int], Tuple[int, ...], Deque[int], bytearray, array]
+)
+@pytest.mark.parametrize("size", [0, 1])
+@pytest.mark.parametrize(
+    "access",
+    [
+        lambda seq: seq[5],
+        lambda seq: seq[-5],
+        lambda seq: (seq + seq)[5],
+        lambda seq: seq.pop(5),
+        lambda seq: [seq.pop(), seq.pop()],
+        lambda seq: [seq.popleft(), seq.popleft()],
+    ],
+    ids=["subscript", "negative", "concat", "pop_index", "pop", "popleft"],
+)
+def test_out_of_range_message_matches_concrete(typ, size, access, space):
+    symbolic = proxy_for_type(typ, "symbolic")
+    with ResumedTracing():
+        space.add(len(symbolic) == size)
+    concrete = deep_realize(symbolic)
+    with pytest.raises(Exception) as expected:
+        access(concrete)
+    if not isinstance(expected.value, IndexError):
+        pytest.skip("operation is not supported by this type")
+    with ResumedTracing():
+        try:
+            access(symbolic)
+            message = None
+        except IndexError as exc:
+            message = str(exc)
+    assert message == str(expected.value)
+
+
+def test_bytearray_of_symbolic_list_out_of_range_message(space):
+    items = proxy_for_type(List[int], "items")
+    with ResumedTracing():
+        space.add(len(items) == 0)
+        with pytest.raises(IndexError, match="^bytearray index out of range$"):
+            bytearray(items)[5]
+
+
+def test_list_pop_returns_and_removes_item(space):
+    items = proxy_for_type(List[int], "items")
+    with ResumedTracing():
+        space.add(len(items) == 3)
+        first, last = items[0], items[2]
+        assert not space.is_possible(items.pop() != last)
+        assert not space.is_possible(items.pop(0) != first)
+        assert not space.is_possible(len(items) != 1)
 
 
 def test_list_index_on_concrete(space) -> None:
