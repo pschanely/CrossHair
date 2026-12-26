@@ -150,6 +150,13 @@ def test_handle_ascii_wildcard():
         ("(?:|a){2}+", "aa"),
         ("(a|b)*+", "ab"),
         ("(?:ab|a|b){2}+", "ab"),
+        ("(?:a*+)*", ""),
+        ("(?:a*+)*", "b"),
+        ("(?:a*+)+", "a"),
+        ("(?:a*+)*b", "ab"),
+        ("(?:a?+)*b", "aab"),
+        ("(?:(?>a?))*", ""),
+        ("(?:(?>|a))*", "a"),
     ],
 )
 def test_handle_atomic_groups_and_possessive_repeats(pattern, text):
@@ -188,6 +195,25 @@ def test_handle_repeats():
     assert eval_regex("y*e+s{2,3}x", 0, "yyessssx", 0) is None
     assert eval_regex("y*e+s{2,3}x", 0, "yssx", 0) is None
     assert eval_regex("y*e+s{2,3}x", 0, "ex", 0) is None
+
+
+@pytest.mark.parametrize(
+    "pattern,text",
+    [
+        ("(?:a*)*", ""),
+        ("(?:a*)*", "aab"),
+        ("(?:|a)*", "a"),
+        ("(?:|a)+", "a"),
+        ("(?:a?){2,}b", "ab"),
+        ("(?:a*?)*?b", "b"),
+        ("(?:(a)|)*", "aa"),
+        ("(?:(?=a))*a", "a"),
+    ],
+)
+def test_handle_repeats_of_zero_width_matches(pattern, text):
+    expected = re.match(pattern, text)
+    actual = eval_regex(pattern, 0, text, 0)
+    assert summarize_match(actual) == summarize_match(expected)
 
 
 def test_handle_nongreedy_repeats():
@@ -291,13 +317,7 @@ def _span_and_groups(match):
         (r"(?=(xy))(x)", "xyz"),
         (r"xyz(?<=(xyz))\1", "xyzxyz"),
         (r"(a)(?!(b))\2", "ac"),
-        pytest.param(
-            r"(a*)+",
-            "aa",
-            marks=pytest.mark.xfail(
-                strict=True, raises=RecursionError, reason="repeated empty matches"
-            ),
-        ),
+        (r"(a*)+", "aa"),
     ],
 )
 def test_backreference_matches_re(pattern, text):
