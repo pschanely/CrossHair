@@ -1381,7 +1381,7 @@ class StateSpace:
         """
         Mark the current path exhausted.
 
-        Also verifies all deferred assumptions.
+        First verifies all deferred assumptions, as part of the search tree.
         After detaching, the space may continue to be used (for example, to print
         realized symbolics).
         If given an exception that ends the path, returns a deeply realized copy of it.
@@ -1401,8 +1401,8 @@ class StateSpace:
         with NoTracing():
             if self.is_detached:
                 return
-            self.is_detached = True
             if isinstance(currently_handling, _INTERRUPTING_EXCEPTIONS):
+                self.is_detached = True
                 # These exceptions can happen at any time; we may not be at a stem node.
                 self._leave_search_tree()
                 return
@@ -1413,10 +1413,12 @@ class StateSpace:
                 with ResumedTracing():
                     check_ret = checker()
                 if not prefer_true(check_ret):
+                    self.is_detached = True
                     node = self.grow_into(DetachedPathNode())
                     self.choices_made.append(node)
                     self._search_position = node.child
                     raise IgnoreAttempt("deferred assumption failed: " + description)
+            self.is_detached = True
             if not isinstance(self._search_position, NodeStem):
                 # Nondeterminism detected
                 # We'll just overwrite the prior path with this one.

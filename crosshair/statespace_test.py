@@ -19,6 +19,7 @@ from crosshair.statespace import (
 from crosshair.tracers import COMPOSITE_TRACER, DeadlineCheck, NoTracing, ResumedTracing
 from crosshair.util import (
     CrossHairInternal,
+    IgnoreAttempt,
     PathTimeout,
     UnknownSatisfiability,
 )
@@ -235,6 +236,37 @@ def test_nondeterministic_realization_is_detected(add_constraint):
     space2 = StateSpace(time.monotonic() + 1000, root)
     with pytest.raises(CrossHairInternal, match="Unexpected unsat"):
         _run_in_space(space2, second_iteration)
+
+
+def test_deferred_assumption_branches_are_explored():
+    root = RootNode()
+    flag = smt.const("flag", smt.bool_sort)
+    outcomes = set()
+    exhausted = False
+    for _ in range(10):
+        space = StateSpace(time.process_time() + 10, root)
+
+        def checker():
+            with NoTracing():
+                return space.choose_possible(flag)
+
+        def run():
+            space.defer_assumption("flag is set", checker)
+            with ResumedTracing():
+                try:
+                    space.detach_path()
+                    return VerificationStatus.REFUTED
+                except IgnoreAttempt:
+                    return None
+
+        status = _run_in_space(space, run)
+        outcomes.add(status)
+        top_status, exhausted = space.bubble_status(status)
+        if exhausted:
+            break
+    assert exhausted
+    assert outcomes == {None, VerificationStatus.REFUTED}
+    assert top_status == VerificationStatus.REFUTED
 
 
 def _count_solver_checks(space):
