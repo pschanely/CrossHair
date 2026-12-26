@@ -200,6 +200,59 @@ def test_handle_repeats():
 @pytest.mark.parametrize(
     "pattern,text",
     [
+        ("(?:ab|a|b){2}", "ab"),
+        ("(ab|a|b){2}", "ab"),
+        ("(?:a|ab)*c", "abc"),
+        ("(?:a|ab)*?c", "abc"),
+        ("(?:a|ab){2}c", "abac"),
+        ("(?:a|ab){1,2}c", "ababc"),
+        ("(?:a+)+a", "aa"),
+        ("(?:a+)*a", "aa"),
+        ("(?:a*)*a", "aa"),
+        ("(?:a?){2}a", "aa"),
+        ("(?:(a)|(ab))+c", "aabc"),
+        ("(?:(a|ab)(b?))+\\1", "abab"),
+        ("(?:a|ab)+c", "abab"),
+    ],
+)
+def test_handle_repeats_that_retry_their_contents(pattern, text):
+    expected = re.match(pattern, text)
+    actual = eval_regex(pattern, 0, text, 0)
+    assert summarize_match(actual) == summarize_match(expected)
+
+
+def test_repeats_that_retry_their_contents_find_counterexample():
+    def f(s: str) -> bool:
+        """post: _"""
+        return not re.fullmatch("(?:x|xy)+z", s) or "y" not in s
+
+    check_states(f, POST_FAIL)
+
+
+def test_repeats_that_retry_their_contents_with_symbolic_pos():
+    with standalone_statespace as space:
+        with NoTracing():
+            text = LazyIntSymbolicStr(list(map(ord, "xaabac")))
+        pos = proxy_for_type(int, "pos")
+        space.add(pos == 1)
+        match = re.compile("(?:a|ab)+c").match(text, pos)
+        assert match is not None
+        assert match.span() == (1, 6)
+
+
+def test_long_repeat():
+    text = "ab" * 300
+    assert eval_regex("(?:ab){300}", 0, text, 0).span() == (0, 600)
+    assert eval_regex("(?:ab)*", 0, text, 0).span() == (0, 600)
+
+
+def test_nested_repeats_do_not_retry_the_same_failure():
+    assert eval_regex("(?:a+)+b", 0, "a" * 30, 0) is None
+
+
+@pytest.mark.parametrize(
+    "pattern,text",
+    [
         ("(?:a*)*", ""),
         ("(?:a*)*", "aab"),
         ("(?:|a)*", "a"),
