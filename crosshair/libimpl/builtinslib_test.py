@@ -1600,14 +1600,12 @@ def test_literal_with_one_value_is_concrete(space):
     assert proxy_for_type(Literal["only"], "x") == "only"
 
 
-if sys.version_info >= (3, 10):
+def test_dict_type_union_operator() -> None:
+    def f(a: int | str, b: int | str) -> Tuple[int | str, int | str]:
+        """post: _ != (42, "hi")"""
+        return (a, b)
 
-    def test_dict_type_union_operator() -> None:
-        def f(a: int | str, b: int | str) -> Tuple[int | str, int | str]:
-            """post: _ != (42, "hi")"""
-            return (a, b)
-
-        check_states(f, POST_FAIL)
+    check_states(f, POST_FAIL)
 
 
 # The heaprefs + deferred set assumptions make this too expensive.

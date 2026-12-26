@@ -1,8 +1,8 @@
 """Register all type handlers and exports core functionality."""
 
 import importlib
-import sys
 from dataclasses import dataclass
+from importlib.metadata import entry_points
 from typing import List, Tuple
 
 from packaging import version
@@ -59,12 +59,6 @@ from crosshair.libimpl import (
 from crosshair.options import AnalysisKind, AnalysisOptions
 from crosshair.tracers import NoTracing, ResumedTracing
 from crosshair.util import debug
-
-if sys.version_info < (3, 10):
-    from importlib_metadata import entry_points
-else:
-    from importlib.metadata import entry_points
-
 
 installed_plugins: List[str] = []  # We record these for diagnostic purposes
 __all__ = [

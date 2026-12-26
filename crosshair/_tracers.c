@@ -108,25 +108,14 @@ pyint_as_int(PyObject * pyint, int *pint)
 
 static void trace_frame(PyFrameObject *frame)
 {
-#if PY_VERSION_HEX >= 0x03000000
     PyObject_SetAttrString((PyObject*)frame, "f_trace_opcodes", Py_True);
     PyObject_SetAttrString((PyObject*)frame, "f_trace_lines", Py_False);
-#else
-    frame->f_trace_lines = 0;
-    frame->f_trace_opcodes = 1;
-#endif
 }
 
 static void dont_trace_frame(PyFrameObject *frame)
 {
-#if PY_VERSION_HEX >= 0x03000000
     PyObject_SetAttrString((PyObject*)frame, "f_trace_opcodes", Py_False);
     PyObject_SetAttrString((PyObject*)frame, "f_trace_lines", Py_False);
-#else
-    frame->f_trace = NULL;
-    frame->f_trace_lines = 0;
-    frame->f_trace_opcodes = 0;
-#endif
 }
 
 #define CH_DEADLINE_CHECK_INTERVAL 64
@@ -440,9 +429,7 @@ is_loop_back_edge(const unsigned char *code_bytes, int lasti)
         target |= code_bytes[i + 1] << shift;
         shift += 8;
     }
-#if PY_VERSION_HEX >= 0x030A0000
     target *= 2;  // Python 3.10 jump targets count instructions, not bytes
-#endif
     return target <= lasti;
 #endif
 }
@@ -878,17 +865,10 @@ CTracer_start_internal(CTracer *self, BOOL all_frames)
 #else
     // Enable opcode tracing in all callers:
     PyFrameObject * frame = PyEval_GetFrame();
-#if PY_VERSION_HEX < 0x03000000
-    while(frame != NULL && frame->f_trace_opcodes != 1) {
-        trace_frame(frame);
-        frame = _PyFrame_GetBackBorrow(frame);
-    }
-#else
     while(frame != NULL) {
         trace_frame(frame);
         frame = _PyFrame_GetBackBorrow(frame);
     }
-#endif
     PyEval_SetTrace((Py_tracefunc)CTracer_trace, (PyObject*)self);
     self->enabled = TRUE;
     return 0;
@@ -1337,15 +1317,10 @@ static PyObject **crosshair_tracers_stack_lookup(PyFrameObject *frame, int index
     int stacktop = interpreterFrame->stacktop;
     return &(interpreterFrame->localsplus[stacktop + index]);
 }
-#elif PY_VERSION_HEX >= 0x030A0000
+#else
 // Python 3.10
 static PyObject **crosshair_tracers_stack_lookup(PyFrameObject *frame, int index) {
     return &(frame->f_valuestack[frame->f_stackdepth + index]);
-}
-#else
-// Python 3.9
-static PyObject **crosshair_tracers_stack_lookup(PyFrameObject *frame, int index) {
-    return &(frame->f_stacktop[index]);
 }
 #endif
 

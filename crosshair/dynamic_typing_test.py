@@ -340,7 +340,6 @@ def test_unpacked_type():
     assert unpacked_type(Tuple[int, str]) is None
 
 
-@pytest.mark.skipif(sys.version_info < (3, 10), reason="X | Y unions are 3.10+")
 def test_realize_pep604_union():
     assert realize(List[_T] | None, {_T: int}) == Optional[list[int]]
 
