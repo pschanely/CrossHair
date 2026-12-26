@@ -2385,6 +2385,24 @@ def test_percent_format_symbolic_arg(space, template_type, fmt, val):
             assert actual == expected
 
 
+@pytest.mark.parametrize("fmt", ["%r", "%s", "%a"])
+def test_percent_format_symbolic_str_from_dunder(space, fmt):
+    symbolic = proxy_for_type(str, "symbolic")
+
+    class Box:
+        def __repr__(self):
+            return symbolic
+
+        __str__ = __repr__
+
+    template = "".join([fmt])
+    with ResumedTracing():
+        actual = template % (Box(),)
+        assert type(actual) is str
+        if fmt != "%a":
+            assert actual == symbolic
+
+
 def test_sys_intern_symbolic_str(space):
     s = proxy_for_type(str, "s")
     with ResumedTracing():
