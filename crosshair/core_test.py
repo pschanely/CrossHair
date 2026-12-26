@@ -1566,6 +1566,18 @@ def test_short_circuiting() -> None:
     check_states(f, CONFIRMED)
 
 
+def test_short_circuiting_does_not_hide_counterexamples() -> None:
+    def stringify(x: int) -> str:
+        """post[]: True"""
+        return str(x)
+
+    def f(x: int) -> str:
+        """post: _ != '1234'"""
+        return stringify(x)
+
+    check_states(f, POST_FAIL)
+
+
 def test_error_message_in_unrelated_method() -> None:
     messages = analyze_class(OverloadedContainer)
     line = ShippingContainer.total_weight.__code__.co_firstlineno + 1

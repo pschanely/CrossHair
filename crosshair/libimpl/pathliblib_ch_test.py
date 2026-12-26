@@ -9,6 +9,8 @@ import pytest
 from crosshair.behavior_compare import ResultComparison, compare_results
 from crosshair.test_util import assert_comparisons_hold
 
+# crosshair: max_uninteresting_iterations=10
+
 AnyPurePath = Union[PurePosixPath, PureWindowsPath]
 SameFlavorPair = Union[
     Tuple[PurePosixPath, PurePosixPath], Tuple[PureWindowsPath, PureWindowsPath]
