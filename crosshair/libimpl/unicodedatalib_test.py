@@ -4,7 +4,7 @@ from typing import *
 import pytest
 
 from crosshair.core_and_libs import NoTracing, proxy_for_type, standalone_statespace
-from crosshair.libimpl.builtinslib import LazyIntSymbolicStr
+from crosshair.libimpl.builtinslib.strings import LazyIntSymbolicStr
 from crosshair.tracers import ResumedTracing
 
 

@@ -1,0 +1,4 @@
+* Added import-triggered lazy registration via :func:`crosshair.register_lazy_module`
+  so optional and deferred ``libimpl`` registrations fire only when their target
+  module is imported.
+  (`see #430 <https://github.com/pschanely/CrossHair/issues/430>`__)

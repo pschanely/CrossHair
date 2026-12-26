@@ -1,7 +1,8 @@
 import unicodedata
 
 from crosshair.core import register_patch, with_realized_args
-from crosshair.libimpl.builtinslib import AnySymbolicStr, SymbolicInt
+from crosshair.libimpl.builtinslib import SymbolicInt
+from crosshair.libimpl.builtinslib.strings import AnySymbolicStr
 from crosshair.statespace import context_statespace
 from crosshair.tracers import NoTracing
 from crosshair.unicode_categories import (
