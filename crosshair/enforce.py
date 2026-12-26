@@ -182,6 +182,9 @@ if os.name == "nt":
     _FILE_SUFFIXES_WITHOUT_ENFORCEMENT = tuple(
         p.replace("/", "\\") for p in _FILE_SUFFIXES_WITHOUT_ENFORCEMENT
     )
+    _DIRECTORY_SUFFIXES_WITHOUT_ENFORCEMENT = tuple(
+        p.replace("/", "\\") for p in _DIRECTORY_SUFFIXES_WITHOUT_ENFORCEMENT
+    )
 
 
 class EnforcedConditions(TracingModule):
