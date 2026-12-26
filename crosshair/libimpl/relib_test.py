@@ -1,6 +1,7 @@
 import copy
 import random
 import re
+import sys
 from typing import Optional
 
 import pytest
@@ -8,11 +9,9 @@ import pytest
 from crosshair import ResumedTracing
 from crosshair.core import deep_realize, proxy_for_type, realize
 from crosshair.core_and_libs import NoTracing, standalone_statespace
-from crosshair.libimpl.builtinslib import (
-    LazyIntSymbolicStr,
-    SymbolicBytes,
-    split_parts_lazy,
-)
+from crosshair.libimpl.builtinslib.byteslike import SymbolicBytes
+from crosshair.libimpl.builtinslib.strings import LazyIntSymbolicStr
+from crosshair.libimpl.builtinslib.text import split_parts_lazy
 from crosshair.libimpl.relib import _match_pattern
 from crosshair.options import AnalysisOptionSet
 from crosshair.statespace import CANNOT_CONFIRM, CONFIRMED, POST_FAIL, MessageType
@@ -128,6 +127,52 @@ def test_handle_ascii_wildcard():
     assert eval_regex("1.2", re.A, "111", 0) is None
 
 
+@pytest.mark.skipif(sys.version_info < (3, 11), reason="Syntax added in 3.11")
+@pytest.mark.parametrize(
+    "pattern,text",
+    [
+        ("(?>ab|a)c", "abc"),
+        ("(?>a|ab)c", "abc"),
+        ("(?>a*)a", "aaa"),
+        ("(?>(a)|b)c\\1", "aca"),
+        ("(?>)a", "a"),
+        ("a*+", "aab"),
+        ("a*+a", "aaa"),
+        ("a++b", "aab"),
+        ("a++b", "b"),
+        ("a?+a", "a"),
+        ("a{1,2}+a", "aaa"),
+        ("a{1,2}+a", "aa"),
+        ("a{2}+", "a"),
+        ("(?:a?)*+b", "aab"),
+        ("(?:|a){2}+", "aa"),
+        ("(a|b)*+", "ab"),
+        ("(?:ab|a|b){2}+", "ab"),
+        ("(?:a*+)*", ""),
+        ("(?:a*+)*", "b"),
+        ("(?:a*+)+", "a"),
+        ("(?:a*+)*b", "ab"),
+        ("(?:a?+)*b", "aab"),
+        ("(?:(?>a?))*", ""),
+        ("(?:(?>|a))*", "a"),
+    ],
+)
+def test_handle_atomic_groups_and_possessive_repeats(pattern, text):
+    expected = re.match(pattern, text)
+    actual = eval_regex(pattern, 0, text, 0)
+    assert summarize_match(actual) == summarize_match(expected)
+
+
+@pytest.mark.skipif(sys.version_info < (3, 11), reason="Syntax added in 3.11")
+@pytest.mark.parametrize("pattern", ["(?>ab|a)cd", "x[0-9]++y"])
+def test_atomic_groups_and_possessive_repeats_find_counterexample(pattern):
+    def f(s: str) -> bool:
+        """post: _"""
+        return not re.fullmatch(pattern, s)
+
+    check_states(f, POST_FAIL)
+
+
 def test_handle_repeats():
     assert eval_regex("a+a", 0, "aa", 0) is not None
     assert eval_regex("s", 0, "ssss", 0).span() == (0, 1)
@@ -148,6 +193,25 @@ def test_handle_repeats():
     assert eval_regex("y*e+s{2,3}x", 0, "yyessssx", 0) is None
     assert eval_regex("y*e+s{2,3}x", 0, "yssx", 0) is None
     assert eval_regex("y*e+s{2,3}x", 0, "ex", 0) is None
+
+
+@pytest.mark.parametrize(
+    "pattern,text",
+    [
+        ("(?:a*)*", ""),
+        ("(?:a*)*", "aab"),
+        ("(?:|a)*", "a"),
+        ("(?:|a)+", "a"),
+        ("(?:a?){2,}b", "ab"),
+        ("(?:a*?)*?b", "b"),
+        ("(?:(a)|)*", "aa"),
+        ("(?:(?=a))*a", "a"),
+    ],
+)
+def test_handle_repeats_of_zero_width_matches(pattern, text):
+    expected = re.match(pattern, text)
+    actual = eval_regex(pattern, 0, text, 0)
+    assert summarize_match(actual) == summarize_match(expected)
 
 
 def test_handle_nongreedy_repeats():
@@ -251,13 +315,7 @@ def _span_and_groups(match):
         (r"(?=(xy))(x)", "xyz"),
         (r"xyz(?<=(xyz))\1", "xyzxyz"),
         (r"(a)(?!(b))\2", "ac"),
-        pytest.param(
-            r"(a*)+",
-            "aa",
-            marks=pytest.mark.xfail(
-                strict=True, raises=RecursionError, reason="repeated empty matches"
-            ),
-        ),
+        (r"(a*)+", "aa"),
     ],
 )
 def test_backreference_matches_re(pattern, text):

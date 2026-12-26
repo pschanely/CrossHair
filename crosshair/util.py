@@ -458,6 +458,20 @@ def callable_identifier(cls: Callable) -> ReferencedIdentifier:
     return ReferencedIdentifier(cls.__module__, cls.__qualname__)
 
 
+def identifiers_in_repr(typ: type, value_repr: str) -> Set[ReferencedIdentifier]:
+    """
+    Find the names that must be imported to evaluate an instance's repr.
+
+    A module is identified with an empty modulename.
+    """
+    modulename, qualname = typ.__module__, typ.__qualname__
+    if value_repr.startswith(f"{qualname}("):
+        return {ReferencedIdentifier(modulename, qualname)}
+    if value_repr.startswith(f"{modulename}."):
+        return {ReferencedIdentifier("", modulename)}
+    return set()
+
+
 def method_identifier(fn: Callable) -> ReferencedIdentifier:
     if getattr(fn, "__objclass__", None):
         clsref = callable_identifier(fn.__objclass__)  # type: ignore
@@ -568,10 +582,11 @@ class EvalFriendlyReprContext:
                 str_or_ref = hex(obj)
             if isinstance(str_or_ref, ReferencedIdentifier):
                 self.repr_references.add(str_or_ref)
-                return str_or_ref.qualname
+                return str_or_ref.qualname.rsplit("<locals>.", 1)[-1]
             value_str = str_or_ref
             if isinstance(obj, (ATOMIC_IMMUTABLE_TYPES, Enum)):
                 return value_str
+            self.repr_references |= identifiers_in_repr(typ, value_str)
             name = f"_ch_efr_{oid}_"
             instance_overrides[obj] = lambda _: name
             if value_str == name:

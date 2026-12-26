@@ -11,7 +11,7 @@ fuzzed literals are frequently unreadable astral-plane noise.
 
 A better demo is a hand-written one that poses a natural-language question.  We
 already have 50+ of those -- the ``@pytest.mark.demo`` tests in the ``libimpl``
-``*lib_test`` modules::
+test modules::
 
     @pytest.mark.demo
     def test_int___add___method():
@@ -123,8 +123,11 @@ def demo_overrides() -> Dict[str, List[Tuple[str, str]]]:
     ``measure_support`` uses the first that survives its color-consistency check.
     """
     out: Dict[str, List[Tuple[str, str]]] = {}
-    for path in sorted(_LIBIMPL.glob("*lib_test.py")):
-        module = path.stem[: -len("lib_test")] or "builtins"
+    test_paths = [
+        *((p, p.stem[: -len("lib_test")]) for p in _LIBIMPL.glob("*lib_test.py")),
+        *((p, "builtins") for p in _LIBIMPL.glob("builtinslib/*_test.py")),
+    ]
+    for path, module in sorted(test_paths):
         src = path.read_text(encoding="utf-8")
         for test, color, f_src in _iter_demo_tests(src):
             out.setdefault(_seedkey(module, test), []).append(

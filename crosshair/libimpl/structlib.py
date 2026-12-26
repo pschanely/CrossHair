@@ -11,7 +11,7 @@ from operator import index
 from typing import Any, Iterator, List, Literal, Tuple, Union
 
 from crosshair.core import deep_realize, realize, register_patch
-from crosshair.libimpl.builtinslib import SymbolicByteArray, SymbolicBytes
+from crosshair.libimpl.builtinslib.byteslike import SymbolicByteArray, SymbolicBytes
 from crosshair.tracers import NoTracing, ResumedTracing
 from crosshair.util import name_of_type
 

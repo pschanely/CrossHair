@@ -202,3 +202,28 @@ instead!
     you will see how the bound function is defined: ``_rand = RandomState()`` and then
     ``randint = _rand.randint``. We indeed see that this is the method of a specific
     instance of ``RandomState``.
+
+
+Lazy Registration for Optional Modules
+======================================
+
+If a plugin targets an optional third-party module that may not be installed,
+register a callback with :func:`crosshair.register_lazy_module` instead of
+importing the target at top level:
+
+.. code-block::
+
+    from crosshair import register_lazy_module, register_patch, register_type
+
+    def _register_bunnies() -> None:
+        import bunnies
+
+        register_type(bunnies.Bunny, _Bunny)
+        register_patch(bunnies.introduce_bunnies, _introduce_bunnies)
+
+    register_lazy_module("bunnies", _register_bunnies)
+
+The callback runs with tracing disabled as soon as the analyzed program finishes
+importing ``bunnies`` (or immediately if it is already imported).
+When the target package is not installed, the callback never runs and startup is
+unaffected.

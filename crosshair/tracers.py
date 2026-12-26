@@ -168,7 +168,7 @@ class TracingModule:
                         replacement_kwargs[key] = val
                         continue
                     # circular import:
-                    from crosshair.libimpl.builtinslib import AnySymbolicStr
+                    from crosshair.libimpl.builtinslib.strings import AnySymbolicStr
 
                     if isinstance(key, AnySymbolicStr):
                         # NOTE: We need to ensure symbolic strings don't need tracing for realization

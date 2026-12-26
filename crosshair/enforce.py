@@ -148,7 +148,6 @@ _MISSING = object()
 
 _FILE_SUFFIXES_WITHOUT_ENFORCEMENT: Tuple[str, ...] = (
     "/ast.py",
-    "/crosshair/libimpl/builtinslib.py",
     "/crosshair/core.py",
     "/crosshair/condition_parser.py",
     "/crosshair/enforce.py",
@@ -173,12 +172,18 @@ _FILE_SUFFIXES_WITHOUT_ENFORCEMENT: Tuple[str, ...] = (
     "/enum.py",
     "/typing.py",
 )
+_DIRECTORY_SUFFIXES_WITHOUT_ENFORCEMENT: Tuple[str, ...] = (
+    "/crosshair/libimpl/builtinslib",
+)
 
 if os.name == "nt":
     # Hacky platform-independence for performance reasons.
     # (not sure whether there are landmines here?)
     _FILE_SUFFIXES_WITHOUT_ENFORCEMENT = tuple(
         p.replace("/", "\\") for p in _FILE_SUFFIXES_WITHOUT_ENFORCEMENT
+    )
+    _DIRECTORY_SUFFIXES_WITHOUT_ENFORCEMENT = tuple(
+        p.replace("/", "\\") for p in _DIRECTORY_SUFFIXES_WITHOUT_ENFORCEMENT
     )
 
 
@@ -227,6 +232,8 @@ class EnforcedConditions(TracingModule):
             return True
         fname = codeobj.co_filename
         if fname.endswith(_FILE_SUFFIXES_WITHOUT_ENFORCEMENT):
+            return False
+        if os.path.dirname(fname).endswith(_DIRECTORY_SUFFIXES_WITHOUT_ENFORCEMENT):
             return False
         if name == "_crosshair_wrapper":
             return False
