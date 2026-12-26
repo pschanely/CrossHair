@@ -689,9 +689,8 @@ def register_patch(entity: Callable, patch_value: Callable):
 def _reset_all_registrations():
     with _PATCH_LOCK:
         if _PATCHED_DEPTH > 0:
-            raise CrossHairInternal(
-                "Cannot reset registrations while Patched is active"
-            )
+            COMPOSITE_TRACER.patching_module.pop(_ACTIVE_PATCHES)
+            _ACTIVE_PATCHES.clear()
         _SIMPLE_PROXIES.clear()
         _PATCH_REGISTRATIONS.clear()
         _OPCODE_PATCHES.clear()
