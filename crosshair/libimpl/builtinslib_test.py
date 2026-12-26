@@ -1016,6 +1016,62 @@ def test_float_realization_without_float_representation(space):
         assert realize(x) == 1 / 3
 
 
+def test_real_based_float_is_within_float_range(space):
+    max_float = int(sys.float_info.max)
+    x = RealBasedSymbolicFloat("x")
+    with ResumedTracing():
+        assert space.is_possible(x == max_float)
+        assert space.is_possible(x == -max_float)
+        assert not space.is_possible(x > max_float)
+        assert not space.is_possible(x < -max_float)
+
+
+@pytest.mark.parametrize(
+    "value, overflows",
+    [
+        (_INT_TO_FLOAT_OVERFLOW_BOUNDARY - 1, False),
+        (_INT_TO_FLOAT_OVERFLOW_BOUNDARY, True),
+        (-_INT_TO_FLOAT_OVERFLOW_BOUNDARY + 1, False),
+        (-_INT_TO_FLOAT_OVERFLOW_BOUNDARY, True),
+    ],
+)
+def test_real_based_int_to_float_overflow_boundary(space, value, overflows):
+    space.extra(ModelingDirector).global_representations[float] = RealBasedSymbolicFloat
+    x = SymbolicInt("x")
+    with ResumedTracing():
+        space.add(x == value)
+        if overflows:
+            with pytest.raises(OverflowError, match="int too large to convert"):
+                float(x)
+        else:
+            assert realize(float(x)) == float(value)
+
+
+@pytest.mark.parametrize(
+    "numerator, denominator, overflows",
+    [
+        (1 << 1100, 3, True),
+        (_INT_TO_FLOAT_OVERFLOW_BOUNDARY * 3, 3, True),
+        (_INT_TO_FLOAT_OVERFLOW_BOUNDARY * 3 - 1, 3, False),
+        (-_INT_TO_FLOAT_OVERFLOW_BOUNDARY * 3, 3, True),
+        (3, 1 << 1100, False),
+    ],
+)
+def test_real_based_int_truediv_overflow(space, numerator, denominator, overflows):
+    space.extra(ModelingDirector).global_representations[float] = RealBasedSymbolicFloat
+    symbolic_numerator = _pin_symbolic_to(space, "numerator", numerator)
+    symbolic_denominator = _pin_symbolic_to(space, "denominator", denominator)
+    with ResumedTracing():
+        if overflows:
+            with pytest.raises(
+                OverflowError, match="integer division result too large"
+            ):
+                symbolic_numerator / symbolic_denominator
+        else:
+            quotient = symbolic_numerator / symbolic_denominator
+            assert realize(quotient) == numerator / denominator
+
+
 def test_float___pow___integral_exponent_stays_symbolic(space):
     space.extra(ModelingDirector).global_representations[float] = RealBasedSymbolicFloat
     x = RealBasedSymbolicFloat("x")

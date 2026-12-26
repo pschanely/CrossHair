@@ -1054,23 +1054,23 @@ def setup_binops():
             space = context_statespace()
             if space.smt_fork(smt.eq(smt_b, _SMT_INT_ZERO)):
                 raise ZeroDivisionError("division by zero")
+            b_is_negative = smt.lt(smt_b, _SMT_INT_ZERO)
+            abs_b = smt.ite(b_is_negative, smt.neg(smt_b), smt_b)
+            overflow_limit = smt.mul(
+                smt.int_val(_INT_TO_FLOAT_OVERFLOW_BOUNDARY), abs_b
+            )
+            if space.smt_fork(
+                smt.or_(
+                    smt.ge(smt_a, overflow_limit),
+                    smt.le(smt_a, smt.neg(overflow_limit)),
+                )
+            ):
+                raise OverflowError("integer division result too large for a float")
             quotient = smt.real_div(smt.to_real(smt_a), smt.to_real(smt_b))
             symbolic_type = space.extra(ModelingDirector).choose(float)
             if symbolic_type is RealBasedSymbolicFloat:
                 return RealBasedSymbolicFloat(quotient)
             if symbolic_type is PreciseIeeeSymbolicFloat:
-                b_is_negative = smt.lt(smt_b, _SMT_INT_ZERO)
-                abs_b = smt.ite(b_is_negative, smt.neg(smt_b), smt_b)
-                overflow_limit = smt.mul(
-                    smt.int_val(_INT_TO_FLOAT_OVERFLOW_BOUNDARY), abs_b
-                )
-                if space.smt_fork(
-                    smt.or_(
-                        smt.ge(smt_a, overflow_limit),
-                        smt.le(smt_a, smt.neg(overflow_limit)),
-                    )
-                ):
-                    raise OverflowError("integer division result too large for a float")
                 converted = smt.real_to_fp(smt.RNE, quotient, _PRECISE_IEEE_FLOAT_SORT)
                 signed_zero = smt.ite(
                     b_is_negative,
@@ -1484,19 +1484,19 @@ class SymbolicInt(SymbolicIntable, AtomicSymbolicValue):
 
     def __float__(self):
         with NoTracing():
-            symbolic_type = context_statespace().extra(ModelingDirector).choose(float)
+            space = context_statespace()
+            overflow_boundary = smt.int_val(_INT_TO_FLOAT_OVERFLOW_BOUNDARY)
+            if space.smt_fork(
+                smt.or_(
+                    smt.ge(self.var, overflow_boundary),
+                    smt.le(self.var, smt.neg(overflow_boundary)),
+                )
+            ):
+                raise OverflowError("int too large to convert to float")
+            symbolic_type = space.extra(ModelingDirector).choose(float)
             if symbolic_type is RealBasedSymbolicFloat:
                 return RealBasedSymbolicFloat(smt.to_real(self.var))
             elif symbolic_type is PreciseIeeeSymbolicFloat:
-                space = context_statespace()
-                overflow_boundary = smt.int_val(_INT_TO_FLOAT_OVERFLOW_BOUNDARY)
-                if space.smt_fork(
-                    smt.or_(
-                        smt.ge(self.var, overflow_boundary),
-                        smt.le(self.var, smt.neg(overflow_boundary)),
-                    )
-                ):
-                    raise OverflowError("int too large to convert to float")
                 converted = smt.real_to_fp(
                     smt.RNE, smt.to_real(self.var), _PRECISE_IEEE_FLOAT_SORT
                 )
@@ -1786,6 +1786,7 @@ _PRECISE_IEEE_FLOAT_SORT = {
 }[sys.float_info.mant_dig]
 
 _INT_TO_FLOAT_OVERFLOW_BOUNDARY = 2**1024 - 2**970
+_SMT_REAL_FLOAT_MAX = smt.real_val(int(sys.float_info.max))
 
 _FLOAT_SIGNIFICAND_BITS = sys.float_info.mant_dig - 1
 _FLOAT_EXPONENT_BITS = (2 * sys.float_info.max_exp - 1).bit_length()
@@ -2094,6 +2095,13 @@ class RealBasedSymbolicFloat(SymbolicFloat):
     @classmethod
     def _ch_smt_sort(cls) -> smt.SortRef:
         return smt.real_sort
+
+    def __init_var__(self, typ, varname):
+        var = super().__init_var__(typ, varname)
+        space = context_statespace()
+        space.add(smt.le(smt.neg(_SMT_REAL_FLOAT_MAX), var))
+        space.add(smt.le(var, _SMT_REAL_FLOAT_MAX))
+        return var
 
     @classmethod
     def _smt_promote_literal(cls, literal) -> Optional[smt.ExprRef]:

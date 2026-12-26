@@ -1,19 +1,48 @@
-from functools import _lru_cache_wrapper, partial, reduce, update_wrapper, wraps
+import functools
+import sys
+from functools import _lru_cache_wrapper, partial, reduce
 
 from crosshair.core import register_patch
 
+_PLACEHOLDER = getattr(functools, "Placeholder", object())
 
-def _partial(func, *a1, **kw1):
-    if callable(func):
-        # We make a do-nothing wrapper to ensure that the tracer has a crack
-        # at this function when it is called.
-        def wrapper(*a2, **kw2):
-            return func(*a2, **kw2)
 
-        update_wrapper(wrapper, func)
-        return partial(wrapper, *a1, **kw1)
-    else:
-        raise TypeError
+class _TracedPartial(partial):
+    """
+    A partial that calls its function from Python code.
+
+    The function call is then visible to the tracer, even when C code calls the
+    partial.
+    """
+
+    def __call__(self, /, *args, **keywords):
+        positional = list(self.args)
+        placeholders = [i for i, arg in enumerate(positional) if arg is _PLACEHOLDER]
+        if len(args) < len(placeholders):
+            raise TypeError(
+                "missing positional arguments in 'partial' call; "
+                f"expected at least {len(placeholders)}, got {len(args)}"
+            )
+        for index, arg in zip(placeholders, args):
+            positional[index] = arg
+        positional.extend(args[len(placeholders) :])
+        return self.func(*positional, **{**self.keywords, **keywords})
+
+    def __reduce__(self):
+        _, args, state = super().__reduce__()
+        return (partial, args, state)
+
+
+_TracedPartial.__qualname__ = "partial"
+_TracedPartial.__module__ = "functools"
+# Before 3.13, partial's repr names the type by `__name__` alone:
+_TracedPartial.__name__ = (
+    "partial" if sys.version_info >= (3, 13) else "functools.partial"
+)
+
+
+def _partial(func, *args, **keywords):
+    return _TracedPartial(func, *args, **keywords)
 
 
 def _reduce(function, *a, **kw):

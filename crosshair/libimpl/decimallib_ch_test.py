@@ -28,7 +28,7 @@ def _binary_op_under_context(ctx, op):
 
 
 def check_division(
-    decimal1: Decimal, decimal2: Union[Decimal, int, float]
+    decimal1: Decimal, decimal2: Union[Decimal, int]
 ) -> ResultComparison:
     """post: _"""
     return compare_returns(operator.truediv, decimal1, decimal2)
@@ -40,7 +40,7 @@ def check_pow(decimal1: Decimal, decimal2: Decimal) -> ResultComparison:
 
 
 def check_extended_context(
-    decimal1: Decimal, decimal2: Union[Decimal, int, float]
+    decimal1: Decimal, decimal2: Union[Decimal, int]
 ) -> ResultComparison:
     """post: _"""
     return compare_results(
@@ -49,7 +49,7 @@ def check_extended_context(
 
 
 def check_basic_context(
-    decimal1: Decimal, decimal2: Union[Decimal, int, float]
+    decimal1: Decimal, decimal2: Union[Decimal, int]
 ) -> ResultComparison:
     """post: _"""
     return compare_results(
@@ -58,14 +58,14 @@ def check_basic_context(
 
 
 def check_div_using_context_method(
-    decimal1: Decimal, decimal2: Union[Decimal, int, float]
+    decimal1: Decimal, decimal2: Union[Decimal, int]
 ) -> ResultComparison:
     """post: _"""
     return compare_returns(BasicContext.divide, decimal1, decimal2)
 
 
 def check_remainder_near_using_context_parameter(
-    decimal1: Decimal, decimal2: Union[Decimal, int, float]
+    decimal1: Decimal, decimal2: Union[Decimal, int]
 ) -> ResultComparison:
     """post: _"""
     return compare_returns(
