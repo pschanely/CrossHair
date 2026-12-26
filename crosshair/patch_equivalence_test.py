@@ -15,6 +15,7 @@ from crosshair.behavior_compare import summarize_execution
 from crosshair.core import _PATCH_REGISTRATIONS
 from crosshair.core_and_libs import standalone_statespace
 from crosshair.inputgen import valid_inputs
+from crosshair.lazy_registration import load_lazy_registrations
 from crosshair.util import debug
 
 # Curated edge / invalid inputs -- shared across all patches to exercise
@@ -96,6 +97,7 @@ def _fn_sortkey(kv):
 
 
 def _params():
+    load_lazy_registrations()
     params = []
     # sorted() so collection order is deterministic across processes: pytest-xdist
     # aborts if its workers collect tests in different orders. (_PATCH_REGISTRATIONS

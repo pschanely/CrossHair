@@ -57,6 +57,7 @@ AT_BOUNDARY = re_parser.AT_BOUNDARY
 AT_END = re_parser.AT_END
 AT_END_STRING = re_parser.AT_END_STRING
 AT_NON_BOUNDARY = re_parser.AT_NON_BOUNDARY
+ATOMIC_GROUP = getattr(re_parser, "ATOMIC_GROUP", None)  # Python 3.11+
 BRANCH = re_parser.BRANCH
 CATEGORY = re_parser.CATEGORY
 CATEGORY_DIGIT = re_parser.CATEGORY_DIGIT
@@ -73,6 +74,7 @@ MAXREPEAT = re_parser.MAXREPEAT
 MIN_REPEAT = re_parser.MIN_REPEAT
 NEGATE = re_parser.NEGATE
 NOT_LITERAL = re_parser.NOT_LITERAL
+POSSESSIVE_REPEAT = getattr(re_parser, "POSSESSIVE_REPEAT", None)  # Python 3.11+
 RANGE = re_parser.RANGE
 SUBPATTERN = re_parser.SUBPATTERN
 parse = re_parser.parse
@@ -475,8 +477,11 @@ def _internal_match_patterns(
 
     - List-shaped recursion: ``p :: rest`` — consume ``p``, recurse on ``rest``
       at ``prefix.end()`` (see ``continue_matching``).
-    - Choice recursion: repeats try "more repetitions" vs "stop here"; branches
-      try the first alternative then peel alternatives with ``_patt_replace``.
+    - Choice recursion: repeats try "more repetitions" vs "stop here" (and stop
+      after a zero-width repetition); branches try the first alternative then
+      peel alternatives with ``_patt_replace``.
+    - Committed recursion: atomic groups and possessive repeats match their
+      contents in isolation, then continue without retrying other matches.
 
     captures:
         Group spans that backreferences resolve against: groups set before
@@ -504,7 +509,7 @@ def _internal_match_patterns(
     pattern = top_patterns[0]
 
     # Note: do not type local functions (see the fork_on TODO)
-    def continue_matching(prefix, suffix_captures):
+    def continue_matching(prefix):
         """Call this once you've matched top_patterns[0] and want to match the rest."""
         sub_allow_empty = allow_empty if prefix.isempty() else True
         suffix = _internal_match_patterns(
@@ -512,7 +517,7 @@ def _internal_match_patterns(
             flags,
             string,
             prefix.end(),
-            suffix_captures,
+            prefix.captures_over(captures),
             sub_allow_empty,
             ord=ord,
             chr=chr,
@@ -521,6 +526,40 @@ def _internal_match_patterns(
             return None
         return prefix._add_match(suffix)
 
+    def match_repetitions(subpattern, min_repeat, max_repeat):
+        """
+        Match up to `max_repeat` repetitions, each one in isolation.
+
+        Repetitions stop early at the first failure or, once `min_repeat` is
+        reached, after a zero-width repetition.
+        Returns ``None`` if fewer than `min_repeat` repetitions match; otherwise,
+        the combined match and whether the last repetition was zero-width.
+        """
+        reps = 0
+        overall_match = _MatchPart([(offset, offset)])
+        ended_empty = False
+        while reps < max_repeat:
+            submatch = _internal_match_patterns(
+                subpattern,
+                flags,
+                string,
+                overall_match.end(),
+                overall_match.captures_over(captures),
+                True,
+                ord=ord,
+                chr=chr,
+            )
+            if submatch is None:
+                if reps < min_repeat:
+                    return None
+                break
+            overall_match = overall_match._add_match(submatch)
+            reps += 1
+            ended_empty = submatch.isempty()
+            if reps >= min_repeat and ended_empty:
+                break
+        return (overall_match, ended_empty)
+
     # TODO: Using a typed internal function triggers __hash__es inside the typing
     # module. Seems like this casues nondeterminism due to a global LRU cache used by
     # the typing module.
@@ -528,8 +567,7 @@ def _internal_match_patterns(
         """Attempt to match `sz` chars with an SMT expression."""
         if space.smt_fork(expr):
             return continue_matching(
-                _MatchPart([(offset, _traced_binop(offset, operator.add, sz))]),
-                captures,
+                _MatchPart([(offset, _traced_binop(offset, operator.add, sz))])
             )
         else:
             return None
@@ -543,8 +581,7 @@ def _internal_match_patterns(
         if isinstance(char, int):  # Concrete int? Just check it!
             if mask.covers(char):
                 return continue_matching(
-                    _MatchPart([(offset, _traced_binop(offset, operator.add, 1))]),
-                    captures,
+                    _MatchPart([(offset, _traced_binop(offset, operator.add, 1))])
                 )
             else:
                 return None
@@ -556,27 +593,12 @@ def _internal_match_patterns(
         min_repeat, max_repeat, subpattern = arg
         if max_repeat < min_repeat:
             return None
-        reps = 0
-        overall_match = _MatchPart([(offset, offset)])
-        repeat_captures = captures
-        while reps < min_repeat:
-            submatch = _internal_match_patterns(
-                subpattern,
-                flags,
-                string,
-                overall_match.end(),
-                repeat_captures,
-                True,
-                ord=ord,
-                chr=chr,
-            )
-            if submatch is None:
-                return None
-            overall_match = overall_match._add_match(submatch)
-            repeat_captures = submatch.captures_over(repeat_captures)
-            reps += 1
-        if max_repeat != MAXREPEAT and reps >= max_repeat:
-            return continue_matching(overall_match, repeat_captures)
+        required = match_repetitions(subpattern, min_repeat, min_repeat)
+        if required is None:
+            return None
+        overall_match, ended_empty = required
+        if ended_empty or (max_repeat != MAXREPEAT and min_repeat >= max_repeat):
+            return continue_matching(overall_match)
 
         if max_repeat == MAXREPEAT:
             remaining_reps = max_repeat
@@ -585,7 +607,7 @@ def _internal_match_patterns(
 
         if op is MIN_REPEAT:
             # Non-greedy match: try the shortest possible match first.
-            short_match = continue_matching(overall_match, repeat_captures)
+            short_match = continue_matching(overall_match)
             if short_match is not None:
                 return short_match
 
@@ -598,7 +620,7 @@ def _internal_match_patterns(
             flags,
             string,
             overall_match.end(),
-            repeat_captures,
+            overall_match.captures_over(captures),
             remainder_allow_empty,
             ord=ord,
             chr=chr,
@@ -608,9 +630,22 @@ def _internal_match_patterns(
 
         if op is MAX_REPEAT:
             # Greedy match: didn't match more repetitions - try from here.
-            return continue_matching(overall_match, repeat_captures)
+            return continue_matching(overall_match)
 
         return None
+    elif op is ATOMIC_GROUP:
+        matched = _internal_match_patterns(
+            arg, flags, string, offset, captures, True, ord=ord, chr=chr
+        )
+        if matched is None:
+            return None
+        return continue_matching(matched)
+    elif op is POSSESSIVE_REPEAT:
+        min_repeat, max_repeat, subpattern = arg
+        repeated = match_repetitions(subpattern, min_repeat, max_repeat)
+        if repeated is None:
+            return None
+        return continue_matching(repeated[0])
     elif op is BRANCH and arg[0] is None:
         # NOTE: order matters - earlier branches are more greedily matched than later branches.
         branches = arg[1]
@@ -651,7 +686,7 @@ def _internal_match_patterns(
         ends_string = space.smt_fork(smt.le(smt_remaining_len, smt.int_val(0)))
         if arg in (AT_END, AT_END_STRING):
             if ends_string:
-                return continue_matching(_MatchPart([(offset, offset)]), captures)
+                return continue_matching(_MatchPart([(offset, offset)]))
             if arg is AT_END_STRING:
                 return None
             multiline = bool(re.MULTILINE & flags)
@@ -666,7 +701,7 @@ def _internal_match_patterns(
         elif arg in (AT_BOUNDARY, AT_NON_BOUNDARY):
             if ends_string or offset == 0:
                 if arg == AT_BOUNDARY:
-                    return continue_matching(_MatchPart([(offset, offset)]), captures)
+                    return continue_matching(_MatchPart([(offset, offset)]))
                 else:
                     assert arg == AT_NON_BOUNDARY
                     return None
@@ -701,11 +736,11 @@ def _internal_match_patterns(
         if bool(matched) != bool(positive_look):
             return None
         if matched is None:
-            return continue_matching(_MatchPart([(offset, offset)]), captures)
+            return continue_matching(_MatchPart([(offset, offset)]))
         lookaround = _MatchPart(
             [(offset, offset), *matched._groups[1:]], matched._last_closed
         )
-        return continue_matching(lookaround, matched.captures_over(captures))
+        return continue_matching(lookaround)
     elif op is SUBPATTERN:
         groupnum, _a, _b, subpatterns = arg
         if (_a, _b) != (0, 0):
@@ -722,7 +757,7 @@ def _internal_match_patterns(
         group_num, begin = arg
         group = _MatchPart([(offset, offset)] + [None] * group_num, group_num)
         group._groups[group_num] = (begin, offset)
-        return continue_matching(group, group.captures_over(captures))
+        return continue_matching(group)
     elif op is GROUPREF:
         if re.IGNORECASE & flags:
             raise ReUnhandled("case-insensitive backreference")

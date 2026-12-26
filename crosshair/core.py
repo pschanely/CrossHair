@@ -14,6 +14,7 @@ import inspect
 import linecache
 import os.path
 import sys
+import threading
 import time
 import traceback
 import types
@@ -79,6 +80,10 @@ from crosshair.fnutil import (
     bind_receiver,
     get_top_level_classes_and_functions,
     resolve_signature,
+)
+from crosshair.lazy_registration import (
+    clear_lazy_registrations,
+    register_lazy_module,
 )
 from crosshair.options import DEFAULT_OPTIONS, AnalysisOptions, AnalysisOptionSet
 from crosshair.register_contract import clear_contract_registrations, get_contract
@@ -146,21 +151,47 @@ _OPCODE_PATCHES: List[TracingModule] = []
 
 _PATCH_REGISTRATIONS: Dict[Callable, Callable] = {}
 
+_PATCH_LOCK = threading.RLock()
+_PATCHED_DEPTH = 0
+_ACTIVE_PATCHES: Dict[Callable, Callable] = {}
+_ACTIVE_OPCODE_MODULES: List[TracingModule] = []
+
 
 class Patched:
     def __enter__(self):
-        COMPOSITE_TRACER.patching_module.add(_PATCH_REGISTRATIONS)
-        if len(_OPCODE_PATCHES) == 0:
-            raise CrossHairInternal("Opcode patches haven't been loaded yet.")
-        for module in _OPCODE_PATCHES:
-            COMPOSITE_TRACER.push_module(module)
-        self.pushed = _OPCODE_PATCHES[:]
+        global _PATCHED_DEPTH
+        with _PATCH_LOCK:
+            if len(_OPCODE_PATCHES) == 0:
+                raise CrossHairInternal("Opcode patches haven't been loaded yet.")
+            if _PATCHED_DEPTH == 0:
+                _ACTIVE_PATCHES.clear()
+                _ACTIVE_PATCHES.update(_PATCH_REGISTRATIONS)
+                COMPOSITE_TRACER.patching_module.add(_ACTIVE_PATCHES)
+                _ACTIVE_OPCODE_MODULES.clear()
+                try:
+                    for module in _OPCODE_PATCHES:
+                        COMPOSITE_TRACER.push_module(module)
+                        _ACTIVE_OPCODE_MODULES.append(module)
+                except BaseException:
+                    for module in reversed(_ACTIVE_OPCODE_MODULES):
+                        COMPOSITE_TRACER.pop_config(module)
+                    _ACTIVE_OPCODE_MODULES.clear()
+                    COMPOSITE_TRACER.patching_module.pop(_ACTIVE_PATCHES)
+                    _ACTIVE_PATCHES.clear()
+                    raise
+            _PATCHED_DEPTH += 1
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb):
-        for module in reversed(self.pushed):
-            COMPOSITE_TRACER.pop_config(module)
-        COMPOSITE_TRACER.patching_module.pop(_PATCH_REGISTRATIONS)
+        global _PATCHED_DEPTH
+        with _PATCH_LOCK:
+            _PATCHED_DEPTH -= 1
+            if _PATCHED_DEPTH == 0:
+                for module in reversed(_ACTIVE_OPCODE_MODULES):
+                    COMPOSITE_TRACER.pop_config(module)
+                _ACTIVE_OPCODE_MODULES.clear()
+                COMPOSITE_TRACER.patching_module.pop(_ACTIVE_PATCHES)
+                _ACTIVE_PATCHES.clear()
         return False
 
 
@@ -646,19 +677,25 @@ def register_patch(entity: Callable, patch_value: Callable):
     instead.
     `patch_value` will be called with tracing enabled.
     """
-    if entity in _PATCH_REGISTRATIONS:
-        raise CrossHairInternal(f"Doubly registered patch: {entity}")
-    _PATCH_REGISTRATIONS[entity] = patch_value
+    with _PATCH_LOCK:
+        if entity in _PATCH_REGISTRATIONS:
+            raise CrossHairInternal(f"Doubly registered patch: {entity}")
+        _PATCH_REGISTRATIONS[entity] = patch_value
+        if _PATCHED_DEPTH > 0:
+            COMPOSITE_TRACER.patching_module.add({entity: patch_value})
+            _ACTIVE_PATCHES[entity] = patch_value
 
 
 def _reset_all_registrations():
-    global _SIMPLE_PROXIES
-    _SIMPLE_PROXIES.clear()
-    global _PATCH_REGISTRATIONS
-    _PATCH_REGISTRATIONS.clear()
-    global _OPCODE_PATCHES
-    _OPCODE_PATCHES.clear()
-    clear_contract_registrations()
+    with _PATCH_LOCK:
+        if _PATCHED_DEPTH > 0:
+            COMPOSITE_TRACER.patching_module.pop(_ACTIVE_PATCHES)
+            _ACTIVE_PATCHES.clear()
+        _SIMPLE_PROXIES.clear()
+        _PATCH_REGISTRATIONS.clear()
+        _OPCODE_PATCHES.clear()
+        clear_contract_registrations()
+        clear_lazy_registrations()
 
 
 def register_opcode_patch(module: TracingModule) -> None:
