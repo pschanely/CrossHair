@@ -1,0 +1,3 @@
+* Fixed ``%`` formatting of a ``str`` template raising ``TypeError`` when an
+  argument's ``__repr__`` or ``__str__`` returned a symbolic string.
+  (`see #672 <https://github.com/pschanely/CrossHair/issues/672>`__)

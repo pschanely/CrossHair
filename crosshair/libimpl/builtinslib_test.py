@@ -1544,6 +1544,49 @@ def test_percent_format_symbolic_arg(space, template_type, fmt, val):
             assert actual == expected
 
 
+@pytest.mark.parametrize("fmt", ["%r", "%s", "%a"])
+def test_percent_format_symbolic_str_from_dunder(space, fmt):
+    symbolic = proxy_for_type(str, "symbolic")
+
+    class Box:
+        def __repr__(self):
+            return symbolic
+
+        __str__ = __repr__
+
+    template = fmt
+    with ResumedTracing():
+        actual = template % (Box(),)
+        assert type(actual) is str
+        if fmt == "%a":
+            # %a escapes the repr without adding quotes, unlike ascii(str).
+            concrete = realize(symbolic)
+
+            class ConcreteBox:
+                def __repr__(self):
+                    return concrete
+
+            assert actual == "%a" % (ConcreteBox(),)
+        else:
+            assert actual == symbolic
+
+
+def test_percent_format_symbolic_str_from_dunder_tuple(space):
+    symbolic = proxy_for_type(str, "symbolic")
+
+    class Box:
+        def __repr__(self):
+            return symbolic
+
+        __str__ = __repr__
+
+    obj = Box()
+    with ResumedTracing():
+        actual = "%r %s" % (obj, obj)
+        assert type(actual) is str
+        assert actual == symbolic + " " + symbolic
+
+
 @pytest.mark.parametrize("maxsplit", (-1, 0, 1, 2, 5))
 @pytest.mark.parametrize("typ", (str, bytes, bytearray))
 def test_whitespace_split_keeps_unsplit_remainder(typ, maxsplit, space):

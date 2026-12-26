@@ -1,4 +1,5 @@
 import collections.abc
+import operator as ops
 import re
 from collections import UserString
 from numbers import Integral
@@ -649,6 +650,50 @@ def _join(self: _T, itr: Sequence, self_type: Type[_T], item_type: Type) -> _T:
     return result
 
 
+_NATIVELY_FORMATTED_TYPES = (
+    str,
+    bytes,
+    bytearray,
+    int,
+    float,
+    complex,
+    bool,
+    type(None),
+)
+
+
+class _RealizingFormatArg:
+    """Presents a value to native `str` formatting, with realized string results."""
+
+    def __init__(self, value: object) -> None:
+        self.value = value
+
+    def __repr__(self) -> str:
+        return realize(repr(self.value))
+
+    def __str__(self) -> str:
+        return realize(str(self.value))
+
+    def __index__(self) -> int:
+        return ops.index(self.value)  # type: ignore
+
+    def __int__(self) -> int:
+        return int(self.value)  # type: ignore
+
+    def __float__(self) -> float:
+        return float(self.value)  # type: ignore
+
+
+def _realizing_format_arg(value: object) -> object:
+    if type(value) in _NATIVELY_FORMATTED_TYPES or hasattr(value, "__getitem__"):
+        return value
+    value_type = type(value)
+    if value_type.__repr__ is object.__repr__ and value_type.__str__ is object.__str__:
+        # Such an object cannot produce a symbolic str, so keep native errors.
+        return value
+    return _RealizingFormatArg(value)
+
+
 def _make_percent_format(typ: type) -> Callable:
     """Make a ``typ.__mod__`` patch that realizes the formatting arguments."""
 
@@ -663,6 +708,12 @@ def _make_percent_format(typ: type) -> Callable:
                 f"descriptor '__mod__' requires a '{typ.__name__}' object but "
                 f"received a '{name_of_type(type(self))}'"
             )
-        return self.__mod__(deep_realize(other))
+        other = deep_realize(other)
+        if typ is str:
+            if isinstance(other, tuple):
+                other = tuple(map(_realizing_format_arg, other))
+            else:
+                other = _realizing_format_arg(other)
+        return self.__mod__(other)
 
     return percent_format
