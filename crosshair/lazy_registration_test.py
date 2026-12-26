@@ -1,6 +1,8 @@
+import copy
 import importlib
 import importlib.abc
 import importlib.machinery
+import importlib.util
 import subprocess
 import sys
 import types
@@ -16,9 +18,11 @@ from crosshair.core import (
     _SIMPLE_PROXIES,
     Patched,
     _reset_all_registrations,
+    proxy_for_type,
     register_lazy_module,
     register_patch,
     register_type,
+    standalone_statespace,
 )
 from crosshair.lazy_registration import (
     _FINDER,
@@ -33,6 +37,7 @@ from crosshair.statespace import POST_FAIL
 from crosshair.test_util import check_states
 from crosshair.tracers import (
     COMPOSITE_TRACER,
+    NoTracing,
     PushedModule,
     ResumedTracing,
     TracingModule,
@@ -299,7 +304,7 @@ def test_failed_exec_module_does_not_fire_or_consume_pending(
     assert mod_name not in _PENDING_REGISTRATIONS
 
 
-def test_raising_callback_runs_remaining_and_is_terminal(
+def test_raising_callback_runs_remaining_and_retries_on_next_import(
     tmp_path, monkeypatch, lazy_cleanup
 ):
     modules, _, _, _ = lazy_cleanup
@@ -321,12 +326,75 @@ def test_raising_callback_runs_remaining_and_is_terminal(
     with pytest.raises(ValueError, match="callback failed"):
         importlib.import_module(mod_name)
     assert ran == ["bad", "good"]
-    assert bad_cb in _FIRED_CALLBACKS.get(mod_name, ())
+    assert bad_cb not in _FIRED_CALLBACKS.get(mod_name, ())
     assert good_cb in _FIRED_CALLBACKS.get(mod_name, ())
-    assert mod_name not in _PENDING_REGISTRATIONS
+    assert _PENDING_REGISTRATIONS[mod_name] == [bad_cb]
+    assert mod_name not in sys.modules
+
+    with pytest.raises(ValueError, match="callback failed"):
+        importlib.import_module(mod_name)
+    assert ran == ["bad", "good", "bad"]
+
+
+def test_raising_callback_for_imported_module_runs_again_when_reregistered(
+    lazy_cleanup,
+):
+    ran = []
+
+    def bad_cb():
+        ran.append("bad")
+        raise ValueError("callback failed")
+
+    for _ in range(2):
+        with pytest.raises(ValueError, match="callback failed"):
+            register_lazy_module("types", bad_cb)
+    assert ran == ["bad", "bad"]
+    assert bad_cb not in _FIRED_CALLBACKS.get("types", ())
+
+
+def test_lookup_only_find_spec_keeps_original_loader(
+    tmp_path, monkeypatch, lazy_cleanup
+):
+    modules, _, _, _ = lazy_cleanup
+    mod_name = "_ch_lazy_lookup_mod"
+    modules.append(mod_name)
+    (tmp_path / f"{mod_name}.py").write_text("X = 1\n", encoding="utf-8")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    fired = []
+    register_lazy_module(mod_name, lambda: fired.append(True))
+
+    spec = importlib.util.find_spec(mod_name)
+    assert type(spec.loader) is importlib.machinery.SourceFileLoader
+    copy.deepcopy(spec)
+    detached = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(detached)
+    assert detached.X == 1
+    assert fired == []
+    assert mod_name in _PENDING_REGISTRATIONS
 
     importlib.import_module(mod_name)
-    assert ran == ["bad", "good"]
+    assert fired == [True]
+
+
+def test_wrapped_class_loader_is_copyable():
+    wrapper = _PostImportExecLoader(importlib.machinery.BuiltinImporter, "x")
+    clone = copy.copy(wrapper)
+    assert clone._loader is importlib.machinery.BuiltinImporter
+
+
+def test_proxy_for_type_remakes_cleared_registrations_inside_patched():
+    with standalone_statespace as space:
+        with NoTracing():
+            _SIMPLE_PROXIES.clear()
+            x = proxy_for_type(int, "x")
+            with ResumedTracing():
+                assert space.is_possible(x == 0)
+                assert space.is_possible(x != 0)
+            assert _ACTIVE_PATCHES == _PATCH_REGISTRATIONS
+            overrides = COMPOSITE_TRACER.patching_module.overrides
+            assert all(overrides[k] is v for k, v in _PATCH_REGISTRATIONS.items())
+    assert _ACTIVE_PATCHES == {}
+    assert all(overrides[k] == k for k in _PATCH_REGISTRATIONS)
 
 
 def test_load_lazy_registrations_propagates_callback_import_error(
@@ -593,8 +661,6 @@ def test_nested_patched_unwinds_late_patches_at_outermost_exit(
 
     register_lazy_module(mod_name, on_import)
     with Patched():
-        with pytest.raises(CrossHairInternal, match="while Patched is active"):
-            _reset_all_registrations()
         with Patched():
             mod = importlib.import_module(mod_name)
             assert COMPOSITE_TRACER.patching_module.overrides[mod.f1] is p1

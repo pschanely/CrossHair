@@ -29,34 +29,50 @@ def _run_callback(module_name: str, callback: Callable[[], None]) -> None:
         if callback in fired:
             return
         fired.append(callback)
-    with NoTracing():
-        callback()
+    try:
+        with NoTracing():
+            callback()
+    except BaseException:
+        with _LOCK:
+            fired.remove(callback)
+        raise
+
+
+def _requeue(module_name: str, callbacks: Sequence[Callable[[], None]]) -> None:
+    if not callbacks:
+        return
+    with _LOCK:
+        pending = _PENDING_REGISTRATIONS.setdefault(module_name, [])
+        for callback in callbacks:
+            if callback not in pending:
+                pending.append(callback)
 
 
 def _fire_pending(module_name: str) -> None:
     first_error: Optional[Exception] = None
-    while True:
-        with _LOCK:
-            callbacks = _PENDING_REGISTRATIONS.pop(module_name, None)
-            if not callbacks:
-                break
-            _FIRE_ATTEMPTS[module_name] = _FIRE_ATTEMPTS.get(module_name, 0) + 1
-        next_idx = 0
-        try:
-            for idx, callback in enumerate(callbacks):
-                next_idx = idx + 1
-                try:
-                    _run_callback(module_name, callback)
-                except Exception as exc:
-                    if first_error is None:
-                        first_error = exc
-        finally:
-            if next_idx < len(callbacks):
-                with _LOCK:
-                    pending = _PENDING_REGISTRATIONS.setdefault(module_name, [])
-                    for unrun in callbacks[next_idx:]:
-                        if unrun not in pending:
-                            pending.append(unrun)
+    failed: List[Callable[[], None]] = []
+    try:
+        while True:
+            with _LOCK:
+                callbacks = _PENDING_REGISTRATIONS.pop(module_name, None)
+                if not callbacks:
+                    break
+                _FIRE_ATTEMPTS[module_name] = _FIRE_ATTEMPTS.get(module_name, 0) + 1
+            next_idx = 0
+            try:
+                for idx, callback in enumerate(callbacks):
+                    next_idx = idx
+                    try:
+                        _run_callback(module_name, callback)
+                    except Exception as exc:
+                        failed.append(callback)
+                        if first_error is None:
+                            first_error = exc
+                next_idx = len(callbacks)
+            finally:
+                _requeue(module_name, callbacks[next_idx:])
+    finally:
+        _requeue(module_name, failed)
     if first_error is not None:
         raise first_error
 
@@ -73,6 +89,38 @@ def _exit_wrapped_load(module_name: str) -> None:
             _WRAPPED_LOADS.pop(module_name, None)
         else:
             _WRAPPED_LOADS[module_name] = count - 1
+
+
+def _exec_and_fire(
+    exec_module: Callable[[ModuleType], None], module: ModuleType, fullname: str
+) -> None:
+    if sys.modules.get(fullname) is not module:
+        exec_module(module)
+        return
+    _enter_wrapped_load(fullname)
+    try:
+        exec_module(module)
+        _fire_pending(fullname)
+    finally:
+        _exit_wrapped_load(fullname)
+
+
+def _hook_instance_exec_module(loader: Any, fullname: str) -> bool:
+    original = loader.exec_module
+
+    def exec_module(module: ModuleType) -> None:
+        if vars(loader).get("exec_module") is exec_module:
+            del loader.exec_module
+        if getattr(module, "__name__", None) == fullname:
+            _exec_and_fire(original, module, fullname)
+        else:
+            original(module)
+
+    try:
+        loader.exec_module = exec_module
+    except (AttributeError, TypeError):
+        return False
+    return True
 
 
 class _PostImportExecLoader(importlib.abc.Loader):
@@ -99,14 +147,11 @@ class _PostImportExecLoader(importlib.abc.Loader):
         spec = getattr(module, "__spec__", None)
         if spec is not None and spec.loader is self:
             spec.loader = self._loader
-        _enter_wrapped_load(self._fullname)
-        try:
-            self._loader.exec_module(module)
-            _fire_pending(self._fullname)
-        finally:
-            _exit_wrapped_load(self._fullname)
+        _exec_and_fire(self._loader.exec_module, module, self._fullname)
 
     def __getattr__(self, name: str) -> Any:
+        if name == "_loader":
+            raise AttributeError(name)
         return getattr(self._loader, name)
 
 
@@ -141,6 +186,10 @@ def _wrap_loader(loader: Any, fullname: str, spec: ModuleSpec) -> Any:
         if loader._fullname == fullname:
             return loader
     if hasattr(loader, "exec_module"):
+        if not isinstance(loader, type) and _hook_instance_exec_module(
+            loader, fullname
+        ):
+            return loader
         return _PostImportExecLoader(loader, fullname)
     if hasattr(loader, "load_module"):
         return _PostImportLegacyLoader(loader, fullname, spec)
@@ -219,8 +268,9 @@ def register_lazy_module(module_name: str, callback: Callable[[], None]) -> None
     Otherwise ``callback`` is queued and invoked right after the module
     finishes executing, before the importer receives it. Each ``callback``
     (by ``==``) runs at most once per registration cycle until registrations
-    are reset; if a callback raises, remaining callbacks for the module still
-    run and the first error propagates without re-queuing the failed callback.
+    are reset. If a callback raises, remaining callbacks for the module still
+    run, the first error propagates, and the failed callback stays pending so
+    that it runs again on the next import attempt.
     """
     _ensure_finder_installed()
     run_now = False
