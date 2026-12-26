@@ -92,6 +92,13 @@ INF = float("inf")
 NAN = float("nan")
 
 
+def test_names_imported_by_hypothesis_crosshair():
+    from crosshair.libimpl.builtinslib import (  # noqa: F401
+        LazyIntSymbolicStr,
+        SymbolicBoundedIntTuple,
+    )
+
+
 def test_crosshair_types_for_python_type() -> None:
     assert SymbolicInt in [t for t, _ in crosshair_types_for_python_type(int)]
     assert crosshair_types_for_python_type(Color) == ()

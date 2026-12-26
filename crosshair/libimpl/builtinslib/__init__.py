@@ -2905,4 +2905,10 @@ from crosshair.libimpl.builtinslib import (
 )
 from crosshair.libimpl.builtinslib.byteslike import SymbolicBytes
 from crosshair.libimpl.builtinslib.objects import SymbolicObject, SymbolicType
-from crosshair.libimpl.builtinslib.strings import AnySymbolicStr, LazyIntSymbolicStr
+from crosshair.libimpl.builtinslib.sequences import (
+    SymbolicBoundedIntTuple as SymbolicBoundedIntTuple,  # used by hypothesis-crosshair
+)
+from crosshair.libimpl.builtinslib.strings import AnySymbolicStr
+from crosshair.libimpl.builtinslib.strings import (
+    LazyIntSymbolicStr as LazyIntSymbolicStr,  # used by hypothesis-crosshair
+)
