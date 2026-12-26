@@ -1,5 +1,9 @@
 import functools
-import inspect
+import operator
+import pickle
+import sys
+
+import pytest
 
 from crosshair.core import proxy_for_type, standalone_statespace
 from crosshair.libimpl.builtinslib import LazyIntSymbolicStr
@@ -24,11 +28,42 @@ def test_partial_is_interceptable(space):
         list(map(joiner, ["foo", y]))
 
 
-def test_partial_arg_is_inspectable(space):
+def test_partial_is_inspectable(space):
     with ResumedTracing():
-        joiner = functools.partial(str.join, ",")
-        assert isinstance(joiner, functools.partial)
-        assert inspect.getdoc(joiner.func) == inspect.getdoc(str.join)
+        is_positive = functools.partial(operator.lt, 0)
+        assert isinstance(is_positive, functools.partial)
+        assert is_positive.func is operator.lt
+        assert is_positive.args == (0,)
+        assert is_positive.keywords == {}
+    assert repr(is_positive) == "functools.partial(<built-in function lt>, 0)"
+
+
+def test_partial_merges_keywords(space):
+    with ResumedTracing():
+        to_int = functools.partial(int, base=2)
+        assert to_int("101") == 5
+        assert to_int("101", base=10) == 101
+
+
+def test_partial_pickles_as_a_plain_partial(space):
+    with ResumedTracing():
+        is_positive = functools.partial(operator.lt, 0)
+    restored = pickle.loads(pickle.dumps(is_positive))
+    assert type(restored) is functools.partial
+    assert restored(1)
+
+
+@pytest.mark.skipif(sys.version_info < (3, 14), reason="Placeholder is new in 3.14")
+def test_partial_fills_placeholders(space):
+    x = proxy_for_type(int, "x")
+    with ResumedTracing():
+        minus_two = functools.partial(operator.sub, functools.Placeholder, 2)
+        assert minus_two(7) == 5
+        with pytest.raises(TypeError):
+            minus_two()
+        difference = minus_two(x)
+        assert space.is_possible(difference == 5)
+        assert space.is_possible(difference != 5)
 
 
 def test_reduce():
