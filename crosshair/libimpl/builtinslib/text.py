@@ -1,10 +1,15 @@
 import collections.abc
+import re
 from collections import UserString
 from numbers import Integral
 from sys import version_info
-from typing import List, Mapping, Union
+from typing import Callable, List, Mapping, Sequence, Type, TypeVar, Union
 
+from crosshair import smt
+from crosshair.core import deep_realize, realize
+from crosshair.libimpl.builtinslib import SymbolicBool, SymbolicInt, force_to_smt_sort
 from crosshair.tracers import NoTracing
+from crosshair.util import assert_tracing, name_of_type
 
 # Similar to UserString, but allows you to lazily supply the contents
 # when accessed.
@@ -555,3 +560,109 @@ class AbcString(collections.abc.Sequence, collections.abc.Hashable):
                 return self
             return self[:-suffixlen]
         return self
+
+
+_T = TypeVar("_T")
+
+
+@assert_tracing(True)
+def split_parts_lazy(
+    patt: re.Pattern, string: Union[str, bytes], maxsplit: int
+) -> List:
+    """Like ``re.split(patt, string, maxsplit)`` without capturing groups or
+    zero-width delimiter semantics (those use :func:`_ORIGINAL_PATTERN_SPLIT`).
+
+    ``maxsplit`` follows :func:`re.split` / :meth:`re.Pattern.split`, not
+    :meth:`str.split`: ``0`` means unlimited splits; any negative value means
+    no splits (the whole string is one segment).
+    """
+    concrete_ms = realize(maxsplit)
+    n = realize(len(string))
+    if not isinstance(concrete_ms, int):
+        raise TypeError
+    parts: List = []
+    pos = 0
+    splits = 0
+    unlimited = concrete_ms == 0
+    empty_tail: Union[str, bytes] = (
+        b"" if isinstance(string, (bytes, bytearray)) else ""
+    )
+    while True:
+        if not unlimited and splits >= concrete_ms:
+            parts.append(string[pos:])
+            break
+        m = patt.search(string, pos)
+        if m is None:
+            parts.append(string[pos:])
+            break
+        if realize(m.start()) == realize(m.end()):
+            with NoTracing():
+                return patt.split(realize(string), concrete_ms)
+        parts.append(string[pos : m.start()])
+        pos = m.end()
+        splits += 1
+        if pos == n:
+            parts.append(empty_tail)
+            break
+    return parts
+
+
+def select_first(
+    conditions: Sequence[Union[bool, SymbolicBool]],
+    values: Sequence[Union[int, SymbolicInt]],
+    default: int,
+) -> Union[int, SymbolicInt]:
+    """
+    Return the value paired with the first true condition, or ``default``.
+
+    Symbolic conditions yield a symbolic result rather than a branch.
+    """
+    with NoTracing():
+        result: Union[int, SymbolicInt] = default
+        for condition, value in zip(reversed(conditions), reversed(values)):
+            if isinstance(condition, SymbolicBool):
+                result = SymbolicInt(
+                    smt.ite(
+                        condition.var,
+                        force_to_smt_sort(value, SymbolicInt),
+                        force_to_smt_sort(result, SymbolicInt),
+                    )
+                )
+            elif condition:
+                result = value
+        return result
+
+
+def _join(self: _T, itr: Sequence, self_type: Type[_T], item_type: Type) -> _T:
+    # An slow implementation of join for str/bytes, but describable in terms of
+    # concatenation, which we can do symbolically.
+    # Realizes the length of the argument but not the contents.
+    if not isinstance(self, self_type):
+        raise TypeError
+    result = self_type()
+    for idx, item in enumerate(itr):
+        if not isinstance(item, item_type):
+            raise TypeError
+        if idx > 0:
+            result = result + self  # type: ignore
+        result = result + item
+    return result
+
+
+def _make_percent_format(typ: type) -> Callable:
+    """Make a ``typ.__mod__`` patch that realizes the formatting arguments."""
+
+    def percent_format(self, other):
+        # Almost nobody uses percent formatting anymore, so it's
+        # probably OK to realize here.
+        # TODO: However, collections.namedtuple still uses percent formatting to
+        # do reprs, so we should consider handling the special case when there
+        # are only "%r" substitutions.
+        if not isinstance(self, typ):
+            raise TypeError(
+                f"descriptor '__mod__' requires a '{typ.__name__}' object but "
+                f"received a '{name_of_type(type(self))}'"
+            )
+        return self.__mod__(deep_realize(other))
+
+    return percent_format

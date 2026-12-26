@@ -5,8 +5,11 @@ from typing import Any, BinaryIO, Dict, Iterable, List, Optional, Sequence, Tupl
 
 from crosshair import SymbolicFactory, realize, register_patch, smt
 from crosshair.core import register_type
-from crosshair.libimpl.builtinslib import SymbolicArrayBasedUniformTuple
-from crosshair.simplestructs import ShellMutableSequence, check_idx
+from crosshair.libimpl.builtinslib.sequences import (
+    ShellMutableSequence,
+    SymbolicArrayBasedUniformTuple,
+    check_idx,
+)
 from crosshair.statespace import StateSpace
 from crosshair.tracers import NoTracing
 from crosshair.util import CrossHairValue, name_of_type

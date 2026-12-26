@@ -14,25 +14,22 @@ from crosshair.core import (
     with_uniform_probabilities,
 )
 from crosshair.libimpl.builtinslib import (
-    AnySymbolicStr,
     AtomicSymbolicValue,
     ModelingDirector,
     SymbolicBool,
     SymbolicInt,
-    SymbolicList,
-    SymbolicRange,
     _repr,
     invoke_dunder,
     python_types_using_atomic_symbolics,
 )
-from crosshair.simplestructs import (
-    LinearSet,
-    ShellMutableSet,
-    SimpleDict,
+from crosshair.libimpl.builtinslib.mappings import SimpleDict, dict_items, dict_keys
+from crosshair.libimpl.builtinslib.sequences import (
     SliceView,
-    dict_items,
-    dict_keys,
+    SymbolicList,
+    SymbolicRange,
 )
+from crosshair.libimpl.builtinslib.sets import LinearSet, ShellMutableSet
+from crosshair.libimpl.builtinslib.strings import AnySymbolicStr
 from crosshair.statespace import NONE_OF_THE_ABOVE, context_statespace
 from crosshair.tracers import (
     COMPOSITE_TRACER,

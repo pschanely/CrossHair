@@ -1,7 +1,7 @@
 import codecs
 from typing import List, Optional, Tuple
 
-from crosshair.libimpl.builtinslib import SymbolicBytes
+from crosshair.libimpl.builtinslib.byteslike import SymbolicBytes
 from crosshair.libimpl.encodings._encutil import Buffer, StemEncoder
 
 
