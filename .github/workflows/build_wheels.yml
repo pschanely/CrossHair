@@ -19,6 +19,9 @@ jobs:
         # Check this table to update os versions:
         # https://docs.github.com/en/actions/using-github-hosted-runners/about-github-hosted-runners/about-github-hosted-runners#standard-github-hosted-runners-for-public-repositories
         os: [ubuntu-24.04, ubuntu-24.04-arm, windows-2022, macos-26]
+        exclude:
+          # Pull requests skip macOS; pushes to main and releases build it.
+          - os: ${{ github.event_name == 'pull_request' && 'macos-26' || 'none' }}
 
     steps:
       - uses: actions/checkout@v3
