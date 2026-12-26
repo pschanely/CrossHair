@@ -588,6 +588,9 @@ def make_byte_string(creator: SymbolicFactory):
 
 
 class SymbolicByteArray(BytesLike, ShellMutableSequence):  # type: ignore
+    _index_error_message = "bytearray index out of range"
+    _empty_pop_message = "pop from empty bytearray"
+
     def __init__(self, byte_seq):
         assert not is_tracing()
         byte_seq = buffer_to_byte_seq(byte_seq)
@@ -625,12 +628,7 @@ class SymbolicByteArray(BytesLike, ShellMutableSequence):  # type: ignore
         return self.inner.__len__()
 
     def __getitem__(self, key):
-        byte_seq_return = self.inner.__getitem__(key)
-        if isinstance(key, slice):
-            with NoTracing():
-                return SymbolicByteArray(byte_seq_return)
-        else:
-            return byte_seq_return
+        return ShellMutableSequence.__getitem__(self, key)
 
     def _cmp_op(self, other, op) -> bool:
         if isinstance(other, _ALL_BYTES_TYPES):
@@ -651,7 +649,8 @@ class SymbolicByteArray(BytesLike, ShellMutableSequence):  # type: ignore
             return SymbolicByteArray(byte_seq)
 
     def _spawn(self, items: Sequence) -> ShellMutableSequence:
-        return SymbolicByteArray(items)
+        with NoTracing():
+            return SymbolicByteArray(items)
 
     def __mul__(self, count):
         return self._ch_make(self.data * count)
