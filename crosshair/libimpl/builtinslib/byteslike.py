@@ -5,7 +5,7 @@ import sys
 from array import array
 from numbers import Integral
 from sys import version_info
-from typing import Any, Iterable, Optional, Sequence, Union
+from typing import Any, Callable, Iterable, Optional, Sequence, Union
 
 from crosshair import smt
 from crosshair.core import (
@@ -31,11 +31,16 @@ from crosshair.libimpl.builtinslib.strings import LazyIntSymbolicStr
 from crosshair.libimpl.builtinslib.text import (
     AbcString,
     _join,
-    _make_percent_format,
     select_first,
 )
 from crosshair.tracers import NoTracing, ResumedTracing, is_tracing, tracing_iter
-from crosshair.util import CrossHairValue, assert_tracing, is_bytes_like, is_iterable
+from crosshair.util import (
+    CrossHairValue,
+    assert_tracing,
+    is_bytes_like,
+    is_iterable,
+    name_of_type,
+)
 
 if sys.version_info >= (3, 12):
     from collections.abc import Buffer
@@ -893,6 +898,20 @@ def _int_from_bytes(
         if val >= modulus // 2:
             val -= modulus
     return val
+
+
+def _make_percent_format(typ: type) -> Callable:
+    """Make a ``typ.__mod__`` patch that realizes the formatting arguments."""
+
+    def percent_format(self, other):
+        if not isinstance(self, typ):
+            raise TypeError(
+                f"descriptor '__mod__' requires a '{typ.__name__}' object but "
+                f"received a '{name_of_type(type(self))}'"
+            )
+        return self.__mod__(deep_realize(other))
+
+    return percent_format
 
 
 def _bytes_join(self, itr) -> bytes:

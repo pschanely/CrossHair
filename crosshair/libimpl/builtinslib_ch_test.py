@@ -701,6 +701,22 @@ def check_str_format_map(string: str, mapping: Mapping) -> ResultComparison:
     return compare_results(lambda s, *a: s.format_map(*a), string, mapping)
 
 
+def check_str_percent_format(
+    template: str, args: Union[int, str, Tuple[str, int], Dict[str, str]]
+) -> ResultComparison:
+    """post: _"""
+    return compare_results(lambda t, a: t % a, template, args)
+
+
+def check_str_percent_format_strings(
+    text: str, number: int, use_repr: bool
+) -> ResultComparison:
+    """post: _"""
+    template = "<%4r|%d>" if use_repr else "<%-3s|%.1s>"
+    args = (text, number) if use_repr else (text, text)
+    return compare_results(lambda a: template % a, args)
+
+
 def check_str_index(
     string: str, sub: str, start: Optional[int], end: Optional[int]
 ) -> ResultComparison:

@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from itertools import zip_longest
 from numbers import Integral
 from sys import maxunicode
-from typing import Any, List, Optional, Sequence, Type, Union
+from typing import Any, List, Optional, Sequence, Tuple, Type, Union
 
 from crosshair import smt
 from crosshair.core import (
@@ -21,9 +21,12 @@ from crosshair.core import (
     with_symbolic_self,
 )
 from crosshair.libimpl.builtinslib import (
+    _MISSING,
     SymbolicBool,
     SymbolicInt,
+    exact_repr,
     invoke_dunder,
+    lookup_dunder,
     make_concrete_or_symbolic,
     smt_not,
     typeable_value,
@@ -37,7 +40,6 @@ from crosshair.libimpl.builtinslib.sequences import (
 from crosshair.libimpl.builtinslib.text import (
     AbcString,
     _join,
-    _make_percent_format,
     select_first,
 )
 from crosshair.statespace import context_statespace
@@ -85,6 +87,7 @@ from crosshair.util import (
     CrossHairInternal,
     CrossHairValue,
     EmulatesTypeAttributes,
+    assert_tracing,
     name_of_type,
 )
 
@@ -705,6 +708,127 @@ def _str_format_map(self, map) -> Union[AnySymbolicStr, str]:
     return string.Formatter().vformat(template, (), map)
 
 
+_PERCENT_SPEC = re.compile(
+    r"""
+    %% |
+    %
+    (?: \( (?P<key> [^()]* ) \) )?
+    (?P<layout>
+      (?P<flags> [-+\ #0]* )
+      (?P<width> \* | [0-9]{0,9} )
+      (?: \. (?P<precision> \* | [0-9]{0,9} ) )?
+    )
+    [hlL]?
+    (?P<conversion> [diouxXeEfFgGcrsa] )
+    """,
+    re.VERBOSE,
+)
+
+
+@assert_tracing(False)
+def _parse_percent_template(
+    template: str,
+) -> Optional[Tuple[List[Tuple[str, re.Match]], str]]:
+    """
+    Split a percent-formatting template into its conversion specifiers.
+
+    Returns (literal prefix, specifier) pairs and the trailing literal, or None if
+    the template is malformed or uses an unusual combination of features.
+    """
+    specs: List[Tuple[str, re.Match]] = []
+    literal = ""
+    pos = 0
+    for match in _PERCENT_SPEC.finditer(template):
+        skipped = template[pos : match.start()]
+        if "%" in skipped:
+            return None
+        literal += skipped
+        pos = match.end()
+        if match["conversion"] is None:
+            literal += "%"
+        else:
+            specs.append((literal, match))
+            literal = ""
+    if "%" in template[pos:]:
+        return None
+    keyed = [spec for _, spec in specs if spec["key"] is not None]
+    if keyed and (
+        len(keyed) != len(specs) or any("*" in spec["layout"] for spec in keyed)
+    ):
+        return None
+    return specs, literal + template[pos:]
+
+
+def _is_percent_mapping(value: object) -> bool:
+    if isinstance(value, (str, tuple)):
+        return False
+    with NoTracing():
+        return lookup_dunder(type(value), "__getitem__") is not _MISSING
+
+
+def _pad_symbolic_str(text: str, spec: re.Match) -> str:
+    """Apply the (literal) width and precision of a percent-formatting specifier."""
+    if spec["precision"] is not None:
+        text = text[: int(spec["precision"] or 0)]
+    if spec["width"]:
+        width = int(spec["width"])
+        text = text.ljust(width) if "-" in spec["flags"] else text.rjust(width)
+    return text
+
+
+def _str_percent_format(self, other):
+    if not isinstance(self, str):
+        raise TypeError(
+            "descriptor '__mod__' requires a 'str' object but "
+            f"received a '{name_of_type(type(self))}'"
+        )
+    template = realize(self)
+    with NoTracing():
+        parsed = _parse_percent_template(template)
+        specs, suffix = parsed or ([], "")
+        keyed = bool(specs) and specs[0][1]["key"] is not None
+        num_args = sum(1 + spec["layout"].count("*") for _, spec in specs)
+    if not specs:
+        args_match = False
+    elif keyed:
+        args_match = _is_percent_mapping(other)
+    elif isinstance(other, tuple):
+        args_match = len(other) == num_args
+    else:
+        args_match = num_args == 1
+        other = (other,)
+    if not args_match:
+        return template.__mod__(deep_realize(other))
+
+    pieces = []
+    arg_idx = 0
+    for literal, spec in specs:
+        pieces.append(literal)
+        layout_args = ()
+        if keyed:
+            arg = other[spec["key"]]
+        else:
+            arg_end = arg_idx + spec["layout"].count("*")
+            layout_args = deep_realize(tuple(other[arg_idx:arg_end]))
+            arg = other[arg_end]
+            arg_idx = arg_end + 1
+        conversion = spec["conversion"]
+        if conversion in "rsa":
+            arg = str(arg) if conversion == "s" else exact_repr(arg)
+            if conversion == "a":
+                arg = realize(arg).encode("ascii", "backslashreplace").decode("ascii")
+            conversion = "s"
+            with NoTracing():
+                is_symbolic = isinstance(arg, AnySymbolicStr)
+            if is_symbolic and not layout_args:
+                pieces.append(_pad_symbolic_str(arg, spec))
+                continue
+        native_spec = "%" + spec["layout"] + conversion
+        pieces.append(native_spec.__mod__((*layout_args, deep_realize(arg))))
+    pieces.append(suffix)
+    return "".join(pieces)
+
+
 def _str_startswith(self, substr, start=None, end=None) -> bool:
     with NoTracing():
         if isinstance(self, LazyIntSymbolicStr):
@@ -819,4 +943,4 @@ def make_registrations() -> None:
     register_patch(str.join, _str_join)
     register_patch(str.maketrans, with_realized_args(str.maketrans, deep=True))
     register_patch(str.__repr__, with_symbolic_self(LazyIntSymbolicStr, str.__repr__))
-    register_patch(str.__mod__, _make_percent_format(str))
+    register_patch(str.__mod__, _str_percent_format)
