@@ -24,7 +24,8 @@ from crosshair.libimpl.builtinslib import (
     _MISSING,
     SymbolicBool,
     SymbolicInt,
-    invoke_dunder,
+    invoke_dunder_or_realize,
+    invoke_text_dunder,
     lookup_dunder,
     make_concrete_or_symbolic,
     smt_not,
@@ -669,18 +670,12 @@ def _str(*a) -> Union[str, AnySymbolicStr]:
             if isinstance(self, AnySymbolicStr):
                 return self
             with ResumedTracing():
-                result = invoke_dunder(self, "__str__")
-                if not isinstance(result, str):
-                    raise TypeError(
-                        "__str__ returned non-string "
-                        f"(type {name_of_type(type(result))})"
-                    )
-                return result
+                return invoke_text_dunder(self, "__str__")
     return str(*a)
 
 
 def _object_str(self: object) -> str:
-    return invoke_dunder(self, "__repr__")
+    return invoke_dunder_or_realize(self, "__repr__")  # type: ignore
 
 
 def _sys_intern(string: str) -> str:
@@ -722,6 +717,9 @@ _PERCENT_SPEC = re.compile(
     """,
     re.VERBOSE,
 )
+
+
+_TEXT_CONVERTERS = {"s": str, "r": repr, "a": ascii}
 
 
 @assert_tracing(False)
@@ -787,15 +785,19 @@ def _str_percent_format(self, other):
         specs, suffix = parsed or ([], "")
         keyed = bool(specs) and specs[0][1]["key"] is not None
         num_args = sum(1 + spec["layout"].count("*") for _, spec in specs)
+    values = other if isinstance(other, tuple) else (other,)
+    with NoTracing():
+        if isinstance(values, tuple):
+            # Ignore the overrides of tuple subclasses, as native formatting does.
+            values = tuple.__getitem__(values, slice(None))
     if not specs:
         args_match = False
     elif keyed:
         args_match = _is_percent_mapping(other)
     elif isinstance(other, tuple):
-        args_match = len(other) == num_args
+        args_match = len(values) == num_args
     else:
         args_match = num_args == 1
-        other = (other,)
     if not args_match:
         return template.__mod__(deep_realize(other))
 
@@ -808,14 +810,12 @@ def _str_percent_format(self, other):
             arg = other[spec["key"]]
         else:
             arg_end = arg_idx + spec["layout"].count("*")
-            layout_args = deep_realize(tuple(other[arg_idx:arg_end]))
-            arg = other[arg_end]
+            layout_args = deep_realize(tuple(values[arg_idx:arg_end]))
+            arg = values[arg_end]
             arg_idx = arg_end + 1
         conversion = spec["conversion"]
-        if conversion in "rsa":
-            arg = str(arg) if conversion == "s" else repr(arg)
-            if conversion == "a":
-                arg = realize(arg).encode("ascii", "backslashreplace").decode("ascii")
+        if conversion in _TEXT_CONVERTERS:
+            arg = _TEXT_CONVERTERS[conversion](arg)
             conversion = "s"
             with NoTracing():
                 is_symbolic = isinstance(arg, AnySymbolicStr)
@@ -823,7 +823,12 @@ def _str_percent_format(self, other):
                 pieces.append(_pad_symbolic_str(arg, spec))
                 continue
         native_spec = "%" + spec["layout"] + conversion
-        pieces.append(native_spec.__mod__((*layout_args, deep_realize(arg))))
+        native_args = (*layout_args, deep_realize(arg))
+        try:
+            pieces.append(native_spec.__mod__(native_args))
+        except (TypeError, ValueError, OverflowError):
+            # Error messages can mention an argument's position in the full template.
+            return str.__mod__(template, deep_realize(other))
     pieces.append(suffix)
     return "".join(pieces)
 

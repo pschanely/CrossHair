@@ -118,6 +118,14 @@ def name_of_type(typ: Type) -> str:
     return typ.__name__ if hasattr(typ, "__name__") else str(typ).split(".")[-1]
 
 
+def fully_qualified_name(typ: type) -> str:
+    """Name a type as CPython's ``%T`` error message format does."""
+    module = typ.__module__
+    if not isinstance(module, str) or module in ("builtins", "__main__"):
+        return typ.__qualname__
+    return f"{module}.{typ.__qualname__}"
+
+
 def samefile(f1: Optional[str], f2: Optional[str]) -> bool:
     try:
         return f1 is not None and f2 is not None and os.path.samefile(f1, f2)
