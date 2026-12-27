@@ -744,10 +744,14 @@ def _format(obj: object, format_spec: str = "") -> Union[str, AnySymbolicStr]:
             if layout is not None:
                 with ResumedTracing():
                     return _lay_out_text(obj, layout)  # type: ignore
-        obj = deep_realize(obj)
-        uses_str = format_spec == "" and (
-            lookup_dunder(type(obj), "__format__") is object.__dict__["__format__"]
-        )
+        if isinstance(obj, SymbolicInt):
+            uses_str = format_spec in ("", "d")
+        else:
+            uses_str = format_spec == "" and (
+                lookup_dunder(type(obj), "__format__") is object.__dict__["__format__"]
+            )
+        if not uses_str:
+            obj = deep_realize(obj)
     if uses_str:
         return str(obj)
     result = invoke_dunder(obj, "__format__", format_spec)
@@ -905,6 +909,15 @@ def _str_percent_format(self, other):
             if layout is not None:
                 pieces.append(_lay_out_text(arg, layout))
                 continue
+        with NoTracing():
+            is_plain_int = (
+                conversion in ("d", "i", "u")
+                and not spec["layout"]
+                and isinstance(arg, SymbolicInt)
+            )
+        if is_plain_int:
+            pieces.append(str(arg))
+            continue
         native_spec = "%" + spec["layout"] + conversion
         native_args = (*layout_args, deep_realize(arg))
         try:

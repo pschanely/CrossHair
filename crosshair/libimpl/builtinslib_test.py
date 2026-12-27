@@ -1805,6 +1805,62 @@ def test_text_layout_stays_symbolic_in_every_form(space, form, expected):
         assert not space.is_possible(smt_not(matches))
 
 
+@dataclasses.dataclass
+class _Holder:
+    value: object
+
+
+@pytest.mark.parametrize(
+    "form,expected",
+    [
+        (lambda n: f"{n}", "-37"),
+        (lambda n: f"{n:d}", "-37"),
+        (lambda n: "{}".format(n), "-37"),
+        (lambda n: format(n), "-37"),
+        (lambda n: "%d" % n, "-37"),
+        (lambda n: "%i|%u" % (n, 5), "-37|5"),
+        (lambda n: "%(k)d" % {"k": n}, "-37"),
+        (lambda n: f"{[n]}", "[-37]"),
+        (lambda n: "{}".format((n, "a")), "(-37, 'a')"),
+        (lambda n: f"{_Holder(n)}", "_Holder(value=-37)"),
+    ],
+)
+def test_int_formatting_stays_symbolic(space, form, expected):
+    n = SymbolicInt("n")
+    with ResumedTracing():
+        space.add(n > -90)
+        space.add(n < -10)
+        matches = form(n) == expected
+        assert space.is_possible(matches)
+        assert space.is_possible(smt_not(matches))
+        space.add(n == -37)
+        assert not space.is_possible(smt_not(matches))
+
+
+@pytest.mark.parametrize("value", [0, 7, 10, -1, -10, 1234567, 10**20, True])
+@pytest.mark.parametrize("spec", ["", "d", "5", "05d", "+d", ",", "x", "c", ".1f", "s"])
+def test_symbolic_int_format_matches_native(space, value, spec):
+    def outcome(num):
+        try:
+            return format(num, spec)
+        except (ValueError, OverflowError) as exc:
+            return type(exc), str(exc)
+
+    expected = outcome(value)
+    symbolic = _pin_symbolic_to(space, "num", value)
+    with ResumedTracing():
+        actual = outcome(symbolic)
+        assert actual == expected
+
+
+def test_format_of_unknown_type_uses_its_format_method(space):
+    value = proxy_for_type(object, "value")
+    with ResumedTracing():
+        space.add(type(value) == int)
+        space.add(value == 3)
+        assert format(value) == "3"
+
+
 def test_percent_format_rejects_huge_width_on_symbolic(space):
     template = "%99999999999999999999s"
     text = LazyIntSymbolicStr([SymbolicInt("ch")])
