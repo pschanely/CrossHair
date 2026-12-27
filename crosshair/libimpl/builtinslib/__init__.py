@@ -71,7 +71,13 @@ from crosshair.statespace import (
     VerificationStatus,
     context_statespace,
 )
-from crosshair.tracers import NoTracing, ResumedTracing, is_tracing, tracing_iter
+from crosshair.tracers import (
+    COMPOSITE_TRACER,
+    NoTracing,
+    ResumedTracing,
+    is_tracing,
+    tracing_iter,
+)
 from crosshair.util import (
     MAX_REALIZED_INT_BITS,
     CrossHairInternal,
@@ -81,6 +87,7 @@ from crosshair.util import (
     IgnoreAttempt,
     assert_tracing,
     debug,
+    fully_qualified_name,
     is_hashable,
     is_iterable,
     memo,
@@ -212,6 +219,52 @@ def invoke_dunder(obj: object, method_name: str, *args, **kwargs):
     if bind is None:
         return method(*args, **kwargs)  # type: ignore
     return bind(method, obj, obj_type)(*args, **kwargs)
+
+
+def _is_unpatched_native_method(method: object) -> bool:
+    if type(method) not in (MethodDescriptorType, WrapperDescriptorType):
+        return False
+    return method not in COMPOSITE_TRACER.patching_module.overrides
+
+
+def _non_string_error(obj: object, method_name: str, result: object) -> TypeError:
+    result_type = type(result)
+    if sys.version_info >= (3, 15):
+        return TypeError(
+            f"{fully_qualified_name(type(obj))}.{method_name}() must return a str, "
+            f"not {fully_qualified_name(result_type)}"
+        )
+    return TypeError(
+        f"{method_name} returned non-string (type {name_of_type(result_type)})"
+    )
+
+
+@assert_tracing(True)
+def invoke_dunder_or_realize(obj: object, method_name: str) -> object:
+    """
+    Invoke a special method that takes no arguments.
+
+    If a native implementation raises a TypeError, it is attempted again with a
+    realized copy of `obj`.
+    """
+    with NoTracing():
+        method = lookup_dunder(type(obj), method_name)
+        can_retry = _is_unpatched_native_method(method)
+    try:
+        return invoke_dunder(obj, method_name)
+    except TypeError:
+        if not can_retry:
+            raise
+    return method(deep_realize(obj))  # type: ignore
+
+
+@assert_tracing(True)
+def invoke_text_dunder(obj: object, method_name: str) -> str:
+    """Invoke `__repr__` or `__str__`, producing a possibly symbolic string."""
+    result = invoke_dunder_or_realize(obj, method_name)
+    if not isinstance(result, str):
+        raise _non_string_error(obj, method_name, result)
+    return result
 
 
 class SymbolicValue(CrossHairValue):
@@ -2338,7 +2391,10 @@ def fork_on_useful_attr_names(obj: object, name: "AnySymbolicStr") -> None:
                 return
 
 
-_ascii = with_realized_args(ascii)
+def _ascii(obj: object, /) -> str:
+    text = repr(obj)
+    with NoTracing():
+        return realize(text).encode("ascii", "backslashreplace").decode("ascii")
 
 
 def _all(items: Iterable) -> Union[SymbolicBool, bool]:
@@ -2612,12 +2668,7 @@ def _repr(obj: object) -> str:
     """
     # Skip the built-in repr if possible, because it requires the output
     # to be a native string:
-    result = invoke_dunder(obj, "__repr__")
-    if not isinstance(result, str):
-        raise TypeError(
-            f"__repr__ returned non-string (type {name_of_type(type(result))})"
-        )
-    return result
+    return invoke_text_dunder(obj, "__repr__")
 
 
 def _setattr(obj: object, name: str, value: object) -> None:

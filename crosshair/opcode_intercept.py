@@ -370,10 +370,9 @@ class FormatStashingValue:
         return self._stash_if_symbolic(format(self.value, format_spec))
 
     def __repr__(self) -> str:
-        result = repr(self.value)
         if self.is_ascii_conversion:
-            return realize(result)
-        return self._stash_if_symbolic(result)
+            return ascii(self.value)
+        return self._stash_if_symbolic(repr(self.value))
 
 
 class BoolStashingValue:

@@ -5,10 +5,12 @@ import collections.abc
 import copy
 import dataclasses
 import enum
+import functools
 import inspect
 import math
 import operator
 import sys
+import types
 from array import array
 from decimal import Decimal
 from fractions import Fraction
@@ -1661,6 +1663,14 @@ class _OddInt(int):
         return 99
 
 
+class _OverridingTuple(tuple):
+    def __len__(self):
+        return 1
+
+    def __getitem__(self, index):
+        return "overridden"
+
+
 class _RaisingGetattr:
     def __getattr__(self, name):
         raise KeyError(name)
@@ -1722,6 +1732,11 @@ class _BadRepr:
         ("%(a)*d", {"a": 1}),
         ("%()s", {"": 1}),
         ("%99999999999999999999s", "x"),
+        ("%s %d", (1, "x")),
+        ("%(a)s %(b)d", {"a": 1, "b": "x"}),
+        ("%s %c", (1, "xy")),
+        ("%s %s", _OverridingTuple(("x", "y"))),
+        ("%s", _OverridingTuple(("x", "y"))),
     ],
 )
 def test_percent_format_matches_native(space, template, args):
@@ -1762,10 +1777,78 @@ def test_namedtuple_repr_stays_symbolic(space):
         assert space.is_possible(actual != "Point(x=3, y='z')")
 
 
-def test_repr_rejects_non_string(space):
+class _BadStr:
+    def __str__(self):
+        return 42
+
+
+@pytest.mark.parametrize("convert", [str, repr, ascii])
+@pytest.mark.parametrize(
+    "value", [_BadRepr(), _BadStr(), collections.deque([_BadRepr()]), [_BadRepr()]]
+)
+def test_text_conversion_of_non_string_matches_native(space, convert, value):
+    def outcome():
+        try:
+            return convert(value)
+        except TypeError as exc:
+            return str(exc)
+
+    expected = outcome()
     with ResumedTracing():
-        with pytest.raises(TypeError, match="__repr__ returned non-string"):
-            repr(_BadRepr())
+        actual = outcome()
+        assert actual == expected
+
+
+_IntHolder = collections.namedtuple("_IntHolder", ["x"])
+
+
+@pytest.mark.parametrize(
+    "wrap",
+    [
+        lambda x: collections.deque([x]),
+        lambda x: collections.OrderedDict(k=x),
+        lambda x: collections.defaultdict(int, {"k": x}),
+        lambda x: types.SimpleNamespace(k=x),
+        lambda x: types.MappingProxyType({"k": x}),
+        lambda x: functools.partial(int, x),
+        lambda x: slice(x, None),
+        lambda x: {"k": x}.values(),
+        lambda x: {"k": x}.items(),
+        lambda x: [collections.deque([_IntHolder(x)])],
+        lambda x: _IntHolder(collections.deque([x])),
+        _IntHolder,
+    ],
+)
+@pytest.mark.parametrize(
+    "convert",
+    [
+        str,
+        repr,
+        ascii,
+        lambda v: f"{v!s}{v!r}{v!a}",
+        lambda v: "{!s}{!r}{!a}".format(v, v, v),
+        lambda v, template="%s%r%a": template % (v, v, v),
+    ],
+)
+def test_text_conversion_of_containers_with_symbolics(space, wrap, convert):
+    x = SymbolicInt("x")
+    expected = convert(wrap(3))
+    with ResumedTracing():
+        space.add(x == 3)
+        assert convert(wrap(x)) == expected
+
+
+def test_text_conversion_keeps_identity_of_contents(space):
+    value = collections.deque([object()])
+    with ResumedTracing():
+        assert repr(value) == repr(value)
+
+
+def test_ascii_escapes_symbolic_str(space):
+    _, text = _symbolic_text(str, "\u00e9'\U0001f600")
+    expected = ascii("\u00e9'\U0001f600")
+    with ResumedTracing():
+        assert ascii(text) == expected
 
 
 @pytest.mark.parametrize("maxsplit", (-1, 0, 1, 2, 5))
@@ -2165,7 +2248,8 @@ class _StrReturnsInt:
 def test_str_rejects_non_string_result(space, obj):
     with ResumedTracing():
         with pytest.raises(
-            TypeError, match=r"__str__ returned non-string \(type int\)"
+            TypeError,
+            match=r"__str__(\(\) must return a str, not| returned non-string \(type) int",
         ):
             str(obj)
 
