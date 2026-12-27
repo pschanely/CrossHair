@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from itertools import zip_longest
 from numbers import Integral
 from sys import maxunicode
-from typing import Any, List, Optional, Sequence, Tuple, Type, Union
+from typing import Any, List, NamedTuple, Optional, Sequence, Tuple, Type, Union
 
 from crosshair import smt
 from crosshair.core import (
@@ -24,6 +24,7 @@ from crosshair.libimpl.builtinslib import (
     _MISSING,
     SymbolicBool,
     SymbolicInt,
+    invoke_dunder,
     invoke_dunder_or_realize,
     invoke_text_dunder,
     lookup_dunder,
@@ -674,6 +675,87 @@ def _str(*a) -> Union[str, AnySymbolicStr]:
     return str(*a)
 
 
+class TextLayout(NamedTuple):
+    """
+    How to fit text into a field.
+
+    `align` is one of "<", ">", or "^". A `precision` of None does not truncate.
+    """
+
+    align: str
+    fill: str = " "
+    width: int = 0
+    precision: Optional[int] = None
+
+
+@assert_tracing(True)
+def _lay_out_text(text: str, layout: TextLayout) -> str:
+    """Truncate and then pad a (possibly symbolic) string."""
+    align, fill, width, precision = layout
+    if precision is not None:
+        text = text[:precision]
+    if width == 0:
+        return text
+    if align == "<":
+        return text.ljust(width, fill)
+    if align == "^":
+        text = text.rjust((width + len(text)) // 2, fill)
+        return text.ljust(width, fill)
+    return text.rjust(width, fill)
+
+
+_TEXT_FORMAT_SPEC = re.compile(
+    r"""
+    (?: (?P<fill> . )? (?P<align> [<>^] ) )?
+    (?P<zero> 0 )?
+    (?P<width> [0-9]{0,9} )
+    (?: \. (?P<precision> [0-9]{1,9} ) )?
+    s?
+    """,
+    re.VERBOSE | re.DOTALL,
+)
+
+
+@assert_tracing(False)
+def _parse_text_format_spec(format_spec: str) -> Optional[TextLayout]:
+    """
+    Parse a `format()` specification for a string.
+
+    Returns None if the specification is invalid or uses rare features.
+    """
+    match = _TEXT_FORMAT_SPEC.fullmatch(format_spec)
+    if match is None:
+        return None
+    precision = match["precision"]
+    return TextLayout(
+        align=match["align"] or "<",
+        fill=match["fill"] or ("0" if match["zero"] else " "),
+        width=int(match["width"] or 0),
+        precision=None if precision is None else int(precision),
+    )
+
+
+def _format(obj: object, format_spec: str = "") -> Union[str, AnySymbolicStr]:
+    with NoTracing():
+        if isinstance(format_spec, AnySymbolicStr):
+            format_spec = realize(format_spec)
+        if isinstance(obj, AnySymbolicStr) and isinstance(format_spec, str):
+            layout = _parse_text_format_spec(format_spec)
+            if layout is not None:
+                with ResumedTracing():
+                    return _lay_out_text(obj, layout)  # type: ignore
+        obj = deep_realize(obj)
+        uses_str = format_spec == "" and (
+            lookup_dunder(type(obj), "__format__") is object.__dict__["__format__"]
+        )
+    if uses_str:
+        return str(obj)
+    result = invoke_dunder(obj, "__format__", format_spec)
+    if result is not _MISSING:
+        return result
+    return format(obj, format_spec)
+
+
 def _object_str(self: object) -> str:
     return invoke_dunder_or_realize(self, "__repr__")  # type: ignore
 
@@ -763,14 +845,14 @@ def _is_percent_mapping(value: object) -> bool:
         return lookup_dunder(type(value), "__getitem__") is not _MISSING
 
 
-def _pad_symbolic_str(text: str, spec: re.Match) -> str:
-    """Apply the (literal) width and precision of a percent-formatting specifier."""
-    if spec["precision"] is not None:
-        text = text[: int(spec["precision"] or 0)]
-    if spec["width"]:
-        width = int(spec["width"])
-        text = text.ljust(width) if "-" in spec["flags"] else text.rjust(width)
-    return text
+@assert_tracing(False)
+def _percent_text_layout(spec: re.Match) -> TextLayout:
+    precision = spec["precision"]
+    return TextLayout(
+        align="<" if "-" in spec["flags"] else ">",
+        width=int(spec["width"] or 0),
+        precision=None if precision is None else int(precision or 0),
+    )
 
 
 def _str_percent_format(self, other):
@@ -818,9 +900,10 @@ def _str_percent_format(self, other):
             arg = _TEXT_CONVERTERS[conversion](arg)
             conversion = "s"
             with NoTracing():
-                is_symbolic = isinstance(arg, AnySymbolicStr)
-            if is_symbolic and not layout_args:
-                pieces.append(_pad_symbolic_str(arg, spec))
+                can_lay_out = isinstance(arg, AnySymbolicStr) and not layout_args
+                layout = _percent_text_layout(spec) if can_lay_out else None
+            if layout is not None:
+                pieces.append(_lay_out_text(arg, layout))
                 continue
         native_spec = "%" + spec["layout"] + conversion
         native_args = (*layout_args, deep_realize(arg))
@@ -940,6 +1023,7 @@ def make_registrations() -> None:
     register_patch(object.__dict__["__str__"], _object_str)
     register_patch(sys.intern, _sys_intern)
     register_patch(str.encode, with_realized_args(str.encode))
+    register_patch(format, _format)
     register_patch(str.format, _str_format)
     register_patch(str.format_map, _str_format_map)
     register_patch(str.startswith, _str_startswith)

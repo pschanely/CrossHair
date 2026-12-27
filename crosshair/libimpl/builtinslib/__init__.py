@@ -2467,24 +2467,6 @@ def _compile(*args, **kwargs):
         return compile(*deep_realize(args), **deep_realize(kwargs))
 
 
-def _format(obj: object, format_spec: str = "") -> Union[str, "AnySymbolicStr"]:
-    with NoTracing():
-        if isinstance(format_spec, AnySymbolicStr):
-            format_spec = realize(format_spec)
-        if format_spec in ("", "s") and isinstance(obj, AnySymbolicStr):
-            return obj
-        obj = deep_realize(obj)
-        uses_str = format_spec == "" and (
-            lookup_dunder(type(obj), "__format__") is object.__dict__["__format__"]
-        )
-    if uses_str:
-        return str(obj)
-    result = invoke_dunder(obj, "__format__", format_spec)
-    if result is not _MISSING:
-        return result
-    return format(obj, format_spec)
-
-
 def _getattr(obj: object, name: str, default=_MISSING) -> object:
     with NoTracing():
         if isinstance(name, AnySymbolicStr):
@@ -2893,7 +2875,6 @@ def make_registrations():
     register_patch(eval, _eval)
     register_patch(compile, _compile)
     register_patch(filter, _filter)
-    register_patch(format, _format)
     register_patch(getattr, _getattr)
     register_patch(hasattr, _hasattr)
     register_patch(hash, _hash)
