@@ -197,25 +197,9 @@ def check_hash(p: AnyPurePath) -> ResultComparison:
     return compare_results(hash, p)
 
 
-_PERCENT_FORMATS_PATH_IN_ERRORS = (
-    "check_with_name",
-    "check_with_stem",
-    "check_with_suffix",
-)
-
-
-def _check_param(fn_name):
-    if sys.version_info < (3, 12) and fn_name in _PERCENT_FORMATS_PATH_IN_ERRORS:
-        reason = "%r of a symbolic path can produce a symbolic str (fails natively)"
-        return pytest.param(fn_name, marks=pytest.mark.xfail(reason=reason))
-    return fn_name
-
-
 # This is the only real test definition.
 # It runs crosshair on each of the "check" functions defined above.
-@pytest.mark.parametrize(
-    "fn_name", [_check_param(fn) for fn in dir() if fn.startswith("check_")]
-)
+@pytest.mark.parametrize("fn_name", [fn for fn in dir() if fn.startswith("check_")])
 def test_builtin(fn_name: str) -> None:
     fn = getattr(sys.modules[__name__], fn_name)
     assert_comparisons_hold(fn)
