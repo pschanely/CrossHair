@@ -1,0 +1,3 @@
+* Fixed ``urllib.parse.clear_cache()`` raising ``AttributeError`` on Python
+  3.10 after importing CrossHair.
+  (`see #723 <https://github.com/pschanely/CrossHair/issues/723>`__)
