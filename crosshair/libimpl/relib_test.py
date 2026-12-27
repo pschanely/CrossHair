@@ -967,3 +967,13 @@ def test_subn_matches_re(pattern, repl, text, count):
         with NoTracing():
             actual = deep_realize(result)
     assert actual == expected
+
+
+@pytest.mark.parametrize("char", "\\.^$*+?{}[]|()\n")
+def test_ignorecase_literal_metacharacter(space, char):
+    pattern = re.compile(re.escape(char), re.IGNORECASE)
+    other = LazyIntSymbolicStr(list(map(ord, "z")))
+    same = LazyIntSymbolicStr(list(map(ord, char)))
+    with ResumedTracing():
+        assert pattern.fullmatch(same)
+        assert not pattern.fullmatch(other)
