@@ -135,7 +135,7 @@ def unicode_ignorecase_mask(cp: int) -> CharMask:
     mask = _UNICODE_IGNORECASE_MASKS.get(cp)
     if mask is None:
         chars = caseable_chars()
-        matches = re.compile(chr(cp), re.IGNORECASE).findall(chars)
+        matches = re.compile(re.escape(chr(cp)), re.IGNORECASE).findall(chars)
         mask = CharMask([ord(c) for c in matches])
         _UNICODE_IGNORECASE_MASKS[cp] = mask
     return mask
