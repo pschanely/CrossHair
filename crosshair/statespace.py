@@ -1027,13 +1027,13 @@ class StateSpace:
             " choices.",
         )
         if not isinstance(self._search_position, NodeStem):
-            self._leave_search_tree()
+            self._enter_detached_node(DetachedPathNode())
         raise PathTimeout
 
-    def _leave_search_tree(self) -> None:
-        node = DetachedPathNode()
+    def _enter_detached_node(self, node: DetachedPathNode) -> None:
         self.choices_made.append(node)
         self._search_position = node.child
+        self.is_detached = True
 
     @assert_tracing(False)
     def choose_possible(
@@ -1402,9 +1402,8 @@ class StateSpace:
             if self.is_detached:
                 return
             if isinstance(currently_handling, _INTERRUPTING_EXCEPTIONS):
-                self.is_detached = True
                 # These exceptions can happen at any time; we may not be at a stem node.
-                self._leave_search_tree()
+                self._enter_detached_node(DetachedPathNode())
                 return
             # Give ourselves a time extension for deferred assumptions and
             # (likely) counterexample generation to follow.
@@ -1413,33 +1412,27 @@ class StateSpace:
                 with ResumedTracing():
                     check_ret = checker()
                 if not prefer_true(check_ret):
-                    self.is_detached = True
-                    node = self.grow_into(DetachedPathNode())
-                    self.choices_made.append(node)
-                    self._search_position = node.child
+                    self._enter_detached_node(self.grow_into(DetachedPathNode()))
                     raise IgnoreAttempt("deferred assumption failed: " + description)
-            self.is_detached = True
             if not isinstance(self._search_position, NodeStem):
                 # Nondeterminism detected
                 # We'll just overwrite the prior path with this one.
                 # (note that this might leave some stats in the parents
                 # that is no longer justified by the leaves?)
                 if isinstance(self._search_position, DetachedPathNode):
+                    self.is_detached = True
                     return
                 previous_node = self._search_position
                 node = DetachedPathNode()
                 if self.choices_made:
                     self.choices_made[-1].replace_child(previous_node, node)
-                self.choices_made.append(node)
-                self._search_position = node.child
+                self._enter_detached_node(node)
                 self.raise_not_deterministic(
                     previous_node,
                     f"Expect to detach path at a stem node, not at this node: {previous_node}",
                     currently_handling=currently_handling,
                 )
-            node = self.grow_into(DetachedPathNode())
-            self.choices_made.append(node)
-            self._search_position = node.child
+            self._enter_detached_node(self.grow_into(DetachedPathNode()))
             debug("Detached from search tree")
 
     def mark_approximate(self) -> None:
