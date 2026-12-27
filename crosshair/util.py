@@ -3,6 +3,7 @@ import collections
 import collections.abc
 import contextlib
 import functools
+import gc
 import importlib.util
 import math
 import os
@@ -112,6 +113,12 @@ _SMTLIB_TRANSLATION = str.maketrans("[],", "<>.", " ")
 
 def smtlib_typename(typ: Type) -> str:
     return name_of_type(typ).translate(_SMTLIB_TRANSLATION)
+
+
+def wrapped_mapping(proxy: types.MappingProxyType) -> Any:
+    """Get the mapping object that a mappingproxy is a view of."""
+    with NoTracing():
+        return gc.get_referents(proxy)[0]
 
 
 def name_of_type(typ: Type) -> str:
