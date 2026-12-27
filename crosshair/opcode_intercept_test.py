@@ -5,11 +5,12 @@ import sys
 import weakref
 from abc import ABCMeta
 from typing import Dict, List, Set
+from unittest.mock import patch
 
 import pytest
 
 from crosshair import opcode_intercept, smt
-from crosshair.core import realize
+from crosshair.core import consider_shortcircuit, realize
 from crosshair.core_and_libs import NoTracing, proxy_for_type, standalone_statespace
 from crosshair.libimpl.builtinslib import (
     ModelingDirector,
@@ -852,3 +853,21 @@ def test_postop_callback_skipped_on_exception_handler_jump(space):
             ret = None
         # need to do something(anything) with elements so that it's on the stack:
         type(elements)
+
+
+def test_fstring_repr_does_not_short_circuit():
+    def f(x: int) -> str:
+        """post: _ != "v=1234" """
+        return f"v={x!r}"
+
+    skipped = []
+
+    def record(fn, *a, **kw):
+        return_type = consider_shortcircuit(fn, *a, **kw)
+        if return_type is not None:
+            skipped.append(fn.__name__)
+        return return_type
+
+    with patch("crosshair.core.consider_shortcircuit", record):
+        check_states(f, POST_FAIL)
+    assert skipped == []

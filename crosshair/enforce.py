@@ -153,6 +153,7 @@ _FILE_SUFFIXES_WITHOUT_ENFORCEMENT: Tuple[str, ...] = (
     "/crosshair/enforce.py",
     "/crosshair/util.py",
     "/crosshair/fnutil.py",
+    "/crosshair/opcode_intercept.py",
     "/crosshair/statespace.py",
     "/crosshair/tracers.py",
     "/z3.py",

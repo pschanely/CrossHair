@@ -18,7 +18,6 @@ from crosshair.libimpl.builtinslib import (
     ModelingDirector,
     SymbolicBool,
     SymbolicInt,
-    exact_repr,
     python_types_using_atomic_symbolics,
 )
 from crosshair.libimpl.builtinslib.mappings import SimpleDict, dict_items, dict_keys
@@ -371,7 +370,7 @@ class FormatStashingValue:
         return self._stash_if_symbolic(format(self.value, format_spec))
 
     def __repr__(self) -> str:
-        result = exact_repr(self.value)
+        result = repr(self.value)
         if self.is_ascii_conversion:
             return realize(result)
         return self._stash_if_symbolic(result)

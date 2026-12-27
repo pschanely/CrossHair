@@ -24,7 +24,6 @@ from crosshair.libimpl.builtinslib import (
     _MISSING,
     SymbolicBool,
     SymbolicInt,
-    exact_repr,
     invoke_dunder,
     lookup_dunder,
     make_concrete_or_symbolic,
@@ -814,7 +813,7 @@ def _str_percent_format(self, other):
             arg_idx = arg_end + 1
         conversion = spec["conversion"]
         if conversion in "rsa":
-            arg = str(arg) if conversion == "s" else exact_repr(arg)
+            arg = str(arg) if conversion == "s" else repr(arg)
             if conversion == "a":
                 arg = realize(arg).encode("ascii", "backslashreplace").decode("ascii")
             conversion = "s"
