@@ -471,6 +471,8 @@ class ShellSequence(collections.abc.Sequence, SeqBase):
     Operations that produce a new sequence wrap it in a shell of the same kind.
     """
 
+    _index_error_message = "tuple index out of range"
+
     def __init__(self, inner: Sequence):
         self.inner = inner
 
@@ -552,8 +554,10 @@ class ShellSequence(collections.abc.Sequence, SeqBase):
     def __getitem__(self, key):
         if isinstance(key, slice):
             return self._spawn(self.inner.__getitem__(key))
-        else:
+        try:
             return self.inner.__getitem__(key)
+        except IndexError:
+            raise IndexError(self._index_error_message) from None
 
     def __contains__(self, other):
         return self.inner.__contains__(other)
@@ -575,6 +579,9 @@ class ShellMutableSequence(ShellSequence, collections.abc.MutableSequence):
     Mutations replace the shell's contents without modifying the original sequence,
     reusing portions of it as best they can.
     """
+
+    _index_error_message = "list index out of range"
+    _empty_pop_message = "pop from empty list"
 
     __hash__ = None  # type: ignore
 
@@ -633,6 +640,15 @@ class ShellMutableSequence(ShellSequence, collections.abc.MutableSequence):
             mylen = self.inner.__len__()
             idx = check_idx(k, mylen)
             self.__setitem__(slice(idx, idx + 1, 1), [])
+
+    def pop(self, index=-1):
+        try:
+            item = self[index]
+        except IndexError:
+            message = "pop index out of range" if self else self._empty_pop_message
+            raise IndexError(message) from None
+        del self[index]
+        return item
 
     def __imul__(self, other):
         self.inner = (self * other).inner

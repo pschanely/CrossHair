@@ -72,6 +72,9 @@ class SymbolicArray(
     ShellMutableSequence,
     CrossHairValue,
 ):
+    _index_error_message = "array index out of range"
+    _empty_pop_message = "pop from empty array"
+
     def __init__(self, typecode: str, items: Sequence = ()):
         # All arguments are presumed valid here
         self.typecode = typecode

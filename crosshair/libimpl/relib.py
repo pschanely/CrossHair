@@ -450,6 +450,26 @@ def _patt_replace(list_tree: List, from_obj: object, to_obj: object = _REMOVE) -
 
 
 _END_GROUP_MARKER = object()
+_REPETITIONS = object()
+
+
+def _matches_at_most_one_way(patterns: Iterable[Any]) -> bool:
+    """
+    Return whether `patterns` can match in at most one way at a given offset.
+
+    >>> import sre_parse
+    >>> _matches_at_most_one_way(sre_parse.parse('a[bc](d)'))
+    True
+    >>> _matches_at_most_one_way(sre_parse.parse('ab?'))
+    False
+    """
+    for op, arg in patterns:
+        if op is SUBPATTERN:
+            if not _matches_at_most_one_way(arg[3]):
+                return False
+        elif op in (BRANCH, MIN_REPEAT, MAX_REPEAT):
+            return False
+    return True
 
 
 def _internal_match_patterns(
@@ -478,8 +498,10 @@ def _internal_match_patterns(
     - List-shaped recursion: ``p :: rest`` — consume ``p``, recurse on ``rest``
       at ``prefix.end()`` (see ``continue_matching``).
     - Choice recursion: repeats try "more repetitions" vs "stop here" (and stop
-      after a zero-width repetition); branches try the first alternative then
-      peel alternatives with ``_patt_replace``.
+      after a zero-width optional repetition); branches try the first alternative
+      then peel alternatives with ``_patt_replace``.
+    - Rewriting recursion: a repetition is unrolled in front of the remaining
+      patterns, so that a later failure can retry other matches of its contents.
     - Committed recursion: atomic groups and possessive repeats match their
       contents in isolation, then continue without retrying other matches.
 
@@ -526,18 +548,18 @@ def _internal_match_patterns(
             return None
         return prefix._add_match(suffix)
 
-    def match_repetitions(subpattern, min_repeat, max_repeat):
+    def isolated_repetitions(subpattern, min_repeat, max_repeat):
         """
-        Match up to `max_repeat` repetitions, each one in isolation.
+        Match repetitions one after another, never retrying an earlier one.
 
-        Repetitions stop early at the first failure or, once `min_repeat` is
+        Yields the combined match for each allowed number of repetitions, in
+        increasing order. Stops at the first failure or, once `min_repeat` is
         reached, after a zero-width repetition.
-        Returns ``None`` if fewer than `min_repeat` repetitions match; otherwise,
-        the combined match and whether the last repetition was zero-width.
         """
         reps = 0
         overall_match = _MatchPart([(offset, offset)])
-        ended_empty = False
+        if min_repeat == 0:
+            yield overall_match
         while reps < max_repeat:
             submatch = _internal_match_patterns(
                 subpattern,
@@ -550,15 +572,13 @@ def _internal_match_patterns(
                 chr=chr,
             )
             if submatch is None:
-                if reps < min_repeat:
-                    return None
-                break
+                return
             overall_match = overall_match._add_match(submatch)
             reps += 1
-            ended_empty = submatch.isempty()
-            if reps >= min_repeat and ended_empty:
-                break
-        return (overall_match, ended_empty)
+            if reps >= min_repeat:
+                yield overall_match
+                if submatch.isempty():
+                    return
 
     # TODO: Using a typed internal function triggers __hash__es inside the typing
     # module. Seems like this casues nondeterminism due to a global LRU cache used by
@@ -591,47 +611,82 @@ def _internal_match_patterns(
     op, arg = pattern
     if op in (MIN_REPEAT, MAX_REPEAT):
         min_repeat, max_repeat, subpattern = arg
-        if max_repeat < min_repeat:
+        if _matches_at_most_one_way(subpattern):
+            candidates = isolated_repetitions(subpattern, min_repeat, max_repeat)
+            if op is MAX_REPEAT:
+                candidates = reversed(list(candidates))
+            for candidate in candidates:
+                overall_match = continue_matching(candidate)
+                if overall_match is not None:
+                    return overall_match
             return None
-        required = match_repetitions(subpattern, min_repeat, min_repeat)
-        if required is None:
-            return None
-        overall_match, ended_empty = required
-        if ended_empty or (max_repeat != MAXREPEAT and min_repeat >= max_repeat):
-            return continue_matching(overall_match)
-
-        if max_repeat == MAXREPEAT:
-            remaining_reps = max_repeat
-        else:
-            remaining_reps = max_repeat - min_repeat
-
-        if op is MIN_REPEAT:
-            # Non-greedy match: try the shortest possible match first.
-            short_match = continue_matching(overall_match)
-            if short_match is not None:
-                return short_match
-
-        remaining_matcher = _patt_replace(
-            top_patterns, arg, (1, remaining_reps, subpattern)
-        )
-        remainder_allow_empty = allow_empty or not overall_match.isempty()
-        remainder_match = _internal_match_patterns(
-            remaining_matcher,
+        return _internal_match_patterns(
+            [(_REPETITIONS, (op, min_repeat, max_repeat, subpattern, None, set()))]
+            + list(top_patterns)[1:],
             flags,
             string,
-            overall_match.end(),
-            overall_match.captures_over(captures),
-            remainder_allow_empty,
+            offset,
+            captures,
+            allow_empty,
             ord=ord,
             chr=chr,
         )
-        if remainder_match is not None:
-            return overall_match._add_match(remainder_match)
-
-        if op is MAX_REPEAT:
-            # Greedy match: didn't match more repetitions - try from here.
-            return continue_matching(overall_match)
-
+    elif op is _REPETITIONS:
+        repeat_op, min_repeat, max_repeat, subpattern, prior_offset, failures = arg
+        repeated_nothing = prior_offset is not None and bool(
+            _traced_binop(offset, operator.eq, prior_offset)
+        )
+        state = None
+        if isinstance(offset, int):
+            state = (
+                offset,
+                min_repeat,
+                max_repeat,
+                repeated_nothing,
+                allow_empty,
+                *captures.items(),
+            )
+            if state in failures:
+                return None
+        rest = list(top_patterns)[1:]
+        one_more = [
+            *subpattern,
+            (
+                _REPETITIONS,
+                (
+                    repeat_op,
+                    max(min_repeat - 1, 0),
+                    max_repeat if max_repeat == MAXREPEAT else max_repeat - 1,
+                    subpattern,
+                    offset if min_repeat == 0 else None,
+                    failures,
+                ),
+            ),
+            *rest,
+        ]
+        if min_repeat > 0:
+            attempts = [one_more]
+        elif max_repeat == 0 or repeated_nothing:
+            attempts = [rest]
+        elif repeat_op is MIN_REPEAT:
+            attempts = [rest, one_more]
+        else:
+            attempts = [one_more, rest]
+        for attempt in attempts:
+            matched = _internal_match_patterns(
+                attempt,
+                flags,
+                string,
+                offset,
+                captures,
+                allow_empty,
+                ord=ord,
+                chr=chr,
+            )
+            if matched is not None:
+                return matched
+        if state is not None:
+            failures.add(state)
         return None
     elif op is ATOMIC_GROUP:
         matched = _internal_match_patterns(
@@ -642,10 +697,10 @@ def _internal_match_patterns(
         return continue_matching(matched)
     elif op is POSSESSIVE_REPEAT:
         min_repeat, max_repeat, subpattern = arg
-        repeated = match_repetitions(subpattern, min_repeat, max_repeat)
-        if repeated is None:
+        repetitions = list(isolated_repetitions(subpattern, min_repeat, max_repeat))
+        if not repetitions:
             return None
-        return continue_matching(repeated[0])
+        return continue_matching(repetitions[-1])
     elif op is BRANCH and arg[0] is None:
         # NOTE: order matters - earlier branches are more greedily matched than later branches.
         branches = arg[1]
