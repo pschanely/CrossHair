@@ -71,13 +71,7 @@ from crosshair.statespace import (
     VerificationStatus,
     context_statespace,
 )
-from crosshair.tracers import (
-    COMPOSITE_TRACER,
-    NoTracing,
-    ResumedTracing,
-    is_tracing,
-    tracing_iter,
-)
+from crosshair.tracers import NoTracing, ResumedTracing, is_tracing, tracing_iter
 from crosshair.util import (
     MAX_REALIZED_INT_BITS,
     CrossHairInternal,
@@ -2624,15 +2618,6 @@ def _repr(obj: object) -> str:
             f"__repr__ returned non-string (type {name_of_type(type(result))})"
         )
     return result
-
-
-def exact_repr(obj: object) -> str:
-    """Like ``repr(obj)``, but never short-circuits to an unconstrained string."""
-    with NoTracing():
-        override = COMPOSITE_TRACER.patching_module.overrides.get(repr)
-    if override is None or override is _repr:
-        return _repr(obj)
-    return repr(obj)
 
 
 def _setattr(obj: object, name: str, value: object) -> None:
