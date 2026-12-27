@@ -1,6 +1,7 @@
 import collections.abc
 from abc import abstractmethod
 from collections.abc import Mapping
+from reprlib import recursive_repr
 from types import MappingProxyType
 from typing import (
     Any,
@@ -644,6 +645,7 @@ def _dict(arg=_MISSING, **kwargs) -> ShellMutableMap:
     return newdict
 
 
+@recursive_repr("{...}")
 def _dict_repr(self):  # de-optimize
     if not isinstance(self, dict):
         raise TypeError
