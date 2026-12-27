@@ -343,12 +343,32 @@ class DeoptimizedPercentFormatting:
         return self.value.__mod__(other)
 
 
+class StashedConversion(str):
+    """
+    Stands in for the stashed result of an f-string conversion like "!s".
+
+    The native f-string opcodes may apply a format specification to this object.
+    """
+
+    stasher: "FormatStashingValue"
+
+    def __new__(cls, stasher: "FormatStashingValue") -> "StashedConversion":
+        self = super().__new__(cls)
+        self.stasher = stasher
+        return self
+
+    def __format__(self, format_spec: str) -> str:
+        stasher = self.stasher
+        converted, stasher.stashed = stasher.stashed, None
+        return stasher._stash_if_symbolic(format(converted, format_spec))
+
+
 class FormatStashingValue:
     """
     Formats a value on behalf of the native f-string opcodes.
 
-    Symbolic string results are stored in `stashed`, and "" is handed to the opcode
-    in their place.
+    Symbolic string results are stored in `stashed`, and an empty string is handed to
+    the opcode in their place.
     """
 
     def __init__(self, value: object, is_ascii_conversion: bool) -> None:
@@ -363,8 +383,13 @@ class FormatStashingValue:
                 return ""
         return result
 
+    def _convert(self, converter: Callable[[object], str]) -> str:
+        result = self._stash_if_symbolic(converter(self.value))
+        with NoTracing():
+            return result if self.stashed is None else StashedConversion(self)
+
     def __str__(self) -> str:
-        return self._stash_if_symbolic(str(self.value))
+        return self._convert(str)
 
     def __format__(self, format_spec: str) -> str:
         return self._stash_if_symbolic(format(self.value, format_spec))
@@ -372,7 +397,7 @@ class FormatStashingValue:
     def __repr__(self) -> str:
         if self.is_ascii_conversion:
             return ascii(self.value)
-        return self._stash_if_symbolic(repr(self.value))
+        return self._convert(repr)
 
 
 class BoolStashingValue:
@@ -489,7 +514,7 @@ class FormatValueInterceptor(TracingModule):
         if (
             isinstance(value, AnySymbolicStr)
             and conversion in (0, 1)
-            and format_spec in ("", "s")
+            and format_spec == ""
         ):
             # Just use the symbolic string directly (don't bother formatting at all)
             frame_stack_write(frame, value_idx, "")
@@ -504,12 +529,8 @@ class FormatValueInterceptor(TracingModule):
             frame_stack_write(frame, value_idx, wrapper)
 
             def post_op():
-                formatted = wrapper.stashed
-                if formatted is None:
-                    return
-                if conversion and format_spec not in ("", "s"):
-                    formatted = format(realize(formatted), format_spec)
-                frame_stack_write(frame, -1, formatted)
+                if wrapper.stashed is not None:
+                    frame_stack_write(frame, -1, wrapper.stashed)
 
         COMPOSITE_TRACER.set_postop_callback(post_op, frame)
 

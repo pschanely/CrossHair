@@ -1752,6 +1752,59 @@ def test_percent_format_matches_native(space, template, args):
         assert actual == expected
 
 
+@pytest.mark.parametrize("text", ["", "ab", "abc"])
+@pytest.mark.parametrize(
+    "format_spec",
+    [
+        *("", "s", "5", ">5", "<5s", "^5", "^6", "*^5", "*^6", "^2", "^1"),
+        *("05", "<05", "*>05", "00", "0", ".1", ".0", ">6.2", "^<4", "\n>4", "é>4"),
+        *("=5", "+5", " 5", "#5", ",", "_", "z", "d", "5d", "5.", "x5", "ss", ">>>5"),
+        *("99999999999999999999", ".99999999999999999999", "٥"),
+    ],
+)
+def test_symbolic_str_format_matches_native(space, text, format_spec):
+    def outcome(value):
+        try:
+            return format(value, format_spec)
+        except ValueError as exc:
+            return type(exc), str(exc)
+
+    expected = outcome(text)
+    _, symbolic = _symbolic_text(str, text)
+    with ResumedTracing():
+        actual = outcome(symbolic)
+        assert actual == expected
+
+
+@pytest.mark.parametrize(
+    "form,expected",
+    [
+        (lambda s: "%5s" % s, "   ab"),
+        (lambda s: "%5r" % ReprIs(s), "   ab"),
+        (lambda s: f"{s:>5}", "   ab"),
+        (lambda s: f"{s!s:>5}", "   ab"),
+        (lambda s: f"{ReprIs(s)!r:>5}", "   ab"),
+        (lambda s: "{:>5}".format(s), "   ab"),
+        (lambda s: "{!s:>5}".format(s), "   ab"),
+        (lambda s: "{k!r:>5}".format_map({"k": ReprIs(s)}), "   ab"),
+        (lambda s: format(s, ">5"), "   ab"),
+        (lambda s: "%-4.1s" % s, "a   "),
+        (lambda s: f"{s:4.1}", "a   "),
+        (lambda s: f"{s!s:4.1}", "a   "),
+        (lambda s: "{:4.1}".format(s), "a   "),
+        (lambda s: format(s, "4.1"), "a   "),
+    ],
+)
+def test_text_layout_stays_symbolic_in_every_form(space, form, expected):
+    text = LazyIntSymbolicStr([SymbolicInt("a"), SymbolicInt("b")])
+    with ResumedTracing():
+        matches = form(text) == expected
+        assert space.is_possible(matches)
+        assert space.is_possible(smt_not(matches))
+        space.add(text == "ab")
+        assert not space.is_possible(smt_not(matches))
+
+
 def test_percent_format_rejects_huge_width_on_symbolic(space):
     template = "%99999999999999999999s"
     text = LazyIntSymbolicStr([SymbolicInt("ch")])
