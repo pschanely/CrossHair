@@ -505,6 +505,16 @@ def test_str_constructor() -> None:
         assert str(x) is x
 
 
+def test_str_constructor_decodes(space) -> None:
+    b = proxy_for_type(bytes, "b")
+    with ResumedTracing():
+        space.add(b == b"\xe9")
+        assert str(b, "latin-1") == "é"
+        assert str(b, encoding="latin-1") == "é"
+        assert str(b"a", encoding="utf-8", errors="strict") == "a"
+        assert str(object=3) == "3"
+
+
 def test_str_str() -> None:
     with standalone_statespace:
         with NoTracing():

@@ -664,15 +664,15 @@ def _ord(c: str) -> int:
     return ord(realize(c))
 
 
-def _str(*a) -> Union[str, AnySymbolicStr]:
+def _str(*a, **kw) -> Union[str, AnySymbolicStr]:
     with NoTracing():
-        if len(a) == 1:
+        if len(a) == 1 and not kw:
             (self,) = a
             if isinstance(self, AnySymbolicStr):
                 return self
             with ResumedTracing():
                 return invoke_text_dunder(self, "__str__")
-    return str(*a)
+    return str(*map(realize, a), **deep_realize(kw))
 
 
 class TextLayout(NamedTuple):

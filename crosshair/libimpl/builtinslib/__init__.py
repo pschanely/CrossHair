@@ -2525,7 +2525,7 @@ def _int(val: Any = 0, base=_MISSING):
                     # Use `any()` to collapse symbolc conditions
                     if any((ch_num < 0, ch_num >= base)):
                         # TODO parse other digits with data from unicodedata.decimal()
-                        return int(realize(val))
+                        return int(realize(val), base=realize(base))
                     else:
                         ret = (ret * base) + ch_num
                 return ret
@@ -2784,11 +2784,11 @@ def _sorted(ls, key=None, reverse=False):
 #    return sum(i)
 
 
-def _type(*a) -> type:
+def _type(*a, **kw) -> type:
     with NoTracing():
-        if len(a) == 1:
+        if len(a) == 1 and not kw:
             return python_type(a[0])
-    return type(*map(deep_realize, a))
+    return type(*map(deep_realize, a), **kw)
 
 
 #
