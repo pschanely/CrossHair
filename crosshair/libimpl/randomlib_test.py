@@ -1,13 +1,21 @@
 import copy
+import math
+import operator
 import random
+import sys
 
 import pytest
 
+import crosshair
+from crosshair.core import analyze_function, run_checkables
 from crosshair.core_and_libs import proxy_for_type, standalone_statespace
 from crosshair.libimpl.randomlib import ExplicitRandom
-from crosshair.statespace import CANNOT_CONFIRM, CONFIRMED, POST_FAIL, MessageType
+from crosshair.options import AnalysisOptionSet
+from crosshair.statespace import CANNOT_CONFIRM, CONFIRMED, POST_FAIL
 from crosshair.test_util import check_states
 from crosshair.tracers import NoTracing, ResumedTracing
+
+_REPLAY_OPTIONS = AnalysisOptionSet(per_condition_timeout=16, per_path_timeout=5)
 
 
 def test_ExplicitRandom():
@@ -47,6 +55,44 @@ def test_proxy_random_deepcopy_stays_symbolic():
             assert space.is_possible(val == 0.0)
             assert space.is_possible(val == 0.5)
             assert not space.is_possible(rng.random() != val)
+
+
+@pytest.mark.parametrize("first, second", [(10, 1), (1, 2)])
+def test_proxy_random_copy_with_different_bound(first, second):
+    def f(r: random.Random):
+        """post: _ == 0"""
+        other = copy.copy(r)
+        r.randrange(first)
+        return other.randrange(second)
+
+    check_states(f, CANNOT_CONFIRM)
+
+
+@pytest.mark.parametrize(
+    "first, second",
+    [
+        (lambda r: r.getrandbits(1), lambda r: r.randrange(2)),
+        (lambda r: r.randrange(2), lambda r: r.getrandbits(1)),
+        (lambda r: r.randrange(2), lambda r: r.random()),
+        (lambda r: r.random(), lambda r: r.randrange(2)),
+    ],
+)
+def test_proxy_random_copy_with_different_method(first, second):
+    def f(r: random.Random):
+        """post: _"""
+        other = copy.copy(r)
+        return first(r) == second(other)
+
+    check_states(f, CANNOT_CONFIRM)
+
+
+def test_proxy_random_copy_repeats_draw():
+    def f(r: random.Random):
+        """post: _"""
+        other = copy.copy(r)
+        return r.randrange(10) == other.randrange(10)
+
+    check_states(f, CONFIRMED)
 
 
 def test_symbolic_random_arg():
@@ -91,20 +137,24 @@ def test_global_randrange_only_upperbound():
 def test_randrange():
     def f():
         """
-        Can random.randrange() produce the value at low end of the range?
+        Can random.randrange() produce the first value in the range?
 
-        NOTE: CrossHair's random generator can produce any possible valid
-        value.
-        The counterexample includes a monkey-patching context
-        manager that lets you reproduce the issue, e.g.:
-            with crosshair.patch_to_return({random.Random.randrange: [20]}):
+        Replay the counterexample:
+            with crosshair.patch_to_return({random.Random._randbelow_with_getrandbits: [0]}):
                 f()
 
         post: _ != 10
         """
         return random.randrange(10, 20)
 
-    check_states(f, POST_FAIL)
+    (message,) = run_checkables(analyze_function(f, _REPLAY_OPTIONS))
+    assert message.state == POST_FAIL
+    patch = (
+        "crosshair.patch_to_return({random.Random._randbelow_with_getrandbits: [0]})"
+    )
+    assert message.message == f"false when calling f() with {patch} (which returns 10)"
+    with eval(patch, {"crosshair": crosshair, "random": random}):
+        assert f() == 10
 
 
 @pytest.mark.demo
@@ -113,16 +163,13 @@ def test_uniform():
 
     def f():
         """
-        Can random.uniform() produce the value at high end of the range?
+        Can random.uniform() produce the midpoint of the interval?
 
-        NOTE: CrossHair's random generator can produce any possible valid
-        value.
-        The counterexample includes a monkey-patching context
-        manager that lets you reproduce the issue, e.g.:
-            with crosshair.patch_to_return({random.Random.uniform: [20.0]}):
+        Replay the counterexample:
+            with crosshair.patch_to_return({random.Random.random: [0.5]}):
                 f()
 
-        post: _ != 20.0
+        post: _ != 15.0
         """
         return random.uniform(10, 20)
 
@@ -147,3 +194,187 @@ def test_global_getrandbits():
         return random.getrandbits(3)
 
     check_states(f, CONFIRMED)
+
+
+@pytest.mark.parametrize("use_proxy", [False, True], ids=["global", "proxy"])
+def test_randrange_reaches_each_result(use_proxy):
+    for args in ((10, 0, -1), (2, 12, 3)):
+        for expected in range(*args):
+
+            def f(r: random.Random):
+                """post: _"""
+                return (r if use_proxy else random).randrange(*args) != expected
+
+            check_states(f, POST_FAIL)
+
+
+class _FloatIndex:
+    def __index__(self):
+        return 1.5
+
+
+@pytest.mark.parametrize("use_proxy", [False, True], ids=["global", "proxy"])
+@pytest.mark.parametrize(
+    "method, args, exception",
+    [
+        ("randint", (5, 3), ValueError),
+        ("randrange", (0,), ValueError),
+        ("randrange", (-3,), ValueError),
+        ("randrange", (5, None, 2), TypeError),
+        ("randrange", (1.5,), TypeError if sys.version_info >= (3, 12) else ValueError),
+        ("getrandbits", (-1,), ValueError),
+        ("getrandbits", (1.5,), TypeError),
+        ("getrandbits", (_FloatIndex(),), TypeError),
+    ],
+)
+@pytest.mark.filterwarnings(
+    r"ignore:randrange\(\) will raise TypeError:DeprecationWarning"
+)
+def test_random_invalid_arguments(use_proxy, method, args, exception):
+    def f(r: random.Random):
+        """post: _"""
+        try:
+            getattr(r if use_proxy else random, method)(*args)
+        except exception:
+            return True
+        return False
+
+    check_states(f, CONFIRMED)
+
+
+@pytest.mark.parametrize("use_proxy", [False, True], ids=["global", "proxy"])
+def test_getrandbits_symbolic_width(use_proxy):
+    def f(r: random.Random, k: int):
+        """
+        pre: -1 <= k <= 1
+        post: _
+        """
+        try:
+            result = (r if use_proxy else random).getrandbits(k)
+        except ValueError:
+            return k == -1
+        return (k == 0 and result == 0) or (k == 1 and 0 <= result <= 1)
+
+    check_states(f, CONFIRMED)
+
+
+@pytest.mark.parametrize("use_proxy", [False, True], ids=["global", "proxy"])
+def test_uniform_with_nan(use_proxy):
+    def f(r: random.Random):
+        """post: math.isnan(_)"""
+        return (r if use_proxy else random).uniform(0.0, float("nan"))
+
+    check_states(f, CONFIRMED)
+
+
+def test_shuffle_replay():
+    def shuffle(r):
+        values = [0, 1, 2]
+        r.shuffle(values)
+        return values
+
+    def f_proxy(r: random.Random):
+        """post: _ != [2, 1, 0]"""
+        return shuffle(r)
+
+    check_states(f_proxy, POST_FAIL)
+
+    def f():
+        """post: _ != [2, 1, 0]"""
+        return shuffle(random)
+
+    (message,) = run_checkables(analyze_function(f, _REPLAY_OPTIONS))
+    assert message.state == POST_FAIL
+    patch = message.message.split(" with ", 1)[1].split(" (which returns ", 1)[0]
+    assert "random.Random._randbelow_with_getrandbits: [0, 1]" in patch
+    with eval(patch, {"crosshair": crosshair, "random": random}):
+        assert f() == [2, 1, 0]
+
+
+@pytest.mark.parametrize("use_proxy", [False, True], ids=["global", "proxy"])
+def test_randrange_symbolic_cap(use_proxy):
+    def f(r: random.Random, n: int):
+        """
+        pre: n > 0
+        post: 1 <= _ <= n
+        """
+        return (r if use_proxy else random).randrange(n, 0, -1)
+
+    check_states(f, CONFIRMED)
+
+
+@pytest.mark.parametrize("use_proxy", [False, True], ids=["global", "proxy"])
+def test_getrandbits_negative_symbolic_width(use_proxy):
+    def f(r: random.Random, k: int):
+        """
+        pre: -1_000_000 <= k < 0
+        post: _
+        """
+        try:
+            (r if use_proxy else random).getrandbits(k)
+        except ValueError:
+            return True
+        return False
+
+    check_states(f, CONFIRMED)
+
+
+@pytest.mark.parametrize("use_proxy", [False, True], ids=["global", "proxy"])
+def test_getrandbits_accepts_index_objects(use_proxy):
+    class Two:
+        def __index__(self):
+            return 2
+
+    def f(r: random.Random):
+        """post: 0 <= _ < 4"""
+        return (r if use_proxy else random).getrandbits(Two())  # type: ignore
+
+    check_states(f, CONFIRMED)
+
+
+def test_operator_index_is_native_outside_random():
+    class Index:
+        def __init__(self, value):
+            self.value = value
+
+        def __index__(self):
+            return operator.index(self.value)
+
+    def f(i: int):
+        """
+        pre: 0 <= i < 3
+        post: _ == i
+        """
+        return [0, 1, 2][Index(i)]
+
+    check_states(f, CONFIRMED)
+
+
+@pytest.mark.skipif(sys.version_info >= (3, 11), reason="choice checks for emptiness")
+def test_choice_empty_with_proxy():
+    def f(r: random.Random):
+        """post: _ != 1"""
+        try:
+            r.choice([])
+        except IndexError:
+            return r.choice([0, 1])
+        return 0
+
+    check_states(f, POST_FAIL)
+
+
+@pytest.mark.parametrize("count, exception", [(-1, ValueError), (1.5, TypeError)])
+def test_randrange_replay_after_invalid_bit_count(count, exception):
+    def f():
+        """post: _ != 0"""
+        try:
+            random.getrandbits(count)
+        except exception:
+            return random.randrange(2)
+        return None
+
+    (message,) = run_checkables(analyze_function(f, _REPLAY_OPTIONS))
+    assert message.state == POST_FAIL
+    patch = message.message.split(" with ", 1)[1].split(" (which returns ", 1)[0]
+    with eval(patch, {"crosshair": crosshair, "random": random}):
+        assert f() == 0
