@@ -62,29 +62,23 @@ _LIST_INDEX_START_DEFAULT = 0
 _LIST_INDEX_STOP_DEFAULT = 9223372036854775807
 
 
-def as_index(value: object) -> int:
+def as_index(value: object, not_indexable_message: Optional[str] = None) -> int:
     with NoTracing():
         if isinstance(value, (int, SymbolicIntable)):
             return value  # type: ignore
         index_method = getattr(type(value), "__index__", None)
+        if index_method is None and not_indexable_message is None:
+            rejected = name_of_type(python_type(value))
+            not_indexable_message = (
+                f"'{rejected}' object cannot be interpreted as an integer"
+            )
     if index_method is None:
-        raise TypeError("slice indices must be integers or have an __index__ method")
-    return index_method(value)
-
-
-def _range_arg(value: object) -> Union[int, SymbolicIntable]:
-    with NoTracing():
-        if isinstance(value, (int, SymbolicIntable)):
-            return value  # type: ignore
-        index_method = getattr(type(value), "__index__", None)
-        rejected = name_of_type(python_type(value))
-    if index_method is None:
-        raise TypeError(f"'{rejected}' object cannot be interpreted as an integer")
+        raise TypeError(not_indexable_message)
     with ResumedTracing():
         indexed = index_method(value)
     with NoTracing():
         if isinstance(indexed, (int, SymbolicIntable)):
-            return indexed
+            return indexed  # type: ignore
         returned = name_of_type(python_type(indexed))
     raise TypeError(f"__index__ returned non-int (type {returned})")
 
@@ -92,7 +86,8 @@ def _range_arg(value: object) -> Union[int, SymbolicIntable]:
 @assert_tracing(True)
 def sequence_index(seq: Sequence, value: object, start: object, stop: object) -> int:
     """Implement ``list.index`` for any sequence, without realizing the bounds."""
-    start, stop = as_index(start), as_index(stop)
+    message = "slice indices must be integers or have an __index__ method"
+    start, stop = as_index(start, message), as_index(stop, message)
     mylen = len(seq)
     if start < 0:
         start = max(start + mylen, 0)
@@ -1016,15 +1011,15 @@ class SymbolicRange(EmulatesTypeAttributes):
         c: object = _MISSING,
     ) -> None:
         with NoTracing():
-            start = _range_arg(a)
+            start = as_index(a)
             if b is _MISSING:
                 self.start, self.stop, self.step = 0, start, 1
                 return
-            stop = _range_arg(b)
+            stop = as_index(b)
             if c is _MISSING:
                 step: Union[int, SymbolicIntable] = 1
             else:
-                step = _range_arg(c)
+                step = as_index(c)
                 with ResumedTracing():
                     if step == 0:
                         raise ValueError
