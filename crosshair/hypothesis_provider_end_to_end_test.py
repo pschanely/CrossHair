@@ -3,20 +3,33 @@ import os
 import re
 
 import pytest
-from crosshair.core import is_tracing
-from crosshair.util import PathTimeout
-from hypothesis import given, settings
+
+pytest.importorskip("hypothesis")  # imported by crosshair.hypothesis_provider
+
+from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
+from hypothesis.internal.conjecture.providers import AVAILABLE_PROVIDERS
 from hypothesis.stateful import RuleBasedStateMachine, rule, run_state_machine_as_test
 
+from crosshair.tracers import is_tracing
+from crosshair.util import PathTimeout
 
+PROVIDER_PATH = "crosshair.hypothesis_provider.CrossHairPrimitiveProvider"
+
+
+@pytest.fixture(autouse=True)
+def register_backend(monkeypatch):
+    monkeypatch.setitem(AVAILABLE_PROVIDERS, "crosshair", PROVIDER_PATH)
+
+
+@pytest.mark.smoke
 def test_int():
     @settings(backend="crosshair")
     @given(st.integers())
     def hypothesis_test(d: int):
         assert d != 424242
 
-    with pytest.raises(AssertionError, match=re.escape("assert 424242 != 424242")):
+    with pytest.raises(AssertionError, match=re.escape("=424242,")):
         hypothesis_test()
 
 
@@ -26,7 +39,7 @@ def test_float():
     def hypothesis_test(f: float):
         assert f != 42.42
 
-    with pytest.raises(AssertionError, match=re.escape("assert 42.42 != 42.42")):
+    with pytest.raises(AssertionError, match=re.escape("=42.42,")):
         hypothesis_test()
 
 
@@ -36,7 +49,7 @@ def test_float_in_bounds():
     def hypothesis_test(f: float):
         assert f != 0.05
 
-    with pytest.raises(AssertionError, match=re.escape("assert 0.05 != 0.05")):
+    with pytest.raises(AssertionError, match=re.escape("=0.05,")):
         hypothesis_test()
 
 
@@ -55,7 +68,7 @@ def test_float_can_produce_nan():
     def hypothesis_test(f: float):
         assert not math.isnan(f)
 
-    with pytest.raises(AssertionError):  # , match=re.escape("assert 0.05 != 0.05")):
+    with pytest.raises(AssertionError):
         hypothesis_test()
 
 
@@ -74,9 +87,7 @@ def test_list():
     def hypothesis_test(d: list[int]):
         assert d != [42, 123]
 
-    with pytest.raises(
-        AssertionError, match=re.escape("assert [42, 123] != [42, 123]")
-    ):
+    with pytest.raises(AssertionError, match=re.escape("=[42, 123],")):
         hypothesis_test()
 
 
@@ -86,9 +97,7 @@ def test_set():
     def hypothesis_test(d: set[int]):
         assert d != {42, 123}
 
-    with pytest.raises(
-        AssertionError, match=re.escape("assert {42, 123} != {42, 123}")
-    ):
+    with pytest.raises(AssertionError, match=re.escape("={42, 123},")):
         hypothesis_test()
 
 
@@ -98,14 +107,12 @@ def test_dict():
     def hypothesis_test(d: dict[int, int]):
         assert d != {42: 123}
 
-    with pytest.raises(
-        AssertionError, match=re.escape("assert {42: 123} != {42: 123}")
-    ):
+    with pytest.raises(AssertionError, match=re.escape("={42: 123},")):
         hypothesis_test()
 
 
 def test_date():
-    @settings(backend="crosshair")
+    @settings(backend="crosshair", suppress_health_check=[HealthCheck.too_slow])
     @given(st.dates())
     def f(d):
         pass
@@ -177,5 +184,4 @@ def test_incomplete_exhaustion_does_not_claim_verified():
         f()
     except AssertionError as e:
         exc_text = str(e) + " ".join(e.__notes__)
-        print("exc_text", exc_text)
         assert "please send them a bug report" not in exc_text
