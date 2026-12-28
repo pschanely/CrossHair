@@ -281,8 +281,7 @@ class SymbolicObject(ObjectProxy, CrossHairValue, Untracable):
                 heap_copy = deepcopyext(heap, CopyMode.BEST_EFFORT, memo)
                 object.__setattr__(result, "_heap", heap_copy)
         else:
-            result = copy.deepcopy(inner, memo)
-            memo[id(self)] = result
+            result = super().__deepcopy__(memo)
         return result
 
     def __ch_pytype__(self):
@@ -347,11 +346,6 @@ class SymbolicCallable:
         self.values = values
         self.idx = 0
         self.__annotations__ = {}
-
-    def __copy__(self):
-        with ResumedTracing():
-            start = min(self.idx, len(self.values) - 1)
-        return SymbolicCallable(self.values[start:])
 
     def __eq__(self, other):
         return (

@@ -827,6 +827,11 @@ class SymbolicArrayBasedUniformTuple(SymbolicSequence):
             smt.const(varname + "_len" + space.uniq(), smt.int_sort),
         )
 
+    def __deepcopy__(self, memo):
+        if self.val_pytype in (str, bytes):
+            return self
+        return super().__deepcopy__(memo)
+
     def _arr(self):
         return self.var[0]
 
