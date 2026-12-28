@@ -1787,10 +1787,9 @@ class Exploration(Generic[_T]):
                         debug("Stopping due to path exhaustion")
                         break
                     if max_uninteresting_iterations != sys.maxsize:
-                        iters_since_discovery = getattr(
-                            search_root.pathing_oracle, "iters_since_discovery"
+                        iters_since_discovery = (
+                            search_root.pathing_oracle.iters_since_discovery
                         )
-                        assert isinstance(iters_since_discovery, int)
                         debug("iters_since_discovery", iters_since_discovery)
                         if iters_since_discovery > max_uninteresting_iterations:
                             debug(

@@ -3,7 +3,7 @@ import os
 import re
 import sys
 from collections import defaultdict
-from contextlib import ExitStack, contextmanager
+from contextlib import contextmanager
 from io import StringIO
 from time import process_time
 from typing import (
@@ -16,46 +16,46 @@ from typing import (
     Tuple,
     Type,
     TypeVar,
-    Union,
 )
 
-import crosshair.core_and_libs  # Needed for patch registrations
-from crosshair import debug, deep_realize
-from crosshair.core import (
-    COMPOSITE_TRACER,
-    CallAnalysis,
-    IgnoreAttempt,
-    NoTracing,
-    Patched,
-    ResumedTracing,
-    RootNode,
-    StateSpace,
-    StateSpaceContext,
-    UnexploredPath,
-    VerificationStatus,
-    condition_parser,
-    context_statespace,
-    get_current_parser,
-    is_tracing,
-    proxy_for_type,
-    smt_for_unification,
-    suspected_proxy_intolerance_exception,
-)
-from crosshair.libimpl.builtinslib import LazyIntSymbolicStr, SymbolicBoundedIntTuple
-from crosshair.pathing_oracle import ConstrainedOracle
-from crosshair.statespace import optional_context_statespace, prefer_true
-from crosshair.util import (
-    CrossHairInternal,
-    CrossHairValue,
-    NotDeterministic,
-    ch_stack,
-    set_debug,
-)
 from hypothesis import settings
 from hypothesis.errors import BackendCannotProceed, HypothesisException, InvalidArgument
 from hypothesis.internal.conjecture.data import PrimitiveProvider
 from hypothesis.internal.intervalsets import IntervalSet
 from hypothesis.internal.observability import observability_enabled
+
+import crosshair.core_and_libs  # Needed for patch registrations
+from crosshair.condition_parser import condition_parser, get_current_parser
+from crosshair.core import (
+    Patched,
+    deep_realize,
+    proxy_for_type,
+    smt_for_unification,
+    suspected_proxy_intolerance_exception,
+)
+from crosshair.libimpl.builtinslib.sequences import SymbolicBoundedIntTuple
+from crosshair.libimpl.builtinslib.strings import LazyIntSymbolicStr
+from crosshair.pathing_oracle import ConstrainedOracle
+from crosshair.statespace import (
+    RootNode,
+    StateSpace,
+    StateSpaceContext,
+    VerificationStatus,
+    context_statespace,
+    optional_context_statespace,
+    prefer_true,
+)
+from crosshair.tracers import COMPOSITE_TRACER, NoTracing, ResumedTracing, is_tracing
+from crosshair.util import (
+    CrossHairInternal,
+    CrossHairValue,
+    IgnoreAttempt,
+    NotDeterministic,
+    UnexploredPath,
+    ch_stack,
+    debug,
+    set_debug,
+)
 
 _T = TypeVar("_T")
 
@@ -130,7 +130,6 @@ class CrossHairPrimitiveProvider(PrimitiveProvider):
 
     def __init__(self, *_a, **_kw) -> None:
         self.iteration_number = 0
-        self.current_exit_stack: Optional[ExitStack] = None
         self.search_root = RootNode()
         self.constrained_oracle = ConstrainedOracle(self.search_root.pathing_oracle)
         self.search_root.pathing_oracle = self.constrained_oracle
@@ -143,7 +142,9 @@ class CrossHairPrimitiveProvider(PrimitiveProvider):
             )
         else:
             self.debug_to_stderr = "-vv" in sys.argv
-        self._previous_space = None
+        self._previous_space: Optional[StateSpace] = None
+        self._num_names = 0
+        self._extended_timeouts = False
         self.exhausted = False
         self.doublecheck_inputs: Optional[List] = None
         self._replay_queue: List[List[Any]] = []
@@ -173,9 +174,6 @@ class CrossHairPrimitiveProvider(PrimitiveProvider):
             execution_deadline=process_time() + per_path_timeout,
             model_check_timeout=per_path_timeout / 2,
             search_root=self.search_root,
-        )
-        space._hypothesis_next_name_id = (
-            0  # something to uniqu-ify names for drawn values
         )
         return space
 
@@ -224,9 +222,7 @@ class CrossHairPrimitiveProvider(PrimitiveProvider):
 
     def bubble_status(self):
         if self._previous_space is not None:
-            _analysis, _exhausted = self._previous_space.bubble_status(
-                CallAnalysis(VerificationStatus.CONFIRMED)
-            )
+            self._previous_space.bubble_status(VerificationStatus.CONFIRMED)
             if self.search_root.child.is_exhausted():
                 self.exhausted = True
         self._previous_space = None
@@ -255,6 +251,8 @@ class CrossHairPrimitiveProvider(PrimitiveProvider):
         self.span_tracker = SpanTracker()
         self.constrained_oracle.exprs = []
         self._choice_hints_queue = []
+        self._num_names = 0
+        self._extended_timeouts = False
         debug("starting iteration", self.iteration_number)
         self._hypothesis_draws = []  # keep a log of drawn values
         if self.doublecheck_inputs is not None:
@@ -287,13 +285,6 @@ class CrossHairPrimitiveProvider(PrimitiveProvider):
             raise BackendCannotProceed("exhausted")
         space = self._make_statespace()
         if self._replay_queue:
-            # Warm-start: hand the next queued corpus input to CrossHair as a
-            # choice-sequence hint. Each draw will consume one entry via
-            # apply_next_hint, biasing the solver so that symbolic realizes to
-            # the corpus value for this iteration only; the search tree that
-            # records user-code branches remains traversable by later
-            # (unseeded) iterations, which pay back the seed by exploring its
-            # still-unvisited siblings.
             corpus = self._replay_queue.pop(0)
             debug("Warm-starting iteration with corpus input: ", corpus)
             self._choice_hints_queue = list(corpus)
@@ -374,10 +365,9 @@ class CrossHairPrimitiveProvider(PrimitiveProvider):
             )
 
     def _next_name(self, prefix: str) -> str:
-        space = context_statespace()
-        space.check_timeout()
-        space._hypothesis_next_name_id += 1
-        name = f"{prefix}_{space._hypothesis_next_name_id:02d}"
+        context_statespace().check_timeout()
+        self._num_names += 1
+        name = f"{prefix}_{self._num_names:02d}"
         debug("Drawing", name)
         return name
 
@@ -464,8 +454,10 @@ class CrossHairPrimitiveProvider(PrimitiveProvider):
             else:
                 return self._replayed_draw(
                     int,
-                    lambda value: (min_value is None or min_value <= value)
-                    and (max_value is None or value <= max_value),
+                    lambda value: (
+                        (min_value is None or min_value <= value)
+                        and (max_value is None or value <= max_value)
+                    ),
                 )
         conditions = []
         if min_value is not None:
@@ -558,20 +550,22 @@ class CrossHairPrimitiveProvider(PrimitiveProvider):
             assert isinstance(intervals, IntervalSet)
             if self.doublecheck_inputs is None:
                 if intervals:
-                    symbolic: Union[str, LazyIntSymbolicStr] = LazyIntSymbolicStr(
+                    symbolic: str = LazyIntSymbolicStr(  # type: ignore
                         SymbolicBoundedIntTuple(
                             list(intervals.intervals), self._next_name("str")
                         )
-                    )  # type: ignore
+                    )
                     self._apply_next_hint(symbolic)
                 else:
                     symbolic = ""  # (no valid characters)
             else:
                 return self._replayed_draw(
                     str,
-                    lambda value: min_size <= len(value)
-                    and (max_size is None or len(value) <= max_size)
-                    and all(ord(char) in intervals for char in value),
+                    lambda value: (
+                        min_size <= len(value)
+                        and (max_size is None or len(value) <= max_size)
+                        and all(ord(char) in intervals for char in value)
+                    ),
                 )
         conditions = []
         if min_size > 0:
@@ -621,13 +615,11 @@ class CrossHairPrimitiveProvider(PrimitiveProvider):
             else:
                 with self.post_test_case_context_manager():
                     maybe_space = optional_context_statespace()
-                    if maybe_space and not getattr(
-                        maybe_space, "_hypothesis_extended_timeouts", False
-                    ):
+                    if maybe_space and not self._extended_timeouts:
                         maybe_space.extend_timeouts(
                             constant_factor=30.0, smt_multiple=10.0
                         )
-                        maybe_space._hypothesis_extended_timeouts = True
+                        self._extended_timeouts = True
 
                     return deep_realize(value)
         except (
@@ -669,16 +661,12 @@ class CrossHairPrimitiveProvider(PrimitiveProvider):
                     raise BackendCannotProceed("discard_test_case")
 
     def replay_choices(self, choices: Sequence[Any]) -> None:
-        """Enqueue a hypothesis-supplied choice sequence for concrete replay.
-
-        Hypothesis calls this to let us warm-start CrossHair with a corpus
-        of high-coverage inputs (for example, ones discovered previously by
-        HypoFuzz). Each enqueued sequence is consumed by the next call to
-        ``per_test_case_context_manager``, which replays it as concrete draws
-        rather than generating a test case from scratch.
         """
-        # Store reversed so draw methods can pop from the end in draw order,
-        # matching the existing doublecheck replay protocol.
+        Enqueue a choice sequence to steer a future test case.
+
+        Each call to `per_test_case_context_manager` consumes one sequence, in order.
+        Its draws remain symbolic, but the solver prefers the given values.
+        """
         self._replay_queue.append(list(reversed(choices)))
 
     def observe_test_case(self) -> Dict[str, Any]:

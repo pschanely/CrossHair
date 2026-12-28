@@ -2,7 +2,17 @@ import math
 from unittest.mock import patch
 
 import pytest
+
+pytest.importorskip("hypothesis")  # imported by crosshair.hypothesis_provider
+
+from hypothesis import given, settings
+from hypothesis import strategies as st
+from hypothesis.errors import BackendCannotProceed, InvalidArgument
+from hypothesis.internal.conjecture.providers import AVAILABLE_PROVIDERS
+from hypothesis.internal.intervalsets import IntervalSet
+
 from crosshair import smt
+from crosshair.hypothesis_provider import CrossHairPrimitiveProvider
 from crosshair.statespace import StateSpace
 from crosshair.util import (
     IgnoreAttempt,
@@ -10,13 +20,8 @@ from crosshair.util import (
     UnexploredPath,
     UnknownSatisfiability,
 )
-from hypothesis import given, settings
-from hypothesis import strategies as st
-from hypothesis.errors import BackendCannotProceed, InvalidArgument
-from hypothesis.internal.conjecture.provider_conformance import run_conformance_test
-from hypothesis.internal.intervalsets import IntervalSet
 
-from hypothesis_crosshair_provider.crosshair_provider import CrossHairPrimitiveProvider
+PROVIDER_PATH = "crosshair.hypothesis_provider.CrossHairPrimitiveProvider"
 
 
 class TargetException(Exception):
@@ -168,6 +173,10 @@ def test_value_export_with_no_decisions():
     "which this provider does not do. Also takes several minutes to run."
 )
 def test_provider_conformance_crosshair():
+    from hypothesis.internal.conjecture.provider_conformance import (
+        run_conformance_test,
+    )
+
     # Hypothesis can in theory pass values of any type to `realize`,
     # but the default strategy in the conformance test here acts too much like a
     # fuzzer for crosshair internals here and finds very strange errors.
@@ -332,6 +341,7 @@ def test_invalid_max_uninteresting_iterations(monkeypatch, value):
 
 def test_stopping_falls_back_to_hypothesis_provider(monkeypatch):
     monkeypatch.setenv("HYPOTHESIS_CROSSHAIR_MAX_UNINTERESTING_ITERATIONS", "1")
+    monkeypatch.setitem(AVAILABLE_PROVIDERS, "crosshair", PROVIDER_PATH)
     calls = []
 
     @settings(backend="crosshair", database=None, max_examples=30, deadline=None)
