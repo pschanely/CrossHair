@@ -1442,7 +1442,7 @@ class SymbolicBool(SymbolicIntable, AtomicSymbolicValue):
         with NoTracing():
             return SymbolicInt(smt.ite(self.var, smt.int_val(1), smt.int_val(0)))
 
-    __floor__ = __ceil__ = __trunc__ = __int__
+    __pos__ = __floor__ = __ceil__ = __trunc__ = __int__
 
     def __float__(self):
         with NoTracing():
@@ -2571,11 +2571,13 @@ def _float(val=0.0):
     if is_symbolic_str:
         match = _FLOAT_REGEX.fullmatch(val)
         if match:
-            ret = _float(int(match.group("intpart")))
+            int_digits = match.group("intpart")
             decimal_digits = match.group("fraction")
             if decimal_digits:
                 denominator = realize(len(decimal_digits))
-                ret += _float(int(decimal_digits)) / (10**denominator)
+                ret = int(int_digits + decimal_digits) / (10**denominator)
+            else:
+                ret = _float(int(int_digits))
             if match.group("posneg") == "-":
                 ret = -ret
             return ret
