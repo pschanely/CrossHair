@@ -72,6 +72,23 @@ def as_index(value: object) -> int:
     return index_method(value)
 
 
+def _range_arg(value: object) -> Union[int, SymbolicIntable]:
+    with NoTracing():
+        if isinstance(value, (int, SymbolicIntable)):
+            return value  # type: ignore
+        index_method = getattr(type(value), "__index__", None)
+        rejected = name_of_type(python_type(value))
+    if index_method is None:
+        raise TypeError(f"'{rejected}' object cannot be interpreted as an integer")
+    with ResumedTracing():
+        indexed = index_method(value)
+    with NoTracing():
+        if isinstance(indexed, (int, SymbolicIntable)):
+            return indexed
+        returned = name_of_type(python_type(indexed))
+    raise TypeError(f"__index__ returned non-int (type {returned})")
+
+
 @assert_tracing(True)
 def sequence_index(seq: Sequence, value: object, start: object, stop: object) -> int:
     """Implement ``list.index`` for any sequence, without realizing the bounds."""
@@ -988,33 +1005,30 @@ class SymbolicArrayBasedUniformTuple(SymbolicSequence):
 
 
 class SymbolicRange(EmulatesTypeAttributes):
-    start: Union[int, SymbolicInt]
-    stop: Union[int, SymbolicInt]
-    step: Union[int, SymbolicInt]
+    start: Union[int, SymbolicIntable]
+    stop: Union[int, SymbolicIntable]
+    step: Union[int, SymbolicIntable]
 
     def __init__(
         self,
-        a: Union[int, SymbolicInt],
-        b: Union[int, SymbolicInt, _Missing] = _MISSING,
-        c: Union[int, SymbolicInt, _Missing] = _MISSING,
-    ):
+        a: object,
+        b: object = _MISSING,
+        c: object = _MISSING,
+    ) -> None:
         with NoTracing():
-            if not isinstance(a, (int, SymbolicInt)):
-                raise TypeError
+            start = _range_arg(a)
             if b is _MISSING:
-                self.start, self.stop, self.step = 0, a, 1
+                self.start, self.stop, self.step = 0, start, 1
+                return
+            stop = _range_arg(b)
+            if c is _MISSING:
+                step: Union[int, SymbolicIntable] = 1
             else:
-                if not isinstance(b, (int, SymbolicInt)):
-                    raise TypeError
-                if c is _MISSING:
-                    c = 1
-                else:
-                    if not isinstance(c, (int, SymbolicInt)):
-                        raise TypeError
-                    with ResumedTracing():
-                        if c == 0:
-                            raise ValueError
-                self.start, self.stop, self.step = a, b, c
+                step = _range_arg(c)
+                with ResumedTracing():
+                    if step == 0:
+                        raise ValueError
+            self.start, self.stop, self.step = start, stop, step
 
     @classmethod
     def _ch_create_from_literal(cls, val: object) -> Optional["SymbolicRange"]:
@@ -1108,8 +1122,8 @@ class SymbolicRange(EmulatesTypeAttributes):
                 return False
         return True
 
-    def __bool__(self):
-        return self.__len__() > 0
+    def __bool__(self) -> bool:
+        return bool(self.__len__() > 0)
 
     def __len__(self):
         start, stop, step = self.start, self.stop, self.step

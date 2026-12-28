@@ -441,6 +441,102 @@ def test_range___len___method() -> None:
             assert realize(post) is True
 
 
+def test_symbolic_range_bool_is_real_bool(space):
+    empty = proxy_for_type(int, "empty")
+    negative = proxy_for_type(int, "negative")
+    full = proxy_for_type(int, "full")
+    with ResumedTracing():
+        space.add(empty == 0)
+        space.add(negative == -2)
+        space.add(full == 3)
+        assert type(bool(range(empty))) is bool
+        assert type(range(full).__bool__()) is bool
+        assert bool(range(empty)) is False
+        assert bool(range(negative)) is False
+        assert bool(range(full)) is True
+        assert (not range(empty)) is True
+        assert (not range(negative)) is True
+        assert (not range(full)) is False
+        taken = []
+        if range(empty):
+            taken.append("empty")
+        if range(negative):
+            taken.append("negative")
+        if range(full):
+            taken.append("full")
+        assert taken == ["full"]
+
+
+class _Indexed:
+    def __init__(self, value):
+        self.value = value
+
+    def __index__(self):
+        return self.value
+
+
+class _BadIndex:
+    def __index__(self):
+        return 1.5
+
+
+class _NoIndex:
+    pass
+
+
+def test_range_accepts_symbolic_bool(space):
+    n = proxy_for_type(int, "n")
+    m = proxy_for_type(int, "m")
+    with ResumedTracing():
+        space.add(n == 8)
+        assert deep_realize(list(range(n > 5))) == [0]
+        assert deep_realize(list(range(n > 5, 4))) == [1, 2, 3]
+        assert deep_realize(list(range(0, 4, n > 0))) == [0, 1, 2, 3]
+        space.add(m == 1)
+        assert deep_realize(list(range(m > 5))) == []
+        with pytest.raises(ValueError):
+            range(0, 3, m > 5)
+
+
+def test_range_accepts___index__(space):
+    n = proxy_for_type(int, "n")
+    with ResumedTracing():
+        space.add(n >= 0)
+        space.add(n < 4)
+        rng = range(_Indexed(n))
+        assert space.is_possible(n == 0)
+        assert space.is_possible(n == 3)
+        space.add(n == 2)
+        assert deep_realize(list(rng)) == [0, 1]
+        assert deep_realize(list(range(_Indexed(4)))) == [0, 1, 2, 3]
+        assert deep_realize(list(range(_Indexed(n)))) == [0, 1]
+        assert deep_realize(list(range(_Indexed(n), _Indexed(5), _Indexed(1)))) == [
+            2,
+            3,
+            4,
+        ]
+        assert deep_realize(list(range(1, 6, _Indexed(n)))) == [1, 3, 5]
+        assert list(range(_Indexed(True))) == [0]
+
+
+def test_range_rejects_invalid_arguments(space):
+    n = proxy_for_type(int, "n")
+    with ResumedTracing():
+        space.add(n == 3)
+        for bad in (1.5, "3", _NoIndex(), _BadIndex()):
+            with pytest.raises(TypeError):
+                range(bad)
+        with pytest.raises(TypeError):
+            range(0, _BadIndex())
+        with pytest.raises(TypeError):
+            range(0, 5, "x")
+        assert deep_realize(list(range(_Indexed(n > 1)))) == [0]
+        with pytest.raises(ValueError):
+            range(0, 5, 0)
+        assert list(range(True)) == [0]
+        assert list(range(False)) == []
+
+
 @pytest.mark.demo
 def test_range___reversed___method() -> None:
     def f(start: int, stop: int, step: int) -> List[int]:

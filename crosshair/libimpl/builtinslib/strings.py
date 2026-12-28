@@ -1002,7 +1002,9 @@ def make_registrations() -> None:
         "rindex",
         "rjust",
         "rpartition",
+        "rsplit",
         "rstrip",
+        "split",
         "splitlines",
         # TODO: patch startswith?
         "strip",
