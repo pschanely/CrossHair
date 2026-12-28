@@ -456,15 +456,15 @@ def concatenate_sequences(a: Sequence, b: Sequence) -> Sequence:
 
 def sequence_evaluation(seq: Iterable):
     with NoTracing():
-        is_shell = isinstance(seq, ShellSequence)
-        items: Iterable = seq.inner if isinstance(seq, ShellSequence) else seq
-        # Strings contribute their items, not their substring behaviors:
-        if not isinstance(items, (str, bytes, AbcString)):
-            if is_shell:
-                return items
-            if isinstance(items, collections.abc.Sequence) and is_hashable(items):
-                return items  # immutable datastructures are fine
-        return list(tracing_iter(items))
+        if isinstance(seq, ShellSequence):
+            return seq.inner
+        elif (
+            isinstance(seq, collections.abc.Sequence)
+            and is_hashable(seq)
+            and not isinstance(seq, (str, bytes, AbcString))
+        ):
+            return seq  # immutable datastructures are fine
+        return list(tracing_iter(seq))
 
 
 class ShellSequence(collections.abc.Sequence, SeqBase):
