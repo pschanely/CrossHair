@@ -280,6 +280,16 @@ def test_str_count_method() -> None:
     check_states(f, POST_FAIL)
 
 
+def test_str_count_empty_substring_start_bounds(space) -> None:
+    s = proxy_for_type(str, "s")
+    start = proxy_for_type(int, "start")
+    with ResumedTracing():
+        space.add(len(s) == 3)
+        space.add(start == 4)
+        assert s.count("", start) == 0
+        assert s.count("", 3) == 1
+
+
 @pytest.mark.demo
 def test_str_split_method() -> None:
     def f(s: str) -> list:

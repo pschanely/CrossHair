@@ -142,6 +142,17 @@ def test_symbolic_bytearray_count_inverts():
     check_states(f, POST_FAIL)
 
 
+@pytest.mark.parametrize("typ", [bytes, bytearray])
+def test_count_empty_substring_start_bounds(space, typ):
+    s = proxy_for_type(typ, "s")
+    start = proxy_for_type(int, "start")
+    with ResumedTracing():
+        space.add(len(s) == 3)
+        space.add(start == 4)
+        assert s.count(b"", start) == 0
+        assert s.count(b"", 3) == 1
+
+
 def test_symbolic_bytes_lower_inverts():
     # bytes/bytearray case + whitespace transforms now run symbolically (ASCII
     # only -- no Unicode tables), instead of realizing the whole value, so
