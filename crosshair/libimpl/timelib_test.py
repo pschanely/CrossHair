@@ -1,3 +1,4 @@
+import gc
 import sys
 import time
 from fractions import Fraction
@@ -135,6 +136,29 @@ def test_clocks_are_independent(name, other_name):
         return other_clock() - start
 
     check_states(f, POST_FAIL)
+
+
+@pytest.mark.parametrize("clock", [time.monotonic, time.perf_counter])
+def test_gc_callbacks_read_the_real_clock(clock):
+    readings = []
+
+    def on_gc(phase, info):
+        readings.append(clock())
+
+    collections_remaining = [gc.collect]
+
+    def f(x: int):
+        """post: True"""
+        if collections_remaining:
+            collections_remaining.pop()()
+        return "positive" if x > 0 else "not positive"
+
+    gc.callbacks.append(on_gc)
+    try:
+        check_states(f, CONFIRMED)
+    finally:
+        gc.callbacks.remove(on_gc)
+    assert set(map(type, readings)) == {float}
 
 
 @pytest.mark.parametrize("clock", [time.monotonic, time.perf_counter])
