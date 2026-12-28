@@ -64,6 +64,23 @@ def _extend_through_alias(container):
     return container
 
 
+_FROZEN_SEVEN = frozenset({7})
+
+
+def _extend_literal_through_alias(container):
+    literal = [7]
+    alias = literal
+    literal += container
+    return alias
+
+
+def _union_into_literal_through_alias(container):
+    literal = {7}
+    alias = literal
+    literal |= container
+    return alias
+
+
 CASES = [
     ("tuple", Tuple[int, ...], lambda t: t),
     ("tuple + tuple", Tuple[int, ...], lambda t: t + (7,)),
@@ -80,6 +97,7 @@ CASES = [
     ("list append", List[int], _append_seven),
     ("list *= via alias", List[int], _repeat_through_alias),
     ("list += via alias", List[int], _extend_through_alias),
+    ("list literal += list via alias", List[int], _extend_literal_through_alias),
     ("array", array, lambda a: a),
     ("array slice", array, lambda a: a[1:]),
     ("array append", array, _append_seven),
@@ -93,7 +111,12 @@ CASES = [
     ("set & set", Set[int], lambda s: s & {7}),
     ("set - set", Set[int], lambda s: s - {7}),
     ("frozenset", FrozenSet[int], lambda s: s),
+    ("set ror", Set[int], lambda s: {7} | s),
+    ("set ror frozenset", Set[int], lambda s: _FROZEN_SEVEN | s),
+    ("set literal |= set via alias", Set[int], _union_into_literal_through_alias),
     ("frozenset | frozenset", FrozenSet[int], lambda s: s | frozenset({7})),
+    ("frozenset ror", FrozenSet[int], lambda s: _FROZEN_SEVEN | s),
+    ("frozenset ror set", FrozenSet[int], lambda s: {7} | s),
     ("dict", Dict[int, int], lambda d: d),
     ("dict copy", Dict[int, int], lambda d: d.copy()),
     ("nested list", List[List[int]], lambda ls: ls),

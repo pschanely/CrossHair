@@ -223,6 +223,45 @@ def test_set_subset_compare_ok(space) -> None:
         assert not (s1 >= s2)
 
 
+@pytest.mark.parametrize("right_type", [Set[int], FrozenSet[int]])
+@pytest.mark.parametrize("left", [{1, 5}, frozenset({1, 5})], ids=["set", "frozenset"])
+@pytest.mark.parametrize(
+    "op", [operator.and_, operator.or_, operator.sub, operator.xor]
+)
+def test_set_operator_result_has_type_of_real_left_operand(
+    space, op, left, right_type
+) -> None:
+    right = proxy_for_type(right_type, "right")
+    with ResumedTracing():
+        space.add(right == {1, 2})
+        result = op(left, right)
+        result_type = type(result)
+    expected = op(left, {1, 2})
+    assert result_type is type(expected)
+    assert realize(result) == expected
+
+
+def test_set_sub_copies_real_right_operand(space) -> None:
+    left = proxy_for_type(Set[int], "left")
+    right = {1, 2, 3}
+    with ResumedTracing():
+        space.add(left == {2, 4})
+        result = left - right
+    right.discard(2)
+    right.add(4)
+    assert realize(result) == {4}
+
+
+def test_set_rsub_copies_real_left_operand(space) -> None:
+    left = {1, 2, 3}
+    right = proxy_for_type(Set[int], "right")
+    with ResumedTracing():
+        space.add(right == {2, 4})
+        result = left - right
+    left.add(99)
+    assert realize(result) == {1, 3}
+
+
 def test_set_numeric_promotion(space: StateSpace) -> None:
     b = proxy_for_type(bool, "b")
     s = proxy_for_type(Set[int], "s")

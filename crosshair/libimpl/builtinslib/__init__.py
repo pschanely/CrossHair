@@ -874,6 +874,11 @@ def setup_binops():
 
     setup_binop(_, _ALL_OPS)
 
+    def _(op: BinFn, a: complex, b: SymbolicNumberAble):
+        return op(a, realize(b))
+
+    setup_binop(_, _ARITHMETIC_OPS.union(_BITWISE_OPS))
+
     # float
     def _(op: BinFn, a: SymbolicFloat, b: Union[SymbolicFloat, KindedFloat]):
         with NoTracing():
