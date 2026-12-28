@@ -95,13 +95,23 @@ class BackedStringIO(TextIOBase, CrossHairValue):
     def getvalue(self) -> str:
         return self._contents
 
+    def _end_of_read(self, size: Optional[int]) -> int:
+        """
+        Find the index at which a read of up to `size` characters must stop.
+
+        A `size` that is None or negative means that there is no limit. The result
+        may be past the end of the contents, or before the current position.
+        """
+        if size is not None and not hasattr(size, "__index__"):
+            raise TypeError
+        if size is None or size < 0:
+            return len(self._contents)
+        return self._pos + size
+
     def read(self, amount: Optional[int] = None) -> str:
         if self.closed:
             raise ValueError
-        if amount is None:
-            ret = self._contents[self._pos :]
-        else:
-            ret = self._contents[self._pos : self._pos + amount]
+        ret = self._contents[self._pos : self._end_of_read(amount)]
         self._pos += len(ret)
         return ret
 
@@ -114,25 +124,20 @@ class BackedStringIO(TextIOBase, CrossHairValue):
         if self.closed:
             raise ValueError
         contents, pos = self._contents, self._pos
-        if limit is None:
-            limit = len(contents)
+        end = self._end_of_read(limit)
         if self._newline_mode == "":
             # All other modes would have normalized the contents to \n already.
-            for match in _UNIVERSAL_NEWLINE_RE.finditer(contents, pos, limit):
-                self._pos = match.end()
-                return contents[pos : match.end()]
-            self._pos = limit
-            return contents[pos:limit]
+            for match in _UNIVERSAL_NEWLINE_RE.finditer(contents, pos, end):
+                end = match.end()
+                break
         else:
             nl = self._newline_mode or "\n"
-            nl_size = len(nl)
-            idx = contents.find(nl, pos, limit)
-            if idx == -1:
-                self._pos = limit
-                return contents[pos:limit]
-            else:
-                self._pos = idx + nl_size
-                return contents[pos : idx + nl_size]
+            idx = contents.find(nl, pos, end)
+            if idx != -1:
+                end = idx + len(nl)
+        ret = contents[pos:end]
+        self._pos += len(ret)
+        return ret
 
     def write(self, string: str) -> int:
         if self.closed:
