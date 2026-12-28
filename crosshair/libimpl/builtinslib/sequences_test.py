@@ -1083,6 +1083,31 @@ def test_list_copy(space):
         assert copy.copy(lst) is not lst
 
 
+@pytest.mark.parametrize("typ", [List[int], array])
+@pytest.mark.parametrize(
+    "multiply",
+    [lambda seq: seq * 1, lambda seq: 1 * seq, lambda seq: seq * True],
+    ids=["mul", "rmul", "mul_true"],
+)
+def test_mutable_sequence_times_one_is_a_copy(space, multiply, typ):
+    seq = proxy_for_type(typ, "seq")
+    with ResumedTracing():
+        space.add(len(seq) == 1)
+        product = multiply(seq)
+        product.append(1)
+        assert len(seq) == 1
+        seq.pop()
+        assert len(product) == 2
+
+
+def test_tuple_times_one_is_the_original(space):
+    tup = proxy_for_type(Tuple[int, ...], "tup")
+    with ResumedTracing():
+        assert tup * 1 is tup
+        assert 1 * tup is tup
+        assert tup * True is tup
+
+
 def test_list_copy_compare_without_forking(space):
     lst = proxy_for_type(List[int], "lst")
     with ResumedTracing():

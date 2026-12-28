@@ -116,11 +116,15 @@ class SetBase(CrossHairValue):
         return copy.copy(self)
 
     def difference(self, *itrs):
+        if not itrs:
+            return self.copy()
         for itr in itrs:
             self = self.__sub__(_force_arg_to_set(itr))
         return self
 
     def intersection(self, *itrs):
+        if not itrs:
+            return self.copy()
         for itr in itrs:
             self = self.__and__(_force_arg_to_set(itr))
         return self
@@ -138,6 +142,8 @@ class SetBase(CrossHairValue):
         return self.__xor__(_force_arg_to_set(x))
 
     def union(self, *itrs):
+        if not itrs:
+            return self.copy()
         for itr in itrs:
             self = self.__or__(_force_arg_to_set(itr))
         return self
@@ -432,7 +438,9 @@ class ShellMutableSet(SetBase, AbcMutableSet):
             if not isinstance(x, AbcSet):
                 return NotImplemented
             return ShellMutableSet(
-                LazySetCombination(lambda x, y: x and not y, self._inner, x)
+                LazySetCombination(
+                    lambda x, y: x and not y, self._inner, _force_arg_to_set(x)
+                )
             )
 
     def __rsub__(self, x):
@@ -440,7 +448,9 @@ class ShellMutableSet(SetBase, AbcMutableSet):
             if not isinstance(x, AbcSet):
                 return NotImplemented
             return ShellMutableSet(
-                LazySetCombination(lambda x, y: y and not x, self._inner, x)
+                LazySetCombination(
+                    lambda x, y: y and not x, self._inner, _force_arg_to_set(x)
+                )
             )
 
     def __ior__(self, x):
@@ -714,7 +724,7 @@ def make_set(creator: SymbolicFactory, *type_args) -> ShellMutableSet:
 
 def _frozenset(itr=()) -> Union[set, LinearSet]:
     if isinstance(itr, set):
-        return LinearSet(itr)
+        return LinearSet(_force_arg_to_set(itr))
     else:
         return LinearSet.check_unique_and_create(itr)
 

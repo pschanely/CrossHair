@@ -620,6 +620,9 @@ class SymbolicByteArray(BytesLike, ShellMutableSequence):  # type: ignore
         with NoTracing():
             return SymbolicByteArray(codepoints)
 
+    def _ch_copy_if_mutable(self) -> "SymbolicByteArray":
+        return self._ch_make(self._ch_codepoints)
+
     def join(self, itr):
         return _join(self, itr, self_type=bytearray, item_type=Buffer)
 

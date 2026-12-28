@@ -650,6 +650,10 @@ class ShellMutableSequence(ShellSequence, collections.abc.MutableSequence):
         del self[index]
         return item
 
+    def __mul__(self, other):
+        product = super().__mul__(other)
+        return self._spawn(self.inner) if product is self else product
+
     def __imul__(self, other):
         self.inner = (self * other).inner
         return self
