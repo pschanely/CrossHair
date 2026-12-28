@@ -2612,20 +2612,24 @@ def test_float_neg_zero_is_falsey(space):
         assert bool(negzero) is False
 
 
-@pytest.mark.xfail(
-    reason="PreciseIeeeSymbolicFloat.is_integer() raises on non-finite values",
-    raises=(OverflowError, ValueError),
-    strict=True,
+@pytest.mark.parametrize(
+    "val,expected",
+    [
+        (math.inf, False),
+        (-math.inf, False),
+        (math.nan, False),
+        (3.0, True),
+        (2.5, False),
+    ],
 )
-@pytest.mark.parametrize("val", [math.inf, -math.inf, math.nan])
-def test_float_is_integer_nonfinite(space, val):
+def test_float_is_integer(space, val, expected):
     space.extra(ModelingDirector).global_representations[float] = (
         PreciseIeeeSymbolicFloat
     )
     x = PreciseIeeeSymbolicFloat("x")
     space.add(smt.eq(x.var, smt.fp_val(val, smt.sort_of(x.var))))
     with ResumedTracing():
-        assert not x.is_integer()
+        assert realize(x.is_integer()) == expected
 
 
 def TODO_test_int_mod_float():

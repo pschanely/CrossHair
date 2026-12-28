@@ -2094,9 +2094,15 @@ class PreciseIeeeSymbolicFloat(SymbolicFloat):
             return (SymbolicInt(numerator), SymbolicInt(denominator))  # type: ignore
 
     def is_integer(self) -> SymbolicBool:
-        return self == self.__int__()
-        # with NoTracing():
-        #     return SymbolicBool(smt.is_int(self.var))
+        with NoTracing():
+            rounded = smt.fp_round_to_integral(smt.RTZ, self.var)
+            # Infinity rounds to itself; NaN never compares equal:
+            return SymbolicBool(
+                smt.and_(
+                    smt.not_(smt.fp_is_infinite(self.var)),
+                    smt.fp_eq(self.var, rounded),
+                )
+            )
 
 
 _SMT_ONE_HALF = smt.real_val("1/2")
