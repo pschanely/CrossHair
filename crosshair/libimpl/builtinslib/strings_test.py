@@ -889,3 +889,14 @@ def test_unicode_support(space):
         space.add(len(s) == 1)
         assert space.is_possible(s == "a")
         assert space.is_possible(s == "\u1234")
+
+
+@pytest.mark.parametrize(
+    "limits",
+    [(0,), (2,), (3,), (5,), (2, 1), (1, 1), (-10,), (0, -10), (-1, 5), (None, 9)],
+)
+def test_str_count_empty_substring_with_limits(space, limits) -> None:
+    string = proxy_for_type(str, "string")
+    with ResumedTracing():
+        space.add(string == "ab")
+        assert realize(string.count("", *limits)) == "ab".count("", *limits)
