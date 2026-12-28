@@ -9,6 +9,219 @@ Next Version
 .. unreleased-changes
 
 
+Version 0.0.119
+---------------
+
+* Added symbolic support for atomic groups (``(?>...)``) and possessive
+  quantifiers (``*+``, ``++``, ``?+``, ``{m,n}+``) in regular expressions.
+* Fixed ``RecursionError`` when a regular expression repeats something that
+  can match the empty string (for example, ``(?:a*)*`` or ``(a?)+``).
+* When a function's type annotations cannot be resolved (for example, a name
+  imported only under ``TYPE_CHECKING``), error messages for single-function
+  targets (``crosshair search``, ``crosshair diffbehavior``) now name the
+  unresolved annotation. ``crosshair cover`` reports such functions as skipped
+  (on stderr), and ``crosshair check --list_targets`` reports the unresolved name
+  for module-level functions instead of "no conditions".
+  (`see #380 <https://github.com/pschanely/CrossHair/issues/380>`__)
+* ``crosshair cover``, ``search`` and ``diffbehavior`` now stop exploring a
+  function when it performs a blocked side effect, and report the block (with
+  its ``--unblock`` hint) on stderr. Previously, ``cover`` generated a test
+  expecting ``SideEffectDetected``, which fails outside of CrossHair.
+  (`see #388 <https://github.com/pschanely/CrossHair/issues/388>`__)
+* Added import-triggered lazy registration via :func:`crosshair.register_lazy_module`
+  so optional and deferred ``libimpl`` registrations fire only when their target
+  module is imported.
+  (`see #430 <https://github.com/pschanely/CrossHair/issues/430>`__)
+* Fixed ``os.waitstatus_to_exitcode()`` and ``msvcrt.open_osfhandle()``
+  raising ``TypeError`` on Windows when given a symbolic ``int``. The same
+  goes for ``os.get_handle_inheritable()``, ``os.set_handle_inheritable()``
+  and ``os.waitpid()`` on Windows with Python 3.14+.
+  (`see #467 <https://github.com/pschanely/CrossHair/issues/467>`__)
+* Fixed CrossHair running ``winreg.DeleteTree()`` (new in Python 3.15) and
+  ``winreg.LoadKey()`` for real during analysis. Like the other ``winreg``
+  functions that change the registry, they are now blocked side effects.
+* Symbolic ``Decimal`` values no longer fix the length and leading digit of
+  their coefficient when they are created, and can now be infinite.
+  (`see #613 <https://github.com/pschanely/CrossHair/issues/613>`__)
+* Fixed ``Decimal.sqrt()``, ``exp()``, ``ln()``, ``log10()``, ``next_plus()``
+  and ``next_minus()`` failing on symbolic decimals under the default context.
+* Symbolic ``Decimal`` formatting now accepts the format specifiers that
+  ``decimal`` does: precisions with leading zeros, and on Python 3.14+,
+  widths with leading zeros and fractional digit separators.
+* Fixed ``Match.groupdict()`` on symbolic regex matches returning spans and
+  omitting unmatched groups, and ``Match.groups()`` ignoring its ``default``
+  argument.
+* The standard-library support map now measures operations that require a
+  callable argument, such as ``functools.reduce``, by passing a concrete function
+  in the call.
+* Fixed encoding symbolic strings that contain lone surrogates as UTF-8: this now
+  raises ``UnicodeEncodeError`` or calls the error handler, as CPython does.
+  (`see #669 <https://github.com/pschanely/CrossHair/issues/669>`__)
+* Fixed UTF-8, ASCII, and Latin-1 error handling on symbolic values: exceptions and
+  error handler results now match CPython, including in incremental codecs.
+* Added symbolic support for UTF-8, ASCII, and Latin-1 stream readers and writers.
+* ``getattr()``, ``hasattr()``, and ``setattr()`` now run properties,
+  ``__getattr__``, and other attribute hooks with symbolic support, matching
+  direct attribute access. ``setattr()`` also accepts symbolic attribute names.
+  (`see #670 <https://github.com/pschanely/CrossHair/issues/670>`__)
+* f-strings now keep symbolic strings returned by ``__str__``, ``__repr__`` and
+  ``__format__``, including on Python 3.13+ and with format specs.
+  (`see #671 <https://github.com/pschanely/CrossHair/issues/671>`__)
+* ``str()``, ``repr()`` and ``format()`` now call ``staticmethod``,
+  ``classmethod`` and other descriptor special methods the way Python does.
+* Fixed ``str.rstrip()`` on symbolic strings raising ``RecursionError`` when
+  stripping a long run of trailing characters.
+* Enforce the per-path timeout during long computations that make no symbolic
+  decisions, during realization, and within individual solver checks. Such
+  stretches could previously run far past ``--per_path_timeout``.
+  (`see #677 <https://github.com/pschanely/CrossHair/issues/677>`__)
+* Added ``StateSpace.abort()``, which ends the current path with a timeout at
+  the next opportunity. It is safe to call from a signal handler.
+* Fixed Windows path parsing on symbolic strings treating a character outside
+  the Basic Multilingual Plane, followed by a colon, as a drive.
+* Fixed ``$`` matching before a trailing newline when ``re.MULTILINE`` is not set.
+  (`see #686 <https://github.com/pschanely/CrossHair/issues/686>`__)
+* Fixed the Bash example for ``diffbehavior`` to preserve the comparison's
+  exit status, forward extra options to CrossHair, and return control to the
+  shell if worktree setup fails.
+  (`see #724 <https://github.com/pschanely/CrossHair/issues/724>`__)
+* Fixed ``str()`` and ``repr()`` raising ``TypeError`` on an exception whose
+  arguments include a symbolic value (for example, ``str(ValueError(x))`` or
+  ``str(KeyError(x))`` for a symbolic ``int``), and on a tuple holding a
+  symbolic value (``str((x,))``). CrossHair silently skipped the paths that
+  hit these errors; it now explores them, and the result stays symbolic.
+  (`see #732 <https://github.com/pschanely/CrossHair/issues/732>`__)
+* Fixed explicit ``object.__str__`` and ``super().__str__()`` calls bypassing
+  CrossHair's symbolic ``repr()`` support, and ``str()`` not raising
+  ``TypeError`` when ``__str__`` or ``__repr__`` returns a non-string.
+* Out-of-range subscripts and ``pop()`` calls on symbolic lists, tuples, deques,
+  bytearrays, and arrays now raise ``IndexError`` with CPython's message.
+  (`see #732 <https://github.com/pschanely/CrossHair/issues/732>`__)
+* Added support for more kinds of parameter annotations: ``typing.Self``,
+  ``LiteralString``, ``TypeGuard``/``TypeIs``, ``Never``,
+  ``typing_extensions.TypeAliasType``, ``dataclasses.InitVar`` fields,
+  ``type[A | B]``, unpacked tuples (``tuple[int, *tuple[str, bool]]``),
+  ``*args: *tuple[...]``, and ``**kwargs: Unpack[SomeTypedDict]``.
+* Fixed crashes on ``NewType`` and ``type`` statement aliases inside containers
+  (e.g. ``list[UserId]``), and on ``type`` statement aliases of ``X | Y`` unions.
+* When CrossHair cannot create inputs for a function (because a parameter's
+  type is unsupported, or has no concrete subtypes), it now reports why,
+  instead of crashing or silently skipping the function.
+* Added an ``allow_premature_realization`` option to ``proxy_for_type()``.
+  Passing ``False`` keeps the new value symbolic during creation, so that
+  constraints applied right after creation can still influence it.
+* Tests generated by ``crosshair cover --example_output_format=pytest`` now
+  import the exception types they expect, and the types of values like
+  ``datetime.date(2020, 1, 1)`` and ``Decimal('5')``. Previously, such tests
+  failed with ``NameError``. Names that can't be imported, or that would refer
+  to different objects in the same file, are not imported.
+* The per-path timeout now interrupts traced code only at loop back-edges, so it
+  no longer skips ``with`` exits or ``finally`` blocks. Previously, a timeout
+  could leave state such as a ``decimal.localcontext`` in effect after the path
+  ended.
+* Fixed CrossHair missing counterexamples, and reporting "Confirmed" for conditions
+  that have one, when a check at the end of a path had more than one possible
+  outcome. This mostly affected calls to ``hash()``, ``repr()``, and functions with
+  their own contracts.
+* Fixed case-insensitive regular expressions on symbolic strings treating escaped
+  metacharacters as special: ``\.`` matched any character, and others, like ``\(``,
+  raised ``re.error``.
+* Fixed counterexamples being dropped (reported as "cannot confirm") when the
+  solver timed out while CrossHair was preparing the counterexample message.
+  After a counterexample is found, CrossHair now realizes values from the
+  solver's existing model instead of making extra solver checks, which also
+  speeds up counterexample reporting.
+* Each solver check may now use all of the time left in the current path
+  (``--per_path_timeout``), instead of half of the path's timeout. Previously, a
+  query that needed more than half of the budget ended the path as unknown,
+  which could prevent CrossHair from meeting preconditions that only IEEE float
+  semantics satisfy.
+* Fixed a ``TypeError`` when repeating a bytes, list, or tuple by a symbolic
+  bool (for example, ``b"/" * flag``).
+* Fixed an internal error when checking whether a symbolic substring (such as a
+  slice with a symbolic start) is in a concrete string.
+* Checking whether a symbolic value is ``in`` a ``frozenset``, a dict's
+  ``keys()``, or a dict's ``items()`` no longer forces the value to be concrete.
+  The same now holds for tuples that contain symbolic values. This also lets
+  CrossHair reason about comparisons between symbolic and concrete dict views,
+  like ``d.keys() == {1: 2}.keys()``.
+* ``isdisjoint()`` on a concrete ``set``, ``frozenset``, or dict view no longer
+  forces symbolic values in the other operand to be concrete. Neither do ``&``,
+  ``|``, ``-``, and ``^`` with a concrete dict view on the left, when the right
+  operand is symbolic or is a list or tuple containing symbolic values.
+* Symbolic dict views now report the native view types from ``type()`` and
+  ``isinstance()``, have the ``mapping`` attribute, and
+  realize to native views.
+* Fixed ``x in d.items()`` on a symbolic dict raising an error, rather than
+  returning ``False``, when ``x`` is not a 2-tuple.
+* Dropped support for Python 3.9. CrossHair now requires Python 3.10 or later.
+* Symbolic strings now apply Python's final sigma rule in ``str.lower()``,
+  ``str.capitalize()``, ``str.title()``, and ``str.swapcase()``: a capital sigma
+  at the end of a word lowercases to "ς" rather than "σ".
+* Symbolic ``memoryview`` objects now support the context manager protocol, as
+  ``bz2.decompress`` and friends require on Python 3.15.
+* ``functools.partial`` objects created during analysis now keep their
+  original ``func``, so code that inspects a partial (such as Hypothesis's
+  filter rewriting of ``partial(operator.le, bound)``) behaves as it does
+  outside of CrossHair.
+* Converting a symbolic integer to a float, and dividing symbolic integers, now
+  raise ``OverflowError`` for results beyond the float range under the default
+  (real-number) float model too. Symbolic floats in that model also stay within
+  the float range, so realizing them no longer fails with ``OverflowError``.
+* Fixed symbolic regular expression matching of repeats whose contents can
+  match in more than one way (for example, ``(?:a|ab)*c`` or ``(?:a+)+a``).
+* Fixed several differences between symbolic and real regex matches:
+  ``Match.lastindex`` and ``lastgroup`` now name the group that closed last
+  (and are ``None`` when no group participated); ``Match.pos`` reports the
+  ``pos`` argument of ``search()`` and ``finditer()``; ``pos`` and ``endpos``
+  are clamped to the string length; ``start()``, ``end()`` and ``span()``
+  accept group names and return ``-1`` for unmatched groups; ``group()``
+  rejects negative indices; and ``expand()`` handles escapes and unmatched
+  groups.
+* Fixed ``re.search()`` missing an empty match at the end of a symbolic
+  string, and ``re.sub()`` dropping characters after empty matches.
+* Formatting a symbolic string with a width, alignment, or precision now keeps the
+  result symbolic in f-strings, ``format()``, and ``str.format()``, as it already did
+  for ``%`` formatting.
+* Keep symbolic arguments symbolic in ``bytes`` and ``bytearray`` methods called
+  on a concrete receiver (``find``, ``rfind``, ``index``, ``rindex``, ``count``,
+  ``replace``, ``startswith``, ``endswith``, ``partition``, ``rpartition``,
+  ``removeprefix``, ``removesuffix``, the ``strip`` family, and ``translate``),
+  and keep a symbolic separator symbolic in ``bytes.join`` and
+  ``bytearray.join``. CrossHair can now find inputs for these arguments
+  instead of guessing concrete values.
+* Keep ``bytes`` and ``bytearray`` values symbolic in ``split``, ``rsplit``,
+  ``splitlines``, ``ljust``, ``rjust``, ``center``, ``zfill``, ``expandtabs``,
+  ``capitalize``, ``title``, and the ``is*`` predicates (``isalnum``,
+  ``isalpha``, ``isascii``, ``isdigit``, ``islower``, ``isspace``,
+  ``istitle``, ``isupper``), instead of realizing them.
+* Fixed symbolic ``str.expandtabs()`` replacing each tab with a fixed number of
+  spaces instead of padding to the next tab stop.
+* Fixed symbolic ``str.split()`` and ``str.rsplit()`` (without a separator)
+  stripping whitespace from the unsplit remainder when ``maxsplit`` is reached.
+* ``%`` formatting of ``str`` templates now keeps the results of ``%s`` and ``%r``
+  conversions symbolic, instead of realizing every argument. This also applies to
+  the ``repr()`` of named tuples.
+* Fixed ``%`` formatting of ``str`` templates raising ``TypeError`` when an
+  argument's ``__repr__`` or ``__str__`` returned a symbolic string.
+  (`see #672 <https://github.com/pschanely/CrossHair/issues/672>`__)
+* ``repr()`` now raises ``TypeError``, as CPython does, when ``__repr__`` returns a
+  non-string.
+* Fixed ``str()``, ``repr()``, and ``ascii()`` raising ``TypeError`` on standard
+  containers implemented in C (such as ``deque`` and ``OrderedDict``) that hold
+  symbolic values.
+* Fixed several divergences from CPython in symbolic ``struct`` and ``deque``
+  operations: ``struct.pack_into`` now writes in place at negative offsets and
+  rejects out-of-range or non-integer offsets (it previously grew the buffer);
+  ``struct.iter_unpack`` raises argument errors when called rather than when
+  iterated, and rejects buffers that are not a multiple of the struct size; and
+  ``deque.index`` reports "x is not in deque" (not "list") before Python 3.14.
+* ``list.index`` (and ``index`` on symbolic tuples and strings) no longer
+  realizes symbolic ``start`` and ``stop`` bounds, and returns the correct
+  position when given a ``start`` on a concrete list (it previously returned an
+  offset from ``start``).
+
+
 Version 0.0.118
 ---------------
 
