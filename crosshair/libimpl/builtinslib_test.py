@@ -829,6 +829,14 @@ def test_int_from_str():
     check_states(f, POST_FAIL)
 
 
+def test_int_from_signed_str_with_base(space):
+    s = proxy_for_type(str, "s")
+    with ResumedTracing():
+        space.add(s == "-11")
+        assert int(s, 2) == -3
+        assert int(s) == -11
+
+
 def test_int_from_str_with_bases(space):
     i = proxy_for_type(int, "i")
     s_11 = proxy_for_type(str, "s_11")
