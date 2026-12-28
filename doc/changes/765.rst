@@ -1,0 +1,2 @@
+* Adding a ``str`` or ``bytes`` to a symbolic list, with ``extend``, ``+=``, or
+  slice assignment, no longer ends the analysis with ``CrossHairInternal``.

@@ -45,6 +45,7 @@ from crosshair.libimpl.builtinslib import (
     symbolic_python_eq,
 )
 from crosshair.libimpl.builtinslib.mappings import _MISSING
+from crosshair.libimpl.builtinslib.text import AbcString
 from crosshair.statespace import HeapRef, context_statespace
 from crosshair.tracers import NoTracing, ResumedTracing, is_tracing, tracing_iter
 from crosshair.util import (
@@ -455,11 +456,15 @@ def concatenate_sequences(a: Sequence, b: Sequence) -> Sequence:
 
 def sequence_evaluation(seq: Iterable):
     with NoTracing():
-        if isinstance(seq, ShellSequence):
-            return seq.inner
-        elif isinstance(seq, collections.abc.Sequence) and is_hashable(seq):
-            return seq  # immutable datastructures are fine
-        return list(tracing_iter(seq))
+        is_shell = isinstance(seq, ShellSequence)
+        items: Iterable = seq.inner if isinstance(seq, ShellSequence) else seq
+        # Strings contribute their items, not their substring behaviors:
+        if not isinstance(items, (str, bytes, AbcString)):
+            if is_shell:
+                return items
+            if isinstance(items, collections.abc.Sequence) and is_hashable(items):
+                return items  # immutable datastructures are fine
+        return list(tracing_iter(items))
 
 
 class ShellSequence(collections.abc.Sequence, SeqBase):
