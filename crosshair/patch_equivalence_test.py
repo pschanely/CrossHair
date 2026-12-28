@@ -56,7 +56,7 @@ untested_patches = {
     set.__repr__,
     frozenset.__repr__,
     # CrossHair intentionally no-ops sleep; it doesn't replicate CPython's
-    # OverflowError for out-of-range durations.
+    # OverflowError for large finite durations.
     time.sleep,
     # All three return codec callables (getencoder/getdecoder a bare encode/decode
     # function; lookup a CodecInfo OF callables) where native is a C builtin and
