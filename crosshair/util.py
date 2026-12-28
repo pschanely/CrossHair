@@ -118,7 +118,12 @@ def smtlib_typename(typ: Type) -> str:
 def wrapped_mapping(proxy: types.MappingProxyType) -> Any:
     """Get the mapping object that a mappingproxy is a view of."""
     with NoTracing():
-        return gc.get_referents(proxy)[0]
+        referents = gc.get_referents(proxy)
+    if len(referents) != 1:
+        raise CrossHairInternal(
+            f"Expected 1 referent of a mappingproxy, found {len(referents)}"
+        )
+    return referents[0]
 
 
 def name_of_type(typ: Type) -> str:
