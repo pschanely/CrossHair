@@ -498,8 +498,7 @@ class SymbolicBytes(BytesLike):
         return self.inner.__iter__()
 
     def __copy__(self):
-        with NoTracing():
-            return SymbolicBytes(self.inner)
+        return self
 
     def __add__(self, other):
         with NoTracing():
