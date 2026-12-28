@@ -7,9 +7,18 @@ import pytest
 
 from crosshair.core import proxy_for_type
 from crosshair.core_and_libs import analyze_function, run_checkables
+from crosshair.libimpl.decimallib import C_DECIMAL_IS_ACTIVE
 from crosshair.statespace import MessageType, StateSpace
 from crosshair.test_util import check_states
 from crosshair.tracers import ResumedTracing
+
+DECIMAL = pytest.param(
+    decimal.Decimal,
+    marks=pytest.mark.skipif(
+        not C_DECIMAL_IS_ACTIVE,
+        reason="decimal is unmodeled unless the C _decimal extension is active",
+    ),
+)
 
 
 def test_date_copy(space: StateSpace) -> None:
@@ -81,7 +90,7 @@ def test_copy_of_callable_is_identical(copier) -> None:
 @pytest.mark.parametrize(
     "typ",
     [int, float, bool, str, bytes, Tuple[int, ...], Tuple[List[int], ...]]
-    + [FrozenSet[int], Callable[[], int], decimal.Decimal],
+    + [FrozenSet[int], Callable[[], int], DECIMAL],
 )
 def test_copy_of_immutable_is_identical(typ, space) -> None:
     value = proxy_for_type(typ, "value")
@@ -93,7 +102,7 @@ def test_copy_of_immutable_is_identical(typ, space) -> None:
 @pytest.mark.parametrize(
     "typ",
     [int, float, bool, str, bytes, Tuple[int, ...], Tuple[str, ...]]
-    + [Callable[[], int], decimal.Decimal],
+    + [Callable[[], int], DECIMAL],
 )
 def test_deepcopy_of_immutable_is_identical(typ, space) -> None:
     value = proxy_for_type(typ, "value")
