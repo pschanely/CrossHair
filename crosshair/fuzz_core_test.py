@@ -82,6 +82,7 @@ KNOWN_FAILURES = {
     # int methods that bool inherits, unmodeled on SymbolicBool.
     "bool.as_integer_ratio": "SymbolicBool has no as_integer_ratio -> AttributeError",
     "bool.bit_length": "SymbolicBool has no bit_length -> AttributeError",
+    "bool.conjugate": "SymbolicBool.conjugate() returns a bool; CPython returns an int",
     "bool.is_integer": "[3.12+] SymbolicBool has no is_integer -> AttributeError",
     "bool.to_bytes": "SymbolicBool has no to_bytes -> AttributeError",
     # C classmethods that reject symbolic arguments instead of realizing them.

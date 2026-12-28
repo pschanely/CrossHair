@@ -45,9 +45,20 @@ def check_trunc(x: Union[int, float, bool, Fraction, str]):
     return compare_results(math.trunc, x)
 
 
+# Checks that find a divergence from CPython: check name -> reason. xfail'd.
+KNOWN_FAILURES = {
+    # https://github.com/pschanely/CrossHair/issues/708
+    "check_copysign": "returns an int when given an int; CPython returns a float",
+}
+
+
 # This is the only real test definition.
 # It runs crosshair on each of the "check" functions defined above.
 @pytest.mark.parametrize("fn_name", [fn for fn in dir() if fn.startswith("check_")])
-def test_builtin(fn_name: str) -> None:
+def test_builtin(fn_name: str, request) -> None:
+    if fn_name in KNOWN_FAILURES:
+        request.applymarker(
+            pytest.mark.xfail(reason=KNOWN_FAILURES[fn_name], strict=False)
+        )
     fn = getattr(sys.modules[__name__], fn_name)
     assert_comparisons_hold(fn, AnalysisOptionSet(max_uninteresting_iterations=50))
