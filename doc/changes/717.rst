@@ -1,0 +1,8 @@
+* Fixed several ``struct`` bugs: ``iter_unpack()`` no longer leaves tracing
+  disabled after yielding; native (``@``) formats now use native sizes and
+  alignment; symbolic ``unpack()`` requires exact buffer length while
+  ``unpack_from()`` allows trailing bytes and matches CPython's error
+  messages; ``pack()`` converts ``?`` with ``bool()``, rejects non-``bytes``
+  for ``c``, and validates integer arguments with ``__index__`` and matching
+  ``struct.error`` messages (exact overflow range wording on Python 3.12+).
+  (`see #717 <https://github.com/pschanely/CrossHair/issues/717>`__)
