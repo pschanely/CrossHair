@@ -1,4 +1,0 @@
-* A symbolic ``str.count("")`` now returns 0, not 1, when ``start`` is past the
-  end of the string or past ``end``.
-* ``is_integer()`` on a symbolic float returns ``False`` for infinity and NaN
-  instead of raising.

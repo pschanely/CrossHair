@@ -146,9 +146,6 @@ class AbcString(collections.abc.Sequence, collections.abc.Hashable):
         subpoints = self._ch_search_operand_points(sub)
         sliced = self[start:end]
         if len(subpoints) == 0:
-            # A start past the end of the string leaves nothing to count:
-            if start is not None and self._find(sub, start, end) == -1:
-                return 0
             return len(sliced) + 1
         if len(subpoints) == 1:
             points = sliced._ch_codepoints
