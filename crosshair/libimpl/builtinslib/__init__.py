@@ -1061,6 +1061,8 @@ def setup_binops():
         if b < 0:
             raise ValueError("negative shift count")
         b = realize(b)  # Symbolic exponents defeat the solver
+        if b > MAX_REALIZED_INT_BITS:  # type: ignore
+            return op(realize(a), b)
         if op == ops.lshift:
             return a * (2**b)
         else:
@@ -2852,11 +2854,10 @@ def make_registrations():
     # Text: (elsewhere - identical to str)
     # AnyStr,  (it's a type var)
 
-    register_type(typing.BinaryIO, lambda p: io.BytesIO(p(bytes)))
+    register_type(typing.BinaryIO, lambda p: io.BytesIO(realize(p(bytes))))
+    register_type(typing.TextIO, lambda p: p(io.StringIO))
     # TODO: handle Any/AnyStr with a custom class that accepts str/bytes interchangably?:
-    register_type(
-        typing.IO, lambda p, t=Any: p(BinaryIO) if t == "bytes" else p(TextIO)
-    )
+    register_type(typing.IO, lambda p, t=Any: p(BinaryIO) if t is bytes else p(TextIO))
 
     register_type(SupportsAbs, lambda p: p(int))
     register_type(SupportsFloat, lambda p: p(float))

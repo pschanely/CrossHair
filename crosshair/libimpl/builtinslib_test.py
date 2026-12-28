@@ -922,6 +922,79 @@ def test_int_bitwise_find_negative_input(space):
         assert space.is_possible((x & 255) == 7)
 
 
+@pytest.mark.parametrize("shift", [operator.lshift, operator.rshift])
+@pytest.mark.parametrize("value", [0, 1, 12, -1, -12, -16])
+@pytest.mark.parametrize("count", [0, 1, 4, 5, 20_000])
+def test_int_shift_matches_concrete(space, shift, value, count):
+    x = proxy_for_type(int, "x")
+    n = proxy_for_type(int, "n")
+    with ResumedTracing():
+        space.add(x == value)
+        space.add(n == count)
+        expected = shift(value, count)
+        assert shift(x, count) == expected
+        assert shift(value, n) == expected
+        assert shift(x, n) == expected
+
+
+@pytest.mark.parametrize("shift", [operator.lshift, operator.rshift])
+def test_int_shift_by_negative_count(space, shift):
+    x = proxy_for_type(int, "x")
+    n = proxy_for_type(int, "n")
+    with ResumedTracing():
+        space.add(n < 0)
+        with pytest.raises(ValueError, match="^negative shift count$"):
+            shift(x, n)
+
+
+@pytest.mark.parametrize("negative", [False, True])
+def test_int___rshift___by_huge_count(space, negative):
+    x = proxy_for_type(int, "x")
+    n = proxy_for_type(int, "n")
+    with ResumedTracing():
+        space.add((x < 0) == negative)
+        space.add(n > 2**40)
+        expected = -1 if negative else 0
+        assert (-5 if negative else 5) >> n == expected
+        assert x >> n == expected
+
+
+def test_int___rshift___of_wide_int(space):
+    x = proxy_for_type(int, "x")
+    with ResumedTracing():
+        space.add(x >= 1 << 20_000)
+        assert space.is_possible(x >> 10_000 == 1 << 10_001)
+        assert x >> 2**40 == 0
+
+
+def test_int___rshift___by_large_count_finds_wide_input():
+    def f(x: int) -> bool:
+        """
+        post: _
+        """
+        return x >> 20_000 != 3
+
+    check_states(f, POST_FAIL)
+
+
+def test_int___lshift___by_large_count_keeps_value_symbolic(space):
+    x = proxy_for_type(int, "x")
+    with ResumedTracing():
+        assert space.is_possible(x << 20_000 > 0)
+        assert space.is_possible(x << 20_000 < 0)
+
+
+def test_int___lshift___by_huge_count(space):
+    x = proxy_for_type(int, "x")
+    y = proxy_for_type(int, "y")
+    with ResumedTracing():
+        space.add(x == 0)
+        assert x << 2**70 == 0
+        space.add(y > 0)
+        with pytest.raises(OverflowError):
+            y << 2**70
+
+
 @pytest.mark.parametrize("val", [-256, 2**16] + list(range(-4, 9, 2)))
 def test_int_bit_length(val):
     with standalone_statespace as space:
