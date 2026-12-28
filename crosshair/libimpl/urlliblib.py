@@ -12,6 +12,9 @@ class DevNullDict:
     def __len__(self):
         return 0
 
+    def clear(self) -> None:
+        pass
+
 
 def make_registrations():
     # Avoid nondeterminism in urllib by disabling internal caching.
