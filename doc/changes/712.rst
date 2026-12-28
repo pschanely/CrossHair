@@ -1,0 +1,3 @@
+* Fixed analysis of stepped ``random.randrange`` calls, invalid arguments to
+  ``randint``, ``randrange`` and ``getrandbits``, and NaN results from ``uniform``.
+  Counterexamples for integer ranges replay the underlying random draw.
