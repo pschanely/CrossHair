@@ -1,0 +1,3 @@
+* Fixed ``zlib.compressobj()`` and ``zlib.decompressobj()`` raising ``TypeError``
+  on Python 3.10 and 3.11 when given a symbolic ``zdict``.
+  (`see #721 <https://github.com/pschanely/CrossHair/issues/721>`__)

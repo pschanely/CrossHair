@@ -280,6 +280,16 @@ def test_str_count_method() -> None:
     check_states(f, POST_FAIL)
 
 
+def test_str_count_empty_substring_start_bounds(space) -> None:
+    s = proxy_for_type(str, "s")
+    start = proxy_for_type(int, "start")
+    with ResumedTracing():
+        space.add(len(s) == 3)
+        space.add(start == 4)
+        assert s.count("", start) == 0
+        assert s.count("", 3) == 1
+
+
 @pytest.mark.demo
 def test_str_split_method() -> None:
     def f(s: str) -> list:
@@ -505,6 +515,16 @@ def test_str_constructor() -> None:
         assert str(x) is x
 
 
+def test_str_constructor_decodes(space) -> None:
+    b = proxy_for_type(bytes, "b")
+    with ResumedTracing():
+        space.add(b == b"\xe9")
+        assert str(b, "latin-1") == "é"
+        assert str(b, encoding="latin-1") == "é"
+        assert str(b"a", encoding="utf-8", errors="strict") == "a"
+        assert str(object=3) == "3"
+
+
 def test_str_str() -> None:
     with standalone_statespace:
         with NoTracing():
@@ -715,6 +735,49 @@ def test_str_rsplit():
         string = LazyIntSymbolicStr(list(map(ord, "a:b:c")))
         parts = realize(string.rsplit(":", 1))
         assert parts == ["a:b", "c"]
+
+
+def test_str_split_symbolic_separator(space):
+    sep = proxy_for_type(str, "sep")
+    mx = proxy_for_type(int, "mx")
+    with ResumedTracing():
+        space.add(sep == "::")
+        space.add(mx == 1)
+        assert deep_realize("a::b".split(sep)) == ["a", "b"]
+        assert deep_realize("a::b::c".split(sep, mx)) == ["a", "b::c"]
+        assert deep_realize("a::b::c".rsplit(sep, 1)) == ["a::b", "c"]
+        assert deep_realize("a::b::c".rsplit(sep, mx)) == ["a::b", "c"]
+
+
+def test_str_split_symbolic_separator_finds_counterexample():
+    def f(s: str) -> bool:
+        """
+        pre: len(s) == 2
+        post: _
+        """
+        return "a::b".split(s) != ["a", "b"]
+
+    check_states(f, POST_FAIL)
+
+
+def test_map_str_split(space):
+    xs = [
+        LazyIntSymbolicStr(list(map(ord, "a b"))),
+        LazyIntSymbolicStr(list(map(ord, "c"))),
+    ]
+    with ResumedTracing():
+        assert deep_realize(list(map(str.split, xs))) == [["a", "b"], ["c"]]
+
+
+def test_str_endswith_tuple_with_symbolic(space):
+    good = proxy_for_type(str, "good")
+    bad = proxy_for_type(str, "bad")
+    with ResumedTracing():
+        space.add(good == "bc")
+        space.add(bad == "zz")
+        assert "abc".endswith(("x", good)) is True
+        assert "abc".endswith(("x", bad)) is False
+        assert "abc".endswith(suffix=("x", good)) is True
 
 
 def test_str_contains():

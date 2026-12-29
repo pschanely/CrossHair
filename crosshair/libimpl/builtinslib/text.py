@@ -146,6 +146,8 @@ class AbcString(collections.abc.Sequence, collections.abc.Hashable):
         subpoints = self._ch_search_operand_points(sub)
         sliced = self[start:end]
         if len(subpoints) == 0:
+            if _unfindable_range(start, end, len(self)):
+                return 0
             return len(sliced) + 1
         if len(subpoints) == 1:
             points = sliced._ch_codepoints

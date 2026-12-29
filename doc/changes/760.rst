@@ -1,0 +1,14 @@
+* ``if range(n)``, ``bool(range(n))``, and ``not range(n)`` no longer raise
+  ``TypeError`` when ``n`` is symbolic.
+  (`see #760 <https://github.com/pschanely/CrossHair/issues/760>`__)
+* ``range()`` accepts symbolic bools (for example ``range(n > 5)``) and objects
+  whose type defines ``__index__``.
+  (`see #760 <https://github.com/pschanely/CrossHair/issues/760>`__)
+* Unbound methods of ``set``, ``frozenset``, and ``dict`` accept a symbolic
+  receiver, so calls such as ``set.union(a, b)``,
+  ``functools.reduce(set.union, sets)``, and ``dict.get(d, key)`` work.
+  (`see #760 <https://github.com/pschanely/CrossHair/issues/760>`__)
+* ``str.split`` and ``str.rsplit`` accept a symbolic separator, and string
+  methods such as ``str.endswith`` accept a tuple that contains a symbolic
+  string (for example ``"abc".endswith(("x", s))``).
+  (`see #760 <https://github.com/pschanely/CrossHair/issues/760>`__)

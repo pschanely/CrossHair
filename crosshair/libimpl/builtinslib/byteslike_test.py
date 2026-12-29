@@ -27,6 +27,34 @@ def test_bytes_fromhex_uppercase(space: StateSpace) -> None:
         assert realize(v == b"\xa0\xff")
 
 
+def test_bytearray_fromhex() -> None:
+    with standalone_statespace:
+        ret = bytearray.fromhex("a0 Ff")
+        assert type(ret) is bytearray
+        assert ret == bytearray(b"\xa0\xff")
+
+
+@pytest.mark.parametrize("typ", [bytes, bytearray])
+def test_encoding_constructor_arguments(typ, space) -> None:
+    with ResumedTracing():
+        assert typ("é", encoding="latin-1") == b"\xe9"
+        assert typ("é", "ascii", errors="ignore") == b""
+        assert typ(source=b"a") == b"a"
+        with pytest.raises(TypeError):
+            typ(b"a", encoding="utf-8")
+
+
+@pytest.mark.parametrize("typ", [bytes, bytearray])
+def test_encoding_constructor_preserves_symbolic_str(typ, space) -> None:
+    s = proxy_for_type(str, "s")
+    with ResumedTracing():
+        space.add(len(s) == 1)
+        space.add(ord(s[0]) < 128)
+        encoded = typ(s, "utf-8")
+        assert space.is_possible(encoded[0] == 97)
+        assert space.is_possible(encoded[0] == 98)
+
+
 def test_int_from_bytes(space) -> None:
     byts = proxy_for_type(bytes, "byts")
     with ResumedTracing():
@@ -140,6 +168,17 @@ def test_symbolic_bytearray_count_inverts():
         return a.count(b"a")
 
     check_states(f, POST_FAIL)
+
+
+@pytest.mark.parametrize("typ", [bytes, bytearray])
+def test_count_empty_substring_start_bounds(space, typ):
+    s = proxy_for_type(typ, "s")
+    start = proxy_for_type(int, "start")
+    with ResumedTracing():
+        space.add(len(s) == 3)
+        space.add(start == 4)
+        assert s.count(b"", start) == 0
+        assert s.count(b"", 3) == 1
 
 
 def test_symbolic_bytes_lower_inverts():

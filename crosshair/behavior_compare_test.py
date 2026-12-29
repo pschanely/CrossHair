@@ -2,6 +2,8 @@ import ipaddress
 import itertools
 from collections import Counter
 from copy import deepcopy
+from decimal import Decimal
+from fractions import Fraction
 from math import inf, nextafter
 
 import pytest
@@ -118,6 +120,26 @@ def test_flexible_equal_with_float_tolerance():
     assert flexible_equal(-5e-324, 5e-324, max_ulps=2)
     assert flexible_equal(complex(0.1 + 0.2, 1), complex(0.3, 1), max_ulps=1)
     assert not flexible_equal(complex(0.1 + 0.2, 1), complex(0.3, 1))
+
+
+def test_flexible_equal_distinguishes_builtin_scalar_types():
+    assert not flexible_equal(-3, -3.0)
+    assert not flexible_equal(True, 1)
+    assert not flexible_equal(0.0, False)
+    assert not flexible_equal(2.0, complex(2.0, 0.0))
+    assert not flexible_equal([1], [1.0])
+    assert not flexible_equal((1, (2, True)), (1, (2, 1)))
+    assert not flexible_equal({"k": 1}, {"k": 1.0})
+    assert not flexible_equal({1: "v"}, {1.0: "v"})
+    assert not flexible_equal(1, 1.0, max_ulps=4)
+    assert not flexible_equal(1.0, complex(1.0, 0.0), max_ulps=4)
+    assert flexible_equal(-3, -3)
+    assert flexible_equal(-3.0, -3.0)
+    assert flexible_equal(True, True)
+    assert flexible_equal(complex(1, 2), complex(1, 2))
+    assert flexible_equal([1, 2.0, False], [1, 2.0, False])
+    assert flexible_equal(1, Fraction(1))
+    assert flexible_equal(1.5, Decimal("1.5"))
 
 
 def test_flexible_equal_treats_unrealizable_as_equal():
