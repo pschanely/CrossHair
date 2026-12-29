@@ -4,7 +4,7 @@ import datetime
 import pytest
 
 from crosshair.copyext import CopyMode, copy_failures, deepcopyext
-from crosshair.core import proxy_for_type
+from crosshair.core import deep_realize, proxy_for_type
 from crosshair.libimpl.builtinslib import make_bounded_int
 from crosshair.libimpl.datetimelib import _is_leap_int
 from crosshair.statespace import CONFIRMED, EXEC_ERR, POST_FAIL, StateSpace
@@ -242,3 +242,107 @@ def test_deepcopy_timezone(space):
     assert copy_failures(memo) == []
     with ResumedTracing():
         assert tz_copy == tz
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"days": 1.5},
+        {"days": -0.1},
+        {"seconds": 2.0},
+        {"seconds": 0.0000005},
+        {"weeks": 0.3, "days": -2},
+        {"minutes": 0.1, "hours": 0.7},
+        {"milliseconds": -0.0015},
+        {"seconds": -0.178, "microseconds": -1.5},
+        {"microseconds": 0.5},
+        {"microseconds": 1.5},
+        {"microseconds": -2.5},
+        {"milliseconds": 0.001, "microseconds": 0.5},
+        {"seconds": 1, "microseconds": 0.49999999999999994},
+        {"days": 999999999, "microseconds": 86399999999.4},
+        {"days": 999999999, "microseconds": 86399999999.5},
+        {"days": 10**9},
+        {"days": -1e9},
+        {"seconds": float("inf")},
+        {"hours": float("-inf")},
+        {"seconds": float("nan")},
+        {"minutes": float("inf"), "hours": float("-inf")},
+    ],
+)
+def test_timedelta_new_matches_cpython(space, kwargs):
+    def fields():
+        try:
+            delta = datetime.timedelta(**kwargs)
+        except (OverflowError, ValueError) as exc:
+            return type(exc), str(exc)
+        return [(type(f), f) for f in (delta.days, delta.seconds, delta.microseconds)]
+
+    expected = fields()
+    with ResumedTracing():
+        actual = fields()
+    assert actual == expected
+
+
+def test_datetime_plus_fractional_timedelta_has_int_fields(space):
+    with ResumedTracing():
+        dt = datetime.datetime(2020, 1, 1) + datetime.timedelta(hours=0.5)
+        assert type(dt.minute) is int
+    assert deep_realize(dt) == datetime.datetime(2020, 1, 1, 0, 30)
+
+
+@pytest.mark.parametrize(
+    "minuend",
+    [
+        datetime.date(2020, 1, 1),
+        datetime.datetime(2020, 1, 1, 5, 6, 7, 8),
+        datetime.datetime(2020, 1, 1, 5, tzinfo=datetime.timezone.utc),
+        datetime.datetime(
+            2020, 1, 1, tzinfo=datetime.timezone(datetime.timedelta(hours=-5))
+        ),
+    ],
+)
+def test_real_date_minus_timedelta(space, minuend):
+    real_delta = datetime.timedelta(days=1, seconds=7200, microseconds=9)
+    delta = proxy_for_type(datetime.timedelta, "delta")
+    with ResumedTracing():
+        space.add(abs(delta.days) < 10)
+        space.add(delta.seconds == real_delta.seconds)
+        space.add(delta.microseconds == real_delta.microseconds)
+        difference = minuend - delta
+        assert space.is_possible(delta.days == 5)
+        space.add(delta.days == real_delta.days)
+    difference = deep_realize(difference)
+    assert type(difference) is type(minuend)
+    assert difference == minuend - real_delta
+    assert getattr(difference, "tzinfo", None) == getattr(minuend, "tzinfo", None)
+
+
+def test_real_date_minus_timedelta_overflow(space):
+    with ResumedTracing():
+        delta = datetime.timedelta(days=1)
+        for minuend in (datetime.date.min, datetime.datetime.min):
+            with pytest.raises(OverflowError):
+                minuend - delta
+
+
+@pytest.mark.parametrize(
+    "subtrahend",
+    [datetime.date(2020, 1, 1), datetime.datetime(2020, 1, 1, 5), 1, None],
+)
+def test_timedelta_minus_unsupported(space, subtrahend):
+    delta = proxy_for_type(datetime.timedelta, "delta")
+    with ResumedTracing():
+        with pytest.raises(TypeError):
+            delta - subtrahend
+
+
+@pytest.mark.parametrize("typ", [datetime.date, datetime.datetime])
+def test_timedelta_minus_symbolic_date(space, typ):
+    delta = proxy_for_type(datetime.timedelta, "delta")
+    subtrahend = proxy_for_type(typ, "subtrahend")
+    with ResumedTracing():
+        with pytest.raises(TypeError):
+            delta - subtrahend
+        with pytest.raises(TypeError):
+            1 - delta
