@@ -1,5 +1,4 @@
 import math
-import operator
 import sys
 from typing import Any, Callable
 
@@ -13,6 +12,7 @@ from crosshair.libimpl.builtinslib import (
     SymbolicIntable,
     smt_xor,
 )
+from crosshair.libimpl.builtinslib.sequences import as_index
 from crosshair.tracers import ResumedTracing
 from crosshair.util import name_of_type
 
@@ -29,13 +29,6 @@ def _as_float(x: Any) -> float:
             if not (hasattr(typ, "__float__") or hasattr(typ, "__index__")):
                 raise TypeError(f"must be real number, not {name_of_type(typ)}")
     return x.__float__() if is_symbolic_int else float(x)
-
-
-def _as_index(x: Any) -> int:
-    with NoTracing():
-        if isinstance(x, SymbolicIntable):
-            return x  # type: ignore
-    return operator.index(x)
 
 
 def _is_positive(x):
@@ -90,7 +83,7 @@ def _dunder_dispatching_patch(fn: Callable, dunder: str) -> Callable:
 def _gcd(*integers: Any) -> int:
     if not integers:
         return 0
-    a, *others = map(_as_index, integers)
+    a, *others = map(as_index, integers)
     for b in others:
         while b:
             a, b = b, a % b
