@@ -24,7 +24,7 @@ from crosshair.statespace import (
 )
 from crosshair.test_util import check_messages, check_states
 from crosshair.tracers import NoTracing, ResumedTracing
-from crosshair.util import CrossHairValue
+from crosshair.util import CrossHairValue, EmulatesTypeAttributes
 
 
 class Cat:
@@ -205,9 +205,22 @@ def test_builtin_symbolics_reject_get_type_hints(space: StateSpace, typ) -> None
 
 
 def test_annotated_instance_emulates_class_annotations(space: StateSpace) -> None:
+    class ExplicitAnnotations:
+        __annotations__ = {"x": int, "y": int}
+
+    class EmulatedExplicit(EmulatesTypeAttributes):
+        def __ch_pytype__(self):
+            return ExplicitAnnotations
+
     val = proxy_for_type(Annotated2d, "val")
+    emulated = EmulatedExplicit()
     with ResumedTracing():
-        assert get_type_hints(val) == {"x": int, "y": int}
+        assert get_type_hints(emulated) == {"x": int, "y": int}
+        if hasattr(Annotated2d(), "__annotations__"):
+            assert get_type_hints(val) == {"x": int, "y": int}
+        else:
+            with pytest.raises(TypeError):
+                get_type_hints(val)
 
 
 def test_object_with_comparison():
