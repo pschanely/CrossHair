@@ -1,0 +1,5 @@
+* Fixed ``pickle.dump()`` and ``pickle.Pickler.dump()`` raising ``PicklingError``
+  when given a symbolic value.
+  (`see #711 <https://github.com/pschanely/CrossHair/issues/711>`__)
+* Fixed ``pickle.dumps()`` copying the object that a ``buffer_callback`` method is
+  bound to.
