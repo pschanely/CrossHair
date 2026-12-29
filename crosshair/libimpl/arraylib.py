@@ -5,11 +5,12 @@ from typing import Any, BinaryIO, Dict, Iterable, List, Optional, Sequence, Tupl
 
 from crosshair import SymbolicFactory, realize, register_patch, smt
 from crosshair.core import register_type
-from crosshair.libimpl.builtinslib import SymbolicBool, SymbolicInt
+from crosshair.libimpl.builtinslib import SymbolicBool
 from crosshair.libimpl.builtinslib.byteslike import BytesLike
 from crosshair.libimpl.builtinslib.sequences import (
     ShellMutableSequence,
     SymbolicArrayBasedUniformTuple,
+    as_index,
     check_idx,
 )
 from crosshair.statespace import StateSpace
@@ -58,18 +59,10 @@ def make_array(creator: SymbolicFactory) -> object:
 @assert_tracing(True)
 def _as_array_item(value: Any, minval: int, maxval: int) -> int:
     """Convert to the int that an integer array stores, keeping symbolics symbolic."""
+    value = as_index(value)
     with NoTracing():
-        if isinstance(value, SymbolicBool):
+        if isinstance(value, (bool, SymbolicBool)):
             value = value.__int__()
-        elif type(value) is not int and not isinstance(value, SymbolicInt):
-            index_method = getattr(type(value), "__index__", None)
-            with ResumedTracing():
-                if index_method is None:
-                    raise TypeError(
-                        f"'{name_of_type(type(value))}' object cannot be"
-                        " interpreted as an integer"
-                    )
-                value = index_method(value)
     if not (minval <= value < maxval):
         raise OverflowError
     return value
