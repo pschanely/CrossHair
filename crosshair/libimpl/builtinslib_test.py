@@ -24,6 +24,7 @@ from typing import (
     List,
     Literal,
     Optional,
+    Protocol,
     Set,
     SupportsAbs,
     SupportsBytes,
@@ -34,8 +35,9 @@ from typing import (
     Type,
     TypeVar,
     Union,
+    runtime_checkable,
 )
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 import typing_extensions
@@ -113,6 +115,31 @@ def test_isinstance():
             f = RealBasedSymbolicFloat("f")
         assert isinstance(f, float)
         assert not isinstance(f, int)
+
+
+def test_isinstance_uses_custom_instance_checks(space):
+    class Meta(type):
+        def __instancecheck__(cls, instance):
+            return instance == 42
+
+    class Answer(metaclass=Meta):
+        pass
+
+    @runtime_checkable
+    class HasName(Protocol):
+        name: str
+
+    class Named:
+        def __init__(self):
+            self.name = "x"
+
+    with ResumedTracing():
+        assert isinstance(Mock(spec=Color), Color)
+        assert isinstance(42, Answer)
+        assert not isinstance(41, Answer)
+        assert isinstance(42, (str, Answer))
+        assert isinstance(Named(), HasName)
+        assert not isinstance(object(), HasName)
 
 
 def test_smtfloat_like_a_float():
