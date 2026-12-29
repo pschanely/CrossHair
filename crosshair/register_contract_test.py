@@ -54,6 +54,26 @@ def test_register_malformed_signature():
     assert not register_contract(Random.randint, sig=sig)
 
 
+def _unimplemented(value, /):
+    raise NotImplementedError
+
+
+def test_register_signature_renaming_positional_only_parameter():
+    sig = Signature(
+        [Parameter("number", Parameter.POSITIONAL_ONLY, annotation=int)],
+        return_annotation=int,
+    )
+    assert register_contract(
+        _unimplemented, post=lambda __return__, number: __return__ > number, sig=sig
+    )
+
+    def f(x: int) -> int:
+        """post: _ > x"""
+        return _unimplemented(x)
+
+    check_states(f, CONFIRMED)
+
+
 def test_register_randint():
     def f(x: int) -> int:
         """
