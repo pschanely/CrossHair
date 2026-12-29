@@ -1,7 +1,12 @@
-* ``socket.inet_aton()``, ``inet_pton()``, and ``if_nametoindex()`` now accept
-  symbolic strings. ``inet_ntoa()`` and ``inet_ntop()`` now accept symbolic bytes
-  before Python 3.12.
+* ``socket.inet_aton()`` and ``inet_pton()`` now accept symbolic strings.
+  ``inet_ntoa()`` and ``inet_ntop()`` now accept symbolic bytes before
+  Python 3.12.
   (`see #713 <https://github.com/pschanely/CrossHair/issues/713>`__)
-* Contracts that depend on the result of ``socket.if_indextoname()`` or
-  ``if_nametoindex()`` are no longer confirmed, because the result varies between
-  machines.
+* ``socket.if_nametoindex()`` and ``if_indextoname()`` now accept symbolic
+  arguments and return symbolic results instead of looking up this machine's
+  network interfaces. The results are consistent with each other within an
+  execution path: a name always maps to the same index, and the index maps back
+  to that name.
+* ``register_contract()`` now registers contracts whose signature renames a
+  positional-only parameter, such as the ``object`` parameter of
+  ``socket.if_indextoname()``. Previously, such contracts were silently ignored.
