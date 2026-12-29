@@ -127,9 +127,9 @@ class BackedStringIO(TextIOBase, CrossHairValue):
         end = self._end_of_read(limit)
         if self._newline_mode == "":
             # All other modes would have normalized the contents to \n already.
-            for match in _UNIVERSAL_NEWLINE_RE.finditer(contents, pos, end):
+            match = _UNIVERSAL_NEWLINE_RE.search(contents, pos, end)
+            if match:
                 end = match.end()
-                break
         else:
             nl = self._newline_mode or "\n"
             idx = contents.find(nl, pos, end)
