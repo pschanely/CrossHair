@@ -1,5 +1,7 @@
+import collections.abc
 import copy
 import dataclasses
+import numbers
 import re
 from typing import Callable, List, Tuple, Type, TypeVar, get_type_hints
 
@@ -182,6 +184,30 @@ def test_object_get_type_hints(space: StateSpace) -> None:
     typ = proxy_for_type(type, "typ")
     with ResumedTracing():
         get_type_hints(typ)
+
+
+@pytest.mark.parametrize(
+    "typ",
+    [int, float, bool, str, bytes, list, dict, set, tuple, range],
+)
+def test_builtin_symbolics_reject_get_type_hints(space: StateSpace, typ) -> None:
+    # Touching ABC __annotations__ populates __annotations__ = {} on the ABCs in
+    # Python 3.10+; symbolic instances must still mirror the emulated type.
+    _ = numbers.Integral.__annotations__
+    _ = collections.abc.MutableMapping.__annotations__
+    _ = collections.abc.MutableSequence.__annotations__
+    _ = collections.abc.MutableSet.__annotations__
+    val = proxy_for_type(typ, "val")
+    with ResumedTracing():
+        assert not hasattr(val, "__annotations__")
+        with pytest.raises(TypeError):
+            get_type_hints(val)
+
+
+def test_annotated_instance_emulates_class_annotations(space: StateSpace) -> None:
+    val = proxy_for_type(Annotated2d, "val")
+    with ResumedTracing():
+        assert get_type_hints(val) == {"x": int, "y": int}
 
 
 def test_object_with_comparison():

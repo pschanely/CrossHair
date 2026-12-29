@@ -4,6 +4,7 @@ import operator as ops
 import sys
 from numbers import Integral
 from typing import (
+    TYPE_CHECKING,
     Any,
     Iterable,
     List,
@@ -1019,9 +1020,10 @@ class SymbolicArrayBasedUniformTuple(SymbolicSequence):
 
 
 class SymbolicRange(EmulatesTypeAttributes):
-    start: Union[int, SymbolicIntable]
-    stop: Union[int, SymbolicIntable]
-    step: Union[int, SymbolicIntable]
+    if TYPE_CHECKING:
+        start: Union[int, SymbolicIntable]
+        stop: Union[int, SymbolicIntable]
+        step: Union[int, SymbolicIntable]
 
     def __init__(
         self,

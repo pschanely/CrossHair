@@ -27,7 +27,9 @@ from crosshair.tracers import ResumedTracing
 from crosshair.util import (
     CrosshairUnsupported,
     CrossHairValue,
+    EmulatesTypeAttributes,
     IgnoreAttempt,
+    _EmulatedTypeAnnotations,
     debug,
     name_of_type,
 )
@@ -112,6 +114,9 @@ def _all_subclasses(cls: type) -> Set[type]:
 
 
 def _class_annotations(cls: type) -> dict:
+    ann = cls.__dict__.get("__annotations__")
+    if isinstance(ann, _EmulatedTypeAnnotations):
+        return ann.class_annotations or {}
     try:
         return inspect.get_annotations(cls)
     except ValueError:  # e.g. a property that proxies to a wrapped object
@@ -121,7 +126,7 @@ def _class_annotations(cls: type) -> dict:
 def test_crosshair_values_have_no_class_annotations():
     offenders = {
         f"{base.__module__}.{base.__qualname__}"
-        for cls in _all_subclasses(CrossHairValue)
+        for cls in _all_subclasses(EmulatesTypeAttributes)
         if cls.__module__.startswith("crosshair.")
         and not cls.__module__.endswith("_test")
         for base in cls.__mro__
