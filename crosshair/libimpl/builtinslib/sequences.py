@@ -632,14 +632,14 @@ class ShellMutableSequence(ShellSequence, collections.abc.MutableSequence):
     def __delitem__(self, k):
         if isinstance(k, slice):
             if k.step in (None, 1):
-                self.__setitem__(k, [])
+                self.__setitem__(k, self._spawn([]))
             else:
                 self.inner = list(self.inner)
                 self.inner.__delitem__(k)
         else:
             mylen = self.inner.__len__()
             idx = check_idx(k, mylen)
-            self.__setitem__(slice(idx, idx + 1, 1), [])
+            self.__setitem__(slice(idx, idx + 1, 1), self._spawn([]))
 
     def pop(self, index=-1):
         try:
@@ -670,7 +670,7 @@ class ShellMutableSequence(ShellSequence, collections.abc.MutableSequence):
         return self[:]
 
     def insert(self, index, item):
-        self.__setitem__(slice(index, index, 1), [item])
+        self.__setitem__(slice(index, index, 1), self._spawn([item]))
 
     def __repr__(self):
         contents = ", ".join(map(repr, self))
