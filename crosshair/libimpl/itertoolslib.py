@@ -5,9 +5,9 @@ from crosshair.core import realize
 
 
 def _accumulate(iterable, func=None, **kw):
-    if func is None:
-        return real_itertools.accumulate(iterable, **kw)
-    return real_itertools.accumulate(iterable, lambda a, b: func(a, b), **kw)
+    return real_itertools.accumulate(
+        iterable, None if func is None else lambda a, b: func(a, b), **kw
+    )
 
 
 def _dropwhile(predicate, iterable, /):
@@ -15,15 +15,13 @@ def _dropwhile(predicate, iterable, /):
 
 
 def _filterfalse(predicate, iterable, /):
-    if predicate is None:
-        return real_itertools.filterfalse(None, iterable)
-    return real_itertools.filterfalse(lambda x: predicate(x), iterable)
+    return real_itertools.filterfalse(
+        None if predicate is None else lambda x: predicate(x), iterable
+    )
 
 
 def _groupby(iterable, key=None):
-    if key is None:
-        return real_itertools.groupby(iterable)
-    return real_itertools.groupby(iterable, lambda x: key(x))
+    return real_itertools.groupby(iterable, None if key is None else lambda x: key(x))
 
 
 def _permutations(iterable, r=None):
