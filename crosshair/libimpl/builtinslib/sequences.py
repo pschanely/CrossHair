@@ -1226,6 +1226,8 @@ class SymbolicBoundedIntTuple(collections.abc.Sequence):
     def _create_up_to(self, size: int) -> None:
         new_var_queue = self._new_var_queue
         num_to_add = size - len(self._created_vars)
+        if num_to_add <= 0:
+            return
         if len(new_var_queue) < num_to_add:
             self._queue_up_to(size)
         self._new_var_queue = new_var_queue[num_to_add:]
