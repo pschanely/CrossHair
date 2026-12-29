@@ -5,7 +5,7 @@ import os
 import re
 import sys
 import time
-from typing import Callable, Sequence
+from typing import Callable, Dict, Sequence
 
 import pytest  # type: ignore
 
@@ -90,10 +90,7 @@ if sys.platform == "win32":
 # Inputs on which a patch diverges from the native function: test id -> reason.
 # xfail'd non-strict; run `pytest -rX crosshair/patch_equivalence_test.py` to spot
 # fixes (XPASS) and prune this.
-known_failures = {
-    # https://github.com/pschanely/CrossHair/issues/708
-    "copysign-_1_2_": "returns an int when given an int; CPython returns a float",
-}
+known_failures: Dict[str, str] = {}
 
 
 def _fn_sortkey(kv):

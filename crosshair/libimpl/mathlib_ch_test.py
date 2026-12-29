@@ -1,7 +1,7 @@
 import math
 import sys
 from fractions import Fraction
-from typing import Union
+from typing import Dict, Union
 
 import pytest  # type: ignore
 
@@ -46,10 +46,7 @@ def check_trunc(x: Union[int, float, bool, Fraction, str]):
 
 
 # Checks that find a divergence from CPython: check name -> reason. xfail'd.
-KNOWN_FAILURES = {
-    # https://github.com/pschanely/CrossHair/issues/708
-    "check_copysign": "returns an int when given an int; CPython returns a float",
-}
+KNOWN_FAILURES: Dict[str, str] = {}
 
 
 # This is the only real test definition.
