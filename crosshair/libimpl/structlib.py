@@ -410,6 +410,9 @@ def _iter_unpack(
     _check_format_arg(fmt)
     with NoTracing():
         fmt_arg = deep_realize(fmt)
+    if not _is_symbolic_buffer(buffer):
+        return struct.iter_unpack(fmt_arg, buffer)
+    with NoTracing():
         size = _calcsize(fmt_arg)
     _check_readable_buffer_arg(buffer)
     if size == 0:
@@ -418,26 +421,12 @@ def _iter_unpack(
         raise struct.error(
             f"iterative unpacking requires a buffer of a multiple of {size} bytes"
         )
-    return _iter_unpack_chunks(fmt_arg, size, buffer)
-
-
-def _iter_unpack_chunks(
-    fmt: Union[str, bytes],
-    size: int,
-    buffer: Union[bytes, bytearray, SymbolicBytes, SymbolicByteArray],
-) -> Iterator[Tuple[Any, ...]]:
-    offset = 0
-    is_symbolic = _is_symbolic_buffer(buffer)
-    with ResumedTracing() if is_symbolic else NoTracing():
-        buf_len = len(buffer)
-    while True:
-        with ResumedTracing() if is_symbolic else NoTracing():
-            if offset + size > buf_len:
-                return
-            chunk = buffer[offset : offset + size]
-            item = _unpack(fmt, chunk) if is_symbolic else struct.unpack(fmt, chunk)
-        yield item
-        offset += size
+    return iter(
+        [
+            _unpack(fmt_arg, buffer[offset : offset + size])
+            for offset in range(0, len(buffer), size)
+        ]
+    )
 
 
 def make_registrations() -> None:
