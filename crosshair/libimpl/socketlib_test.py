@@ -7,9 +7,11 @@ from crosshair.statespace import CANNOT_CONFIRM, CONFIRMED, POST_FAIL
 from crosshair.test_util import check_states
 from crosshair.tracers import ResumedTracing
 
-_INTERFACES = socket.if_nameindex() if hasattr(socket, "if_nameindex") else []
-_INDEX, _NAME = _INTERFACES[0] if _INTERFACES else (0, "")
-needs_interface = pytest.mark.skipif(not _INTERFACES, reason="no network interfaces")
+try:
+    _INDEX, _NAME = socket.if_nameindex()[0]
+except (AttributeError, IndexError, OSError):
+    _INDEX, _NAME = 0, ""
+needs_interface = pytest.mark.skipif(not _NAME, reason="no network interfaces")
 
 
 @pytest.mark.parametrize(
