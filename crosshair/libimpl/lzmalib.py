@@ -6,7 +6,6 @@ def make_registrations():
         import lzma
     except ImportError:  # e.g. pyodide, where lzma is a separately loaded package
         return
-    # The rest of the lzma module is Python code that uses these two classes.
     for cls in (lzma.LZMACompressor, lzma.LZMADecompressor):
         register_patch(cls, with_realized_args(cls, deep=True))
     for method in (lzma.LZMACompressor.compress, lzma.LZMADecompressor.decompress):
