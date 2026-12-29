@@ -45,6 +45,7 @@ from crosshair.libimpl.builtinslib import (
     symbolic_python_eq,
 )
 from crosshair.libimpl.builtinslib.mappings import _MISSING
+from crosshair.libimpl.builtinslib.text import AbcString
 from crosshair.statespace import HeapRef, context_statespace
 from crosshair.tracers import NoTracing, ResumedTracing, is_tracing, tracing_iter
 from crosshair.util import (
@@ -457,7 +458,11 @@ def sequence_evaluation(seq: Iterable):
     with NoTracing():
         if isinstance(seq, ShellSequence):
             return seq.inner
-        elif isinstance(seq, collections.abc.Sequence) and is_hashable(seq):
+        elif (
+            isinstance(seq, collections.abc.Sequence)
+            and is_hashable(seq)
+            and not isinstance(seq, (str, bytes, AbcString))
+        ):
             return seq  # immutable datastructures are fine
         return list(tracing_iter(seq))
 

@@ -1183,3 +1183,45 @@ def test_list_index_keeps_bounds_symbolic(space) -> None:
         assert ls.index(7, start, 3) <= 2
         assert space.is_possible(start == 0)
         assert space.is_possible(start == 1)
+
+
+@pytest.mark.parametrize("items", ["abc", b"abc"])
+@pytest.mark.parametrize("mutate", ["extend", "iadd", "slice", "slice_all"])
+def test_ShellMutableSequence_stores_items_of_str_and_bytes(items, mutate) -> None:
+    shell = ShellMutableSequence(["x", "y"])
+    if mutate == "extend":
+        shell.extend(items)
+        expected = ["x", "y", *items]
+    elif mutate == "iadd":
+        shell += items
+        expected = ["x", "y", *items]
+    elif mutate == "slice":
+        shell[1:1] = items
+        expected = ["x", *items, "y"]
+    else:
+        shell[:] = items
+        expected = [*items]
+    assert list(shell[1:]) == expected[1:]
+    assert items[:2] not in shell
+
+
+def test_list_extend_with_symbolic_str_stores_items(space) -> None:
+    string = proxy_for_type(str, "string")
+    shell = ShellMutableSequence(["x"])
+    with ResumedTracing():
+        space.add(string == "ab")
+        shell.extend(string)
+        assert deep_realize(shell[1:]) == ["a", "b"]
+        assert "ab" not in shell
+
+
+def test_list_extend_with_str_then_slice() -> None:
+    def f(xs: List[str]) -> List[str]:
+        """
+        pre: not xs
+        post: _ != ["c"]
+        """
+        xs.extend("abc")
+        return xs[2:]
+
+    check_states(f, POST_FAIL)
