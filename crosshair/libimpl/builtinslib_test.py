@@ -829,6 +829,14 @@ def test_int_from_str():
     check_states(f, POST_FAIL)
 
 
+def test_int_from_signed_str_with_base(space):
+    s = proxy_for_type(str, "s")
+    with ResumedTracing():
+        space.add(s == "-11")
+        assert int(s, 2) == -3
+        assert int(s) == -11
+
+
 def test_int_from_str_with_bases(space):
     i = proxy_for_type(int, "i")
     s_11 = proxy_for_type(str, "s_11")
@@ -883,6 +891,33 @@ def test_float_from_three_digit_str():
         assert not space.is_possible(asfloat == 500.5)
 
 
+@pytest.mark.parametrize("literal", ["6.81", "0.12345678901234567", "-0.0", "5."])
+def test_ieee_float_from_str(space, literal):
+    space.extra(ModelingDirector).global_representations[float] = (
+        PreciseIeeeSymbolicFloat
+    )
+    s = proxy_for_type(str, "s")
+    with ResumedTracing():
+        space.add(s == literal)
+        ret = realize(float(s))
+    assert repr(ret) == repr(float(literal))
+
+
+@pytest.mark.parametrize(
+    "float_type", [RealBasedSymbolicFloat, PreciseIeeeSymbolicFloat]
+)
+def test_float_from_decimal_str_stays_symbolic(space, float_type):
+    space.extra(ModelingDirector).global_representations[float] = float_type
+    digit = proxy_for_type(int, "digit")
+    s = LazyIntSymbolicStr([ord("6"), ord("."), ord("8"), digit])
+    with ResumedTracing():
+        space.add(digit >= ord("0"))
+        space.add(digit <= ord("9"))
+        ret = float(s)
+        assert space.is_possible(ret == 6.81)
+        assert space.is_possible(ret != 6.81)
+
+
 def test_compile_realizes_symbolic_source():
     # compile() (hence ast.parse) rejected a symbolic source with a TypeError
     # instead of realizing it.
@@ -920,6 +955,87 @@ def test_int_bitwise_find_negative_input(space):
     with ResumedTracing():
         space.add(x < 0)
         assert space.is_possible((x & 255) == 7)
+
+
+@pytest.mark.parametrize("shift", [operator.lshift, operator.rshift])
+@pytest.mark.parametrize("value", [0, 1, 12, -1, -12, -16])
+@pytest.mark.parametrize("count", [0, 1, 4, 5, 20_000])
+def test_int_shift_matches_concrete(space, shift, value, count):
+    x = proxy_for_type(int, "x")
+    n = proxy_for_type(int, "n")
+    with ResumedTracing():
+        space.add(x == value)
+        space.add(n == count)
+        expected = shift(value, count)
+        assert shift(x, count) == expected
+        assert shift(value, n) == expected
+        assert shift(x, n) == expected
+
+
+@pytest.mark.parametrize("shift", [operator.lshift, operator.rshift])
+def test_int_shift_by_negative_count(space, shift):
+    x = proxy_for_type(int, "x")
+    n = proxy_for_type(int, "n")
+    with ResumedTracing():
+        space.add(n < 0)
+        with pytest.raises(ValueError, match="^negative shift count$"):
+            shift(x, n)
+
+
+@pytest.mark.parametrize("negative", [False, True])
+def test_int___rshift___by_huge_count(space, negative):
+    x = proxy_for_type(int, "x")
+    n = proxy_for_type(int, "n")
+    with ResumedTracing():
+        space.add((x < 0) == negative)
+        space.add(n > 2**40)
+        expected = -1 if negative else 0
+        assert (-5 if negative else 5) >> n == expected
+        assert x >> n == expected
+
+
+def test_int___rshift___by_huge_count_keeps_value_symbolic(space):
+    x = proxy_for_type(int, "x")
+    with ResumedTracing():
+        x >> 2**40
+        assert space.is_possible(x == 3)
+        assert space.is_possible(x == -3)
+
+
+def test_int___rshift___of_wide_int(space):
+    x = proxy_for_type(int, "x")
+    with ResumedTracing():
+        space.add(x >= 1 << 20_000)
+        assert space.is_possible(x >> 10_000 == 1 << 10_001)
+        assert x >> 2**40 == 0
+
+
+def test_int___rshift___by_large_count_finds_wide_input():
+    def f(x: int) -> bool:
+        """
+        post: _
+        """
+        return x >> 20_000 != 3
+
+    check_states(f, POST_FAIL)
+
+
+def test_int___lshift___by_large_count_keeps_value_symbolic(space):
+    x = proxy_for_type(int, "x")
+    with ResumedTracing():
+        assert space.is_possible(x << 20_000 > 0)
+        assert space.is_possible(x << 20_000 < 0)
+
+
+def test_int___lshift___by_huge_count(space):
+    x = proxy_for_type(int, "x")
+    y = proxy_for_type(int, "y")
+    with ResumedTracing():
+        space.add(x == 0)
+        assert x << 2**70 == 0
+        space.add(y > 0)
+        with pytest.raises(OverflowError):
+            y << 2**70
 
 
 @pytest.mark.parametrize("val", [-256, 2**16] + list(range(-4, 9, 2)))
@@ -1170,6 +1286,24 @@ def test_bool_rounding_returns_int(space, fn):
         result = fn(b)
         assert type(result) is int
     assert realize(result) == 1
+
+
+@pytest.mark.parametrize(
+    "fn",
+    [
+        operator.pos,
+        operator.attrgetter("real"),
+        operator.attrgetter("numerator"),
+        operator.methodcaller("conjugate"),
+    ],
+)
+def test_bool_identity_operations_return_int(space, fn):
+    b = SymbolicBool("b")
+    with ResumedTracing():
+        result = fn(b)
+        assert type(result) is int
+        assert space.is_possible(result == 1)
+        assert space.is_possible(result == 0)
 
 
 @pytest.mark.parametrize(
@@ -2612,20 +2746,24 @@ def test_float_neg_zero_is_falsey(space):
         assert bool(negzero) is False
 
 
-@pytest.mark.xfail(
-    reason="PreciseIeeeSymbolicFloat.is_integer() raises on non-finite values",
-    raises=(OverflowError, ValueError),
-    strict=True,
+@pytest.mark.parametrize(
+    "val,expected",
+    [
+        (math.inf, False),
+        (-math.inf, False),
+        (math.nan, False),
+        (3.0, True),
+        (2.5, False),
+    ],
 )
-@pytest.mark.parametrize("val", [math.inf, -math.inf, math.nan])
-def test_float_is_integer_nonfinite(space, val):
+def test_float_is_integer(space, val, expected):
     space.extra(ModelingDirector).global_representations[float] = (
         PreciseIeeeSymbolicFloat
     )
     x = PreciseIeeeSymbolicFloat("x")
     space.add(smt.eq(x.var, smt.fp_val(val, smt.sort_of(x.var))))
     with ResumedTracing():
-        assert not x.is_integer()
+        assert realize(x.is_integer()) == expected
 
 
 def TODO_test_int_mod_float():

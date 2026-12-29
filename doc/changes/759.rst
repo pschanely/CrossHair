@@ -1,0 +1,9 @@
+* ``bytes()``, ``bytearray()``, and ``str()`` now accept their encoding arguments
+  as keywords, and ``bytes(s, encoding)`` works on (and preserves) a symbolic
+  string.
+  (`see #759 <https://github.com/pschanely/CrossHair/issues/759>`__)
+* Fixed ``int(s, base)`` ignoring the base for some symbolic strings, like
+  ``int("-11", 2)``.
+* Fixed ``bytearray.fromhex()`` raising ``AssertionError`` on valid input.
+* ``type(name, bases, namespace, **kwargs)`` now passes its keywords to
+  ``__init_subclass__``.

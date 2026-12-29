@@ -27,6 +27,7 @@ from crosshair.util import (
     ch_stack,
     debug,
     name_of_type,
+    wrapped_mapping,
 )
 
 _MISSING = object
@@ -103,7 +104,7 @@ def copy_failures(memo: Dict) -> List[CopyFailure]:
 # TODO: This capability should probably be something that plugins can extend
 _DEEP_REALIZATION_OVERRIDES = IdKeyedDict()
 _DEEP_REALIZATION_OVERRIDES[MappingProxyType] = lambda p, m: MappingProxyType(
-    deepcopyext(dict(p), CopyMode.REALIZE, m)
+    deepcopyext(wrapped_mapping(p), CopyMode.REALIZE, m)
 )
 _DEEP_REALIZATION_OVERRIDES[type({}.items())] = lambda p, m: deepcopyext(
     p.mapping, CopyMode.REALIZE, m

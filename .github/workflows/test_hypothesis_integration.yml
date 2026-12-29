@@ -9,6 +9,15 @@ jobs:
   test_hypothesis_integration:
     runs-on: ubuntu-latest
     continue-on-error: true  # advisory for now; do not fail the workflow
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: cover
+            paths: tests/cover/ tests/pytest/
+          - suite: nocover
+            paths: tests/nocover/
+    name: test_hypothesis_integration (${{ matrix.suite }})
 
     steps:
       - name: Checkout CrossHair
@@ -42,16 +51,9 @@ jobs:
           pip3 install hypothesis-crosshair
           pip3 install -e .
 
-      - name: Run cover tests
+      - name: Run ${{ matrix.suite }} tests
         working-directory: hypothesis/hypothesis
         env:
           HYPOTHESIS_PROFILE: "crosshair"
         run: |
-          python3 -bb -X dev -m pytest -n auto tests/cover/ tests/pytest/
-
-      - name: Run nocover tests
-        working-directory: hypothesis/hypothesis
-        env:
-          HYPOTHESIS_PROFILE: "crosshair"
-        run: |
-          python3 -bb -X dev -m pytest -n auto tests/nocover/
+          python3 -bb -X dev -m pytest -n auto ${{ matrix.paths }}

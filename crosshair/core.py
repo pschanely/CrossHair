@@ -508,6 +508,14 @@ def with_checked_self(pytype, method_name):
     return with_checked_self
 
 
+def _argument_is_symbolic(value: object) -> bool:
+    if isinstance(value, CrossHairValue):
+        return True
+    if isinstance(value, tuple):
+        return any(isinstance(item, CrossHairValue) for item in value)
+    return False
+
+
 def with_symbolic_self(symbolic_cls: Type, fn: Callable):
     def call_with_symbolic_self(self, *args, **kwargs):
         with NoTracing():
@@ -515,8 +523,8 @@ def with_symbolic_self(symbolic_cls: Type, fn: Callable):
             if isinstance(self, symbolic_cls):
                 # Handles (unlikely!) cases like str.isspace(<symbolic string>)
                 symbolic_self = self
-            elif any(isinstance(a, CrossHairValue) for a in args) or (
-                kwargs and any(isinstance(a, CrossHairValue) for a in kwargs.values())
+            elif any(_argument_is_symbolic(arg) for arg in args) or (
+                kwargs and any(_argument_is_symbolic(arg) for arg in kwargs.values())
             ):
                 symbolic_self = symbolic_cls._ch_create_from_literal(self)
             if symbolic_self is None:

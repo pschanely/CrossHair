@@ -9,6 +9,8 @@ def make_registrations():
         zlib.compress,
         zlib.crc32,
         zlib.decompress,
+        zlib.compressobj,
+        zlib.decompressobj,
         type(zlib.compressobj()).compress,
         type(zlib.decompressobj()).decompress,
     ):

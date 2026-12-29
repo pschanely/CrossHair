@@ -1,6 +1,7 @@
 import collections.abc
 from abc import abstractmethod
 from collections.abc import Mapping
+from reprlib import recursive_repr
 from types import MappingProxyType
 from typing import (
     Any,
@@ -19,6 +20,7 @@ from crosshair.core import (
     deep_realize,
     normalize_pytype,
     proxy_for_type,
+    python_type,
     realize,
     register_patch,
     register_type,
@@ -644,6 +646,7 @@ def _dict(arg=_MISSING, **kwargs) -> ShellMutableMap:
     return newdict
 
 
+@recursive_repr("{...}")
 def _dict_repr(self):  # de-optimize
     if not isinstance(self, dict):
         raise TypeError
@@ -654,6 +657,10 @@ def _dict_repr(self):  # de-optimize
 def _dict_get(self: dict, key, default=None):
     # Special handling for when concrete dict might be indexed by a symbolic key:
     with NoTracing():
+        if hasattr(self, "__ch_pytype__") and python_type(self) is dict:
+            bound_method = getattr(self, "get")
+            with ResumedTracing():
+                return bound_method(key, default)
         # We might check for CrossHairValue, but we also want to cover cases where the
         # key is, for instance, a tuple with symbolic contents. Err on the side of
         # assuming the key is symbolic.
@@ -679,3 +686,5 @@ def make_registrations() -> None:
     # TODO: dict.update (concrete w/ symbolic argument), __getitem__, & more?
     register_patch(dict.get, _dict_get)
     register_patch(dict.values, with_checked_self(dict, "values"))
+    for method_name in ("clear", "pop", "popitem", "setdefault", "update"):
+        register_patch(getattr(dict, method_name), with_checked_self(dict, method_name))

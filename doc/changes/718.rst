@@ -1,0 +1,5 @@
+* Fixed ``repr()`` of a ``types.MappingProxyType`` showing the wrapped mapping
+  as a plain ``dict``. ``repr()`` of a self-referential ``dict`` or mapping
+  proxy no longer raises ``RecursionError``. Realizing a mapping proxy now
+  keeps the wrapped mapping's type.
+  (`see #718 <https://github.com/pschanely/CrossHair/issues/718>`__)

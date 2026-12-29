@@ -1,4 +1,5 @@
 import copy
+import functools
 import operator
 from abc import ABC, abstractmethod
 from typing import Dict, FrozenSet, Set, Union
@@ -167,6 +168,49 @@ def test_set_union_ok() -> None:
         return a | b
 
     check_states(f, CANNOT_CONFIRM)
+
+
+def test_set_methods_via_type(space):
+    a = proxy_for_type(Set[int], "a")
+    b = proxy_for_type(Set[int], "b")
+    c = proxy_for_type(Set[int], "c")
+    with ResumedTracing():
+        space.add(len(a) == 0)
+        space.add(len(b) == 0)
+        space.add(len(c) == 0)
+        set.add(a, 1)
+        set.update(a, {4})
+        b.add(2)
+        c.add(3)
+        assert realize(set.union(a, b)) == {1, 2, 4}
+        assert realize(functools.reduce(set.union, [a, b, c])) == {1, 2, 3, 4}
+        assert realize(set.difference(a, {1})) == {4}
+        assert realize(set.issubset(b, {2, 9})) is True
+        set.discard(a, 4)
+        set.remove(a, 1)
+        assert realize(a) == set()
+        set.add(a, 5)
+        set.clear(a)
+        assert realize(a) == set()
+        assert set.union({1}, b) == {1, 2}
+        assert functools.reduce(set.union, [{1}, {2}, {3}]) == {1, 2, 3}
+
+
+def test_frozenset_union_via_type(space):
+    x = proxy_for_type(int, "x")
+    y = proxy_for_type(int, "y")
+    a = proxy_for_type(FrozenSet[int], "a")
+    with ResumedTracing():
+        space.add(x == 1)
+        space.add(y == 2)
+        space.add(len(a) == 0)
+        left = frozenset([x])
+        right = frozenset([y])
+        assert realize(frozenset.union(left, right)) == frozenset({1, 2})
+        assert realize(frozenset.intersection(left, right)) == frozenset()
+        assert realize(frozenset.union(a, left)) == frozenset({1})
+        assert realize(frozenset.difference(left, right)) == frozenset({1})
+        assert frozenset.union(frozenset({1}), frozenset({2})) == frozenset({1, 2})
 
 
 def test_set_contains_different_but_equivalent() -> None:

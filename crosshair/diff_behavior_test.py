@@ -274,6 +274,23 @@ def test_diff_behavior_nan() -> None:
     assert diffs == []
 
 
+def test_diff_behavior_distinguishes_int_from_float() -> None:
+    def f1(x: bool):
+        return int(x)
+
+    def f2(x: bool):
+        return float(x)
+
+    diffs = diff_behavior(
+        FunctionInfo.from_fn(f1),
+        FunctionInfo.from_fn(f2),
+        DEFAULT_OPTIONS.overlay(max_iterations=10),
+    )
+    assert len(diffs) == 1
+    assert isinstance(diffs[0], BehaviorDiff)
+    assert diffs[0].result2.return_repr == diffs[0].result1.return_repr + ".0"
+
+
 def test_diff_behavior_ignores_unreproducible_difference() -> None:
     def f1(x: int) -> bool:
         return 0 <= x < 10 and x * 0.1 == 0.3

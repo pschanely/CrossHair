@@ -2,6 +2,7 @@ import inspect
 import re
 from dataclasses import dataclass
 from typing import (
+    IO,
     Any,
     BinaryIO,
     Callable,
@@ -12,6 +13,7 @@ from typing import (
     Set,
     SupportsBytes,
     SupportsComplex,
+    TextIO,
     Union,
 )
 
@@ -48,7 +50,9 @@ untested_types = {
     Union,
     NoReturn,
     Final,
+    IO,
     BinaryIO,
+    TextIO,
     SupportsBytes,
     SupportsComplex,
     # TODO: make a symbolic NamedTuple that intercepts attribute access:

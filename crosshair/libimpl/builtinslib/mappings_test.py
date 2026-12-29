@@ -439,6 +439,38 @@ def test_dict_get_with_defaults_ok(space: StateSpace) -> None:
     assert realize(ok) is True
 
 
+def test_dict_methods_via_type(space):
+    d = proxy_for_type(Dict[int, int], "d")
+    k = proxy_for_type(int, "k")
+    with ResumedTracing():
+        space.add(len(d) == 0)
+        space.add(k == 4)
+        assert dict.get(d, 1, 7) == 7
+        dict.update(d, {1: 5})
+        dict.setdefault(d, k, 8)
+        assert dict.get(d, 1) == 5
+        assert dict.get(d, k) == 8
+        assert dict.pop(d, 1) == 5
+        assert deep_realize(dict.popitem(d)) == (4, 8)
+        dict.clear(d)
+        assert len(d) == 0
+        assert dict.get({2: 3, 4: 5, 6: 7}, k, 9) == 5
+        concrete = {1: 2}
+        dict.update(concrete, {3: 4})
+        assert dict.pop(concrete, 1) == 2
+        dict.clear(concrete)
+        assert concrete == {}
+
+
+def test_plain_dict_get_via_type(space):
+    d = proxy_for_type(dict, "plain")
+    with ResumedTracing():
+        space.add(len(d) == 0)
+        dict.update(d, {1: 5})
+        assert dict.get(d, 1) == 5
+        assert dict.get(d, 2, 7) == 7
+
+
 def test_dict_items_ok(space: StateSpace) -> None:
     a = proxy_for_type(Dict[int, str], "a")
     with ResumedTracing():

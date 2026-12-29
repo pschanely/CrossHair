@@ -132,17 +132,27 @@ def _float_ordinal(x: float) -> int:
     return -(bits & 0x7FFF_FFFF_FFFF_FFFF) if bits < 0 else bits
 
 
+_BUILTIN_SCALAR_TYPES = frozenset((bool, int, float, complex))
+
+
 def flexible_equal(a: object, b: object, max_ulps: int = 0) -> bool:
     """
     Compare values, recursing into containers.
 
     NaNs equal each other, and floats (or complex components) at most ``max_ulps``
     representable steps apart are equal. Mappings must also agree on key order.
+    Builtin scalars (bool, int, float, and complex) of different types are unequal.
     """
     if a is b:
         return True
     if a is UNREALIZABLE or b is UNREALIZABLE:
         return True
+    if (
+        type(a) is not type(b)
+        and type(a) in _BUILTIN_SCALAR_TYPES
+        and type(b) in _BUILTIN_SCALAR_TYPES
+    ):
+        return False
     if type(a) is type(b) and type(a).__eq__ is object.__eq__:
         # If types match and it uses identity-equals, we can't do much. Assume equal.
         return True
