@@ -1,42 +1,38 @@
 import itertools as real_itertools
-import operator
 
 from crosshair import register_patch
 from crosshair.core import realize
 
 
-def identity(x):
-    return x
+def _accumulate(iterable, func=None, **kw):
+    return real_itertools.accumulate(
+        iterable, None if func is None else lambda a, b: func(a, b), **kw
+    )
 
 
-def _accumulate(iterable, func=operator.add, **kw):
-    return real_itertools.accumulate(iterable, lambda a, b: func(a, b), **kw)
-
-
-def _dropwhile(predicate, iterable):
+def _dropwhile(predicate, iterable, /):
     return real_itertools.dropwhile(lambda x: predicate(x), iterable)
 
 
-def _filterfalse(predicate, iterable):
-    return real_itertools.filterfalse(lambda x: predicate(x), iterable)
+def _filterfalse(predicate, iterable, /):
+    return real_itertools.filterfalse(
+        None if predicate is None else lambda x: predicate(x), iterable
+    )
 
 
-def _groupby(iterable, key=identity):
-    if key is identity:
-        return real_itertools.groupby(iterable)
-    else:
-        return real_itertools.groupby(iterable, lambda x: key(x))
+def _groupby(iterable, key=None):
+    return real_itertools.groupby(iterable, None if key is None else lambda x: key(x))
 
 
 def _permutations(iterable, r=None):
     return real_itertools.permutations(iterable, realize(r))
 
 
-def _starmap(function, iterable):
+def _starmap(function, iterable, /):
     return real_itertools.starmap(lambda *a: function(*a), iterable)
 
 
-def _takewhile(predicate, iterable):
+def _takewhile(predicate, iterable, /):
     return real_itertools.takewhile(lambda x: predicate(x), iterable)
 
 

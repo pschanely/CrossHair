@@ -524,6 +524,7 @@ class EvalFriendlyReprContext:
     In particular:
     * object instances repr as "object()" rather than "<object object at ...>"
     * non-finite floats like inf repr as 'float("inf")' rather than just 'inf'
+    * complex numbers repr like "complex(1.0, 2.0)" rather than "(1+2j)"
     * functions repr as their fully qualified names
     * enums repr like "Color.RED" instead of "<Color.RED: 0>"
     * uses the walrus (:=) operator to faithfully represent aliased values
@@ -564,6 +565,7 @@ class EvalFriendlyReprContext:
                 f"[{', '.join(map(repr, o))}]"
             ),  # (de-optimize C-level repr)
             memoryview: lambda o: f"memoryview({repr(o.obj)})",
+            complex: lambda o: f"complex({repr(o.real)}, {repr(o.imag)})",
             FunctionType: callable_identifier,
             BuiltinFunctionType: callable_identifier,
             MethodDescriptorType: method_identifier,
