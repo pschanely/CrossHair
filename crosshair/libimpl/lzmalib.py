@@ -6,6 +6,7 @@ def make_registrations():
         import lzma
     except ImportError:  # e.g. pyodide, where lzma is a separately loaded package
         return
-    # The compressor/decompressor objects reject symbolic integer options.
-    for fn in (lzma.compress, lzma.decompress):
-        register_patch(fn, with_realized_args(fn))
+    for cls in (lzma.LZMACompressor, lzma.LZMADecompressor):
+        register_patch(cls, with_realized_args(cls, deep=True))
+    for method in (lzma.LZMACompressor.compress, lzma.LZMADecompressor.decompress):
+        register_patch(method, with_realized_args(method))
