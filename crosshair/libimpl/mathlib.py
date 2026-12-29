@@ -1,7 +1,7 @@
 import math
+import operator
 import sys
-from numbers import Real
-from typing import Callable
+from typing import Any, Callable
 
 from crosshair import NoTracing, register_patch, smt
 from crosshair.core import deep_realize, with_realized_args
@@ -11,31 +11,45 @@ from crosshair.libimpl.builtinslib import (
     SymbolicBool,
     SymbolicFloat,
     SymbolicIntable,
-    SymbolicValue,
     smt_xor,
 )
 from crosshair.tracers import ResumedTracing
 from crosshair.util import name_of_type
 
 
+def _as_float(x: Any) -> float:
+    """Convert to float as C functions do: strings and other non-numbers are errors."""
+    with NoTracing():
+        if isinstance(x, SymbolicFloat):
+            return x  # type: ignore
+        is_symbolic_int = isinstance(x, SymbolicIntable)
+        if not is_symbolic_int:
+            x = deep_realize(x)
+            typ = type(x)
+            if not (hasattr(typ, "__float__") or hasattr(typ, "__index__")):
+                raise TypeError(f"must be real number, not {name_of_type(typ)}")
+    return x.__float__() if is_symbolic_int else float(x)
+
+
+def _as_index(x: Any) -> int:
+    with NoTracing():
+        if isinstance(x, SymbolicIntable):
+            return x  # type: ignore
+    return operator.index(x)
+
+
 def _is_positive(x):
-    if isinstance(x, SymbolicValue):
-        if isinstance(x, PreciseIeeeSymbolicFloat):
-            return SymbolicBool(smt.not_(smt.fp_is_negative(x.var)))
-        elif isinstance(x, RealBasedSymbolicFloat):
-            return SymbolicBool(smt.ge(x.var, smt.real_val(0)))
-        else:
-            with ResumedTracing():
-                return x >= 0
+    if isinstance(x, PreciseIeeeSymbolicFloat):
+        return SymbolicBool(smt.not_(smt.fp_is_negative(x.var)))
+    elif isinstance(x, RealBasedSymbolicFloat):
+        return SymbolicBool(smt.ge(x.var, smt.real_val(0)))
     else:
         return math.copysign(1, x) == 1
 
 
 def _copysign(x, y):
-    if not isinstance(x, Real):
-        raise TypeError(f"must be real number, not {name_of_type(type(x))}")
-    if not isinstance(y, Real):
-        raise TypeError(f"must be real number, not {name_of_type(type(y))}")
+    x = _as_float(x)
+    y = _as_float(y)
     with NoTracing():
         x_is_positive = _is_positive(x)
         y_is_positive = _is_positive(y)
@@ -65,16 +79,21 @@ def _dunder_dispatching_patch(fn: Callable, dunder: str) -> Callable:
 
     def patch(x):
         with NoTracing():
-            if not isinstance(x, (SymbolicIntable, SymbolicFloat)):
-                return fn(deep_realize(x))
-        return getattr(x, dunder)()
+            is_symbolic = isinstance(x, (SymbolicIntable, SymbolicFloat))
+            if not is_symbolic:
+                x = deep_realize(x)
+        return getattr(x, dunder)() if is_symbolic else fn(x)
 
     return patch
 
 
-def _gcd(a=0, b=0):
-    while b:
-        a, b = b, a % b
+def _gcd(*integers: Any) -> int:
+    if not integers:
+        return 0
+    a, *others = map(_as_index, integers)
+    for b in others:
+        while b:
+            a, b = b, a % b
     return abs(a)
 
 
@@ -86,8 +105,8 @@ def _isfinite(x):
             return SymbolicBool(
                 smt.not_(smt.or_(smt.fp_is_nan(x.var), smt.fp_is_infinite(x.var)))
             )
-        else:
-            return math.isfinite(x)
+        x = deep_realize(x)
+    return math.isfinite(x)
 
 
 def _isnan(x):
@@ -96,8 +115,8 @@ def _isnan(x):
             return False
         elif isinstance(x, PreciseIeeeSymbolicFloat):
             return SymbolicBool(smt.fp_is_nan(x.var))
-        else:
-            return math.isnan(x)
+        x = deep_realize(x)
+    return math.isnan(x)
 
 
 def _isinf(x):
@@ -106,8 +125,8 @@ def _isinf(x):
             return False
         elif isinstance(x, PreciseIeeeSymbolicFloat):
             return SymbolicBool(smt.fp_is_infinite(x.var))
-        else:
-            return math.isinf(x)
+        x = deep_realize(x)
+    return math.isinf(x)
 
 
 _FUNCTIONS_WITH_REALIZATION = [
