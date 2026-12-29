@@ -432,3 +432,31 @@ def test_frozenset___or__(space):
         s1 = frozenset([x])
         s2 = frozenset([y])
         assert len(s1 | s2) == 2
+
+
+def test_set_nan_membership_uses_identity(space):
+    nan = float("nan")
+    other_nan = float("nan")
+    sym_nan = proxy_for_type(float, "sym_nan")
+    with ResumedTracing():
+        s_added = set()
+        s_added.add(nan)
+        assert nan in s_added
+        assert other_nan not in s_added
+        s_added.remove(nan)
+        assert nan not in s_added
+
+        s_from_iter = set([nan])
+        assert nan in s_from_iter
+        assert other_nan not in s_from_iter
+        assert s_from_iter == {nan}
+        assert s_from_iter != {other_nan}
+
+        fs = frozenset([nan])
+        assert nan in fs
+        assert other_nan not in fs
+
+        s_sym = set()
+        s_sym.add(sym_nan)
+        assert realize(sym_nan in s_sym) is True
+        assert realize(other_nan in s_sym) is False
