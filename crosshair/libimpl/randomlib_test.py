@@ -3,6 +3,7 @@ import math
 import operator
 import random
 import sys
+import warnings
 
 import pytest
 
@@ -332,22 +333,13 @@ def test_getrandbits_accepts_index_objects(use_proxy):
     check_states(f, CONFIRMED)
 
 
-def test_operator_index_is_native_outside_random():
-    class Index:
-        def __init__(self, value):
-            self.value = value
-
-        def __index__(self):
-            return operator.index(self.value)
-
-    def f(i: int):
-        """
-        pre: 0 <= i < 3
-        post: _ == i
-        """
-        return [0, 1, 2][Index(i)]
-
-    check_states(f, CONFIRMED)
+def test_operator_index_realizes_symbolics(space):
+    i = proxy_for_type(int, "i")
+    with ResumedTracing():
+        space.add(0 <= i)
+        space.add(i < 3)
+        indexed = operator.index(i)
+    assert type(indexed) is int
 
 
 @pytest.mark.skipif(sys.version_info >= (3, 11), reason="choice checks for emptiness")
@@ -378,3 +370,121 @@ def test_randrange_replay_after_invalid_bit_count(count, exception):
     patch = message.message.split(" with ", 1)[1].split(" (which returns ", 1)[0]
     with eval(patch, {"crosshair": crosshair, "random": random}):
         assert f() == 0
+
+
+def test_randrange_keeps_symbolic_arguments(space):
+    rng = proxy_for_type(random.Random, "rng")
+    start = proxy_for_type(int, "start")
+    step = proxy_for_type(int, "step")
+    with ResumedTracing():
+        space.add(0 <= start)
+        space.add(start < 3)
+        space.add(1 < step)
+        space.add(step < 4)
+        result = rng.randrange(start, start + 6, step)
+        for expected in range(7):
+            assert space.is_possible(result == expected)
+        assert not space.is_possible(result < 0)
+        assert not space.is_possible(result > 6)
+        assert space.is_possible(start == 0)
+        assert space.is_possible(start == 2)
+        assert space.is_possible(step == 2)
+        assert space.is_possible(step == 3)
+
+
+def test_randint_keeps_symbolic_arguments(space):
+    rng = proxy_for_type(random.Random, "rng")
+    a = proxy_for_type(int, "a")
+    with ResumedTracing():
+        result = rng.randint(a, a + 3)
+        assert space.is_possible(result == a)
+        assert space.is_possible(result == a + 3)
+        assert not space.is_possible(result < a)
+        assert not space.is_possible(result > a + 3)
+        assert space.is_possible(a == 0)
+        assert space.is_possible(a == 100)
+
+
+def test_randint_symbolic_bounds():
+    def f(a: int, b: int):
+        """
+        pre: a <= b
+        post: a <= _ <= b
+        """
+        return random.randint(a, b)
+
+    check_states(f, CONFIRMED)
+
+
+def test_randrange_symbolic_default_step(space):
+    rng = proxy_for_type(random.Random, "rng")
+    step = proxy_for_type(int, "step")
+    with ResumedTracing():
+        space.add(step == 1)
+        result = rng.randrange(5, step=step)
+        assert space.is_possible(result == 0)
+        assert space.is_possible(result == 4)
+
+
+def test_randrange_symbolic_step_without_stop(space):
+    rng = proxy_for_type(random.Random, "rng")
+    step = proxy_for_type(int, "step")
+    with ResumedTracing():
+        space.add(step == 2)
+        with pytest.raises(TypeError, match="Missing a non-None stop argument"):
+            rng.randrange(5, step=step)
+
+
+def _outcome(fn, args):
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        try:
+            fn(*args)
+            error = None
+        except Exception as exc:
+            error = (type(exc), str(exc))
+    return error, [(w.category, str(w.message), w.filename) for w in caught]
+
+
+@pytest.mark.parametrize("symbolic", [False, True], ids=["concrete", "symbolic"])
+@pytest.mark.parametrize(
+    "method, args",
+    [
+        ("randrange", (0,)),
+        ("randrange", (-3,)),
+        ("randrange", (1.5,)),
+        ("randrange", (2.0,)),
+        ("randrange", (5, None, 2)),
+        ("randrange", (5, None, True)),
+        ("randrange", (5, 5)),
+        ("randrange", (5, 3)),
+        ("randrange", (0, 2.5)),
+        ("randrange", (0, 2.0)),
+        ("randrange", (0, 10, 0)),
+        ("randrange", (0, 10, -1)),
+        ("randrange", (10, 0, 2)),
+        ("randrange", (0, 3, 1.5)),
+        ("randrange", (0, 3, 2.0)),
+        ("randrange", (_FloatIndex(),)),
+        ("randrange", ("5",)),
+        ("randint", (5, 3)),
+        ("randint", (1.5, 3)),
+        ("randint", (1, 3.5)),
+    ],
+)
+def test_random_argument_errors_match_cpython(space, symbolic, method, args):
+    expected = _outcome(getattr(random.Random(), method), args)
+    rng = proxy_for_type(random.Random, "rng")
+    if symbolic:
+        symbolic_args = []
+        for idx, arg in enumerate(args):
+            if type(arg) is int:
+                symbolic_arg = proxy_for_type(int, f"arg{idx}")
+                with ResumedTracing():
+                    space.add(symbolic_arg == arg)
+                arg = symbolic_arg
+            symbolic_args.append(arg)
+        args = tuple(symbolic_args)
+    with ResumedTracing():
+        actual = _outcome(getattr(rng, method), args)
+    assert actual == expected

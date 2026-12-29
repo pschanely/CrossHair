@@ -1,8 +1,8 @@
-import operator
 import random
+import warnings
 from functools import partial
 from inspect import Parameter, Signature
-from sys import _getframe, version_info
+from sys import version_info
 from typing import Any, Callable, Dict, List, Optional, SupportsIndex, Tuple, Union
 
 from crosshair import (
@@ -14,17 +14,9 @@ from crosshair import (
     smt,
 )
 from crosshair.libimpl.builtinslib import ModelingDirector, SymbolicInt
+from crosshair.libimpl.builtinslib.sequences import as_index
 from crosshair.register_contract import register_contract
 from crosshair.util import CrosshairUnsupported
-
-
-def _index(value: SupportsIndex, /) -> int:
-    """Behave like operator.index, but keep symbolics when called by random."""
-    with NoTracing():
-        if isinstance(value, SymbolicInt):
-            if _getframe(1).f_globals is random.__dict__:
-                return value  # type: ignore
-    return operator.index(value)
 
 
 def _randbelow_post(__return__: int, n: int) -> bool:
@@ -34,12 +26,89 @@ def _randbelow_post(__return__: int, n: int) -> bool:
 
 
 def _bit_count(k: SupportsIndex) -> int:
-    with NoTracing():
-        is_symbolic = isinstance(k, SymbolicInt)
-    count: int = k if is_symbolic else operator.index(k)  # type: ignore
+    count = as_index(k)
     if count < 0:
         raise ValueError("number of bits must be non-negative")
     return count
+
+
+_ONE = 1
+
+
+def _is_default_step(step: object) -> bool:
+    with NoTracing():
+        if not isinstance(step, SymbolicInt):
+            return step is _ONE
+    return step == 1
+
+
+def _randrange_index(value: object, argument_name: str) -> int:
+    if version_info >= (3, 12):
+        return as_index(value)
+    try:
+        return as_index(value)
+    except TypeError:
+        integer = int(value)  # type: ignore
+        if integer != value:
+            warnings.warn(
+                "randrange() will raise TypeError in the future",
+                DeprecationWarning,
+                3,
+            )
+            raise ValueError(f"non-integer {argument_name} for randrange()")
+        warnings.warn(
+            "non-integer arguments to randrange() have been deprecated since Python"
+            " 3.10 and will be removed in a subsequent version",
+            DeprecationWarning,
+            3,
+        )
+        return integer
+
+
+def _randrange(
+    self: random.Random, start: int, stop: Optional[int] = None, step: int = _ONE
+) -> int:
+    """Implement ``random.Random.randrange`` without realizing its arguments."""
+    istart = _randrange_index(start, "arg 1")
+    if stop is None:
+        if not _is_default_step(step):
+            raise TypeError("Missing a non-None stop argument")
+        if istart > 0:
+            return self._randbelow(istart)  # type: ignore[attr-defined]
+        raise ValueError("empty range for randrange()")
+
+    istop = _randrange_index(stop, "stop")
+    width = istop - istart
+    istep = _randrange_index(step, "step")
+    if istep == 1:
+        if width > 0:
+            return istart + self._randbelow(width)  # type: ignore[attr-defined]
+        if version_info < (3, 12):
+            raise ValueError(
+                "empty range for randrange() (%d, %d, %d)" % (istart, istop, width)
+            )
+        raise ValueError(f"empty range in randrange({start}, {stop})")
+
+    if istep > 0:
+        n = (width + istep - 1) // istep
+    elif istep < 0:
+        n = (width + istep + 1) // istep
+    else:
+        raise ValueError("zero step for randrange()")
+    if n <= 0:
+        if version_info < (3, 12):
+            raise ValueError("empty range for randrange()")
+        raise ValueError(f"empty range in randrange({start}, {stop}, {step})")
+    return istart + istep * self._randbelow(n)  # type: ignore[attr-defined]
+
+
+def _randint(self: random.Random, a: int, b: int) -> int:
+    """Implement ``random.Random.randint`` without realizing its arguments."""
+    a = as_index(a)
+    b = as_index(b)
+    if b < a:
+        raise ValueError(f"empty range in randint({a}, {b})")
+    return a + self._randbelow(b - a + 1)  # type: ignore[attr-defined]
 
 
 class ExplicitRandom(random.Random):
@@ -134,7 +203,9 @@ def genfloat(factory: SymbolicFactory) -> float:
 
 
 def make_registrations() -> None:
-    register_patch(operator.index, _index)
+    register_patch(random.Random.randrange, _randrange)
+    if version_info >= (3, 14):
+        register_patch(random.Random.randint, _randint)
     register_type(
         random.Random,
         lambda p: ExplicitRandom([], 0, partial(genint, p), partial(genfloat, p)),
