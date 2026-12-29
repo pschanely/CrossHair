@@ -777,6 +777,32 @@ def make_registrations() -> None:
     register_patch(set.copy, with_checked_self(set, "copy"))
     register_patch(frozenset.copy, with_checked_self(frozenset, "copy"))
     register_patch(set.pop, with_checked_self(set, "pop"))
+    shared_method_names = (
+        "difference",
+        "intersection",
+        "issubset",
+        "issuperset",
+        "symmetric_difference",
+        "union",
+    )
+    set_method_names = (
+        "add",
+        "clear",
+        "difference_update",
+        "discard",
+        "intersection_update",
+        "remove",
+        "symmetric_difference_update",
+        "update",
+    )
+    for method_name in shared_method_names:
+        register_patch(
+            getattr(frozenset, method_name),
+            with_checked_self(frozenset, method_name),
+        )
+        register_patch(getattr(set, method_name), with_checked_self(set, method_name))
+    for method_name in set_method_names:
+        register_patch(getattr(set, method_name), with_checked_self(set, method_name))
     set_like_type: Any
     for set_like_type in (set, frozenset, type({}.keys()), type({}.items())):
         register_patch(
