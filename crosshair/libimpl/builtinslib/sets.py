@@ -178,7 +178,7 @@ class SingletonSet(FrozenSetBase):
         self._item = item
 
     def __contains__(self, x):
-        return x == self._item
+        return x is self._item or x == self._item
 
     def __iter__(self):
         yield self._item
@@ -224,7 +224,7 @@ class LinearSet(FrozenSetBase):
         if not is_hashable(x):
             raise TypeError
         for item in self._items:
-            if x == item:
+            if x is item or x == item:
                 return True
         return False
 
@@ -576,7 +576,7 @@ class SymbolicFrozenSet(SymbolicDictOrSet, FrozenSetBase):
             # don't want to hash our symbolic item, which would materialize it.
             found = False
             for oitem in other:
-                if item == oitem:
+                if item is oitem or item == oitem:
                     found = True
                     break
             if not found:
@@ -607,7 +607,7 @@ class SymbolicFrozenSet(SymbolicDictOrSet, FrozenSetBase):
                 return SymbolicBool(present)
         # Fall back to standard equality and iteration
         for self_item in self:
-            if self_item == key:
+            if self_item is key or self_item == key:
                 return True
         return False
 
