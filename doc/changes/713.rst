@@ -1,0 +1,7 @@
+* ``socket.inet_aton()``, ``inet_pton()``, and ``if_nametoindex()`` now accept
+  symbolic strings. ``inet_ntoa()`` and ``inet_ntop()`` now accept symbolic bytes
+  before Python 3.12.
+  (`see #713 <https://github.com/pschanely/CrossHair/issues/713>`__)
+* Contracts that depend on the result of ``socket.if_indextoname()`` or
+  ``if_nametoindex()`` are no longer confirmed, because the result varies between
+  machines.
