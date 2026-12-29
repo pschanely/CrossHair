@@ -959,6 +959,14 @@ def test_int___rshift___by_huge_count(space, negative):
         assert x >> n == expected
 
 
+def test_int___rshift___by_huge_count_keeps_value_symbolic(space):
+    x = proxy_for_type(int, "x")
+    with ResumedTracing():
+        x >> 2**40
+        assert space.is_possible(x == 3)
+        assert space.is_possible(x == -3)
+
+
 def test_int___rshift___of_wide_int(space):
     x = proxy_for_type(int, "x")
     with ResumedTracing():

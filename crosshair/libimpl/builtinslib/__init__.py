@@ -1062,6 +1062,11 @@ def setup_binops():
             raise ValueError("negative shift count")
         b = realize(b)  # Symbolic exponents defeat the solver
         if b > MAX_REALIZED_INT_BITS:  # type: ignore
+            with NoTracing():
+                a_is_symbolic = not isinstance(a, int)
+            if op == ops.rshift and a_is_symbolic:
+                # Any realizable value of `a` is narrower than the shift count:
+                return -(a < 0)
             return op(realize(a), b)
         if op == ops.lshift:
             return a * (2**b)
