@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from reprlib import recursive_repr
 from types import MappingProxyType
 from typing import (
+    TYPE_CHECKING,
     Any,
     List,
     MutableMapping,
@@ -57,7 +58,8 @@ from crosshair.util import (
 class DictViewBase(EmulatesTypeAttributes):
     """Shared behavior for views over a mapping that emulate the native dict views."""
 
-    _mapping: Mapping
+    if TYPE_CHECKING:
+        _mapping: Mapping
 
     @abstractmethod
     def _native_view(self, native_dict: dict) -> Any:
@@ -203,7 +205,8 @@ class SimpleDict(MapBase):
     [2, 3]
     """
 
-    contents_: MutableSequence
+    if TYPE_CHECKING:
+        contents_: MutableSequence
 
     def __init__(self, contents: MutableSequence):
         """

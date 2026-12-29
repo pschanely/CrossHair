@@ -141,6 +141,10 @@ class SymbolicType(AtomicSymbolicValue, SymbolicValue, Untracable):
     def __doc__(self) -> Optional[str]:  # type: ignore
         return self._realized().__doc__
 
+    @property  # type: ignore
+    def __annotations__(self):  # type: ignore
+        return self._realized().__annotations__
+
     def __dir__(self) -> List[str]:
         return dir(self._realized())
 
