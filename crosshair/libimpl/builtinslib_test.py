@@ -891,6 +891,33 @@ def test_float_from_three_digit_str():
         assert not space.is_possible(asfloat == 500.5)
 
 
+@pytest.mark.parametrize("literal", ["6.81", "0.12345678901234567", "-0.0", "5."])
+def test_ieee_float_from_str(space, literal):
+    space.extra(ModelingDirector).global_representations[float] = (
+        PreciseIeeeSymbolicFloat
+    )
+    s = proxy_for_type(str, "s")
+    with ResumedTracing():
+        space.add(s == literal)
+        ret = realize(float(s))
+    assert repr(ret) == repr(float(literal))
+
+
+@pytest.mark.parametrize(
+    "float_type", [RealBasedSymbolicFloat, PreciseIeeeSymbolicFloat]
+)
+def test_float_from_decimal_str_stays_symbolic(space, float_type):
+    space.extra(ModelingDirector).global_representations[float] = float_type
+    digit = proxy_for_type(int, "digit")
+    s = LazyIntSymbolicStr([ord("6"), ord("."), ord("8"), digit])
+    with ResumedTracing():
+        space.add(digit >= ord("0"))
+        space.add(digit <= ord("9"))
+        ret = float(s)
+        assert space.is_possible(ret == 6.81)
+        assert space.is_possible(ret != 6.81)
+
+
 def test_compile_realizes_symbolic_source():
     # compile() (hence ast.parse) rejected a symbolic source with a TypeError
     # instead of realizing it.
@@ -1178,6 +1205,24 @@ def test_bool_rounding_returns_int(space, fn):
         result = fn(b)
         assert type(result) is int
     assert realize(result) == 1
+
+
+@pytest.mark.parametrize(
+    "fn",
+    [
+        operator.pos,
+        operator.attrgetter("real"),
+        operator.attrgetter("numerator"),
+        operator.methodcaller("conjugate"),
+    ],
+)
+def test_bool_identity_operations_return_int(space, fn):
+    b = SymbolicBool("b")
+    with ResumedTracing():
+        result = fn(b)
+        assert type(result) is int
+        assert space.is_possible(result == 1)
+        assert space.is_possible(result == 0)
 
 
 @pytest.mark.parametrize(
