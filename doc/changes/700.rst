@@ -1,0 +1,4 @@
+* Constructed symbolic ``fractions.Fraction`` values using a Bézout
+  coprimality constraint instead of calling ``Fraction(n, d)``, avoiding
+  path explosion through ``math.gcd``'s Euclidean loop.
+  (`see #700 <https://github.com/pschanely/CrossHair/issues/700>`__)
