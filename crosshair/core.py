@@ -2231,6 +2231,13 @@ def hashes_like_tuple(value: object) -> bool:
     return isinstance(value, tuple) and type(value).__hash__ is tuple.__hash__
 
 
+class HashProbing:
+    """While ``depth`` is positive, ``hash()`` may return symbolic integers."""
+
+    def __init__(self, solver):
+        self.depth = 0
+
+
 def check_hashable(value: object) -> None:
     """Raise the TypeError that ``hash(value)`` would, without realizing symbolics."""
     with NoTracing():
@@ -2243,7 +2250,16 @@ def check_hashable(value: object) -> None:
                 for item in tuple.__iter__(value):  # type: ignore
                     check_hashable(item)
             return
-    hash(value)
+        space = optional_context_statespace()
+        if space is None:
+            hash(value)
+            return
+        probing = space.extra(HashProbing)
+        probing.depth += 1
+    try:
+        hash(value)
+    finally:
+        probing.depth -= 1
 
 
 def find_best_sig(

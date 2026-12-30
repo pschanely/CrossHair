@@ -761,7 +761,6 @@ class StateSpace:
 
     _search_position: NodeLike
     _deferred_assumptions: List[Tuple[str, Callable[[], bool]]]
-    branch_listeners: List[Callable[[smt.ExprRef, bool], None]]
     _extras: Dict[Type, object]
 
     def __init__(
@@ -799,7 +798,6 @@ class StateSpace:
         self._random = search_root._random
         _, _, self._search_position = search_root.choose(self)
         self._deferred_assumptions = []
-        self.branch_listeners = []
         assert search_root.iteration is not None
         search_root.iteration += 1
         search_root.pathing_oracle.pre_path_hook(self)
@@ -1046,8 +1044,6 @@ class StateSpace:
         known_result = self._exprs_known.get(expr)
         if isinstance(known_result, bool):
             return known_result
-        for listener in self.branch_listeners:
-            listener(expr, False)
         # NOTE: format_stack() is more human readable, but it pulls source file contents,
         # so it is (1) slow, and (2) unstable when source code changes while we are checking.
         stacktail = self.gen_stack_descriptions()
@@ -1190,8 +1186,6 @@ class StateSpace:
 
     def find_model_value(self, expr: smt.ExprRef, choice_conformity=1.0) -> Any:
         with NoTracing():
-            for listener in self.branch_listeners:
-                listener(expr, True)
             while True:
                 self.check_timeout()
                 pos_model = neg_model = None
