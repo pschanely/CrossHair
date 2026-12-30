@@ -114,6 +114,13 @@ def test_symbolic_containers_check_inside_tuples(space):
             symbolic_dict[(1, [])]
 
 
+@pytest.mark.parametrize("key", ([], (1, []), Wrapper(NamedPoint(1, []))))
+def test_dict_from_pairs_rejects_unhashable_keys(space, key):
+    with ResumedTracing():
+        with pytest.raises(TypeError, match="unhashable type"):
+            dict([(key, 2)])
+
+
 def test_set_add_keeps_fields_symbolic():
     def f(s: Set[Point], x: int, name: str) -> int:
         """post: _ != 1"""

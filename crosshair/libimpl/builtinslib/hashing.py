@@ -2,12 +2,7 @@ import sys
 from typing import Callable, Dict, List, Tuple
 
 from crosshair import smt
-from crosshair.core import (
-    HashProbing,
-    deep_realize,
-    hashes_like_tuple,
-    realize,
-)
+from crosshair.core import deep_realize, hashes_like_tuple, realize
 from crosshair.libimpl.builtinslib import (
     SymbolicBool,
     SymbolicFloat,
@@ -18,7 +13,7 @@ from crosshair.libimpl.builtinslib.byteslike import SymbolicBytes
 from crosshair.libimpl.builtinslib.strings import AnySymbolicStr
 from crosshair.statespace import context_statespace
 from crosshair.tracers import NoTracing, ResumedTracing
-from crosshair.util import ATOMIC_IMMUTABLE_TYPES, is_hashable
+from crosshair.util import ATOMIC_IMMUTABLE_TYPES
 
 _HASH_MIN = -(2 ** (sys.hash_info.width - 1))
 _HASH_MAX = 2 ** (sys.hash_info.width - 1) - 1
@@ -92,6 +87,13 @@ def _deferred_hash(obj: object, compute_real_hash: Callable[[], int]) -> Symboli
 
 
 def probing_hash(obj: object) -> int:
+    """
+    Compute ``hash(obj)`` without realizing symbolics.
+
+    Symbolic strings, bytes, and floats (and tuples containing them) get fresh
+    symbolic hashes, which are checked against the realized values when the path
+    ends.
+    """
     with NoTracing():
         obj_type = type(obj)
         if obj_type in ATOMIC_IMMUTABLE_TYPES:

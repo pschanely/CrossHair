@@ -49,7 +49,6 @@ from crosshair.util import (
     CrossHairInternal,
     EmulatesTypeAttributes,
     IgnoreAttempt,
-    is_hashable,
     is_iterable,
     type_arg_of,
 )
@@ -628,8 +627,7 @@ def _dict(arg=_MISSING, **kwargs) -> ShellMutableMap:
             if len(pair) != 2:
                 raise ValueError
             key, val = pair
-            if not is_hashable(key):
-                raise ValueError
+            check_hashable(key)
             all_items.append(pair)
             key_compares.extend(key == k for k in keys)
             keys.append(key)

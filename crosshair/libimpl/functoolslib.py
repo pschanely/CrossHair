@@ -3,8 +3,6 @@ import sys
 from functools import _lru_cache_wrapper, partial, reduce
 
 from crosshair.core import check_hashable, register_patch
-from crosshair.tracers import NoTracing
-from crosshair.util import is_hashable
 
 _PLACEHOLDER = getattr(functools, "Placeholder", object())
 
