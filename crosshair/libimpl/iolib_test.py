@@ -6,7 +6,7 @@ import pytest
 from crosshair.core import deep_realize, proxy_for_type
 from crosshair.core_and_libs import standalone_statespace
 from crosshair.libimpl.iolib import BackedStringIO
-from crosshair.statespace import POST_FAIL
+from crosshair.statespace import EXEC_ERR, POST_FAIL
 from crosshair.test_util import check_states
 from crosshair.tracers import ResumedTracing
 
@@ -43,13 +43,71 @@ def test_StringIO_read_sizes(method, nl) -> None:
     assert symbolic_output == concrete_output
 
 
-@pytest.mark.parametrize("method", ["read", "readline"])
-def test_StringIO_read_rejects_non_integer_sizes(method) -> None:
+class _One:
+    def __index__(self):
+        return 1
+
+
+@pytest.mark.parametrize("closed", [False, True])
+@pytest.mark.parametrize(
+    "method,args",
+    [
+        ("read", (1.5,)),
+        ("read", (_One(),)),
+        ("readline", (1.5,)),
+        ("readline", (_One(),)),
+        ("write", (None,)),
+        ("write", (b"",)),
+        ("write", (b"x",)),
+        ("write", ("",)),
+        ("seek", (1.5,)),
+        ("seek", (None,)),
+        ("seek", (-1,)),
+        ("seek", (_One(),)),
+        ("seek", (0, 1.0)),
+        ("seek", (0, 3)),
+        ("truncate", (-1,)),
+        ("truncate", (0,)),
+        ("truncate", (100,)),
+        ("truncate", (_One(),)),
+        ("getvalue", ()),
+        ("__getattribute__", ("newlines",)),
+        ("__getattribute__", ("line_buffering",)),
+    ],
+)
+def test_StringIO_argument_and_closed_checks(method, args, closed) -> None:
+    def outcome(stream):
+        stream.seek(2)
+        if closed:
+            stream.close()
+        try:
+            result = getattr(stream, method)(*args)
+        except (TypeError, ValueError) as exc:
+            result = type(exc)
+        return (result, None if closed else (stream.tell(), stream.getvalue()))
+
+    expected = outcome(StringIO("abc"))
     with standalone_statespace:
-        stream = BackedStringIO("a")
+        actual = deep_realize(outcome(BackedStringIO("abc")))
+    assert actual == expected
+
+
+def test_StringIO_truncate_rejects_non_integer_sizes() -> None:
+    with standalone_statespace:
+        stream = BackedStringIO("abc")
         with pytest.raises(TypeError):
-            getattr(stream, method)(1.5)
-        assert stream.tell() == 0
+            stream.truncate(1.5)
+        assert stream.getvalue() == "abc"
+
+
+def test_StringIO_getvalue_after_close():
+    def f(text: str) -> str:
+        """post: True"""
+        with StringIO() as stream:
+            stream.write(text)
+        return stream.getvalue()
+
+    check_states(f, EXEC_ERR)
 
 
 @pytest.mark.parametrize(
