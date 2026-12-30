@@ -51,7 +51,7 @@ from crosshair.core import (
     proxy_for_type,
     suspected_proxy_intolerance_exception,
 )
-from crosshair.gc_isolation import GcIsolation
+from crosshair.gc_isolation import GcIsolation, collect_garbage
 from crosshair.libimpl.builtinslib import (
     ModelingDirector,
     PreciseIeeeSymbolicFloat,
@@ -745,7 +745,7 @@ def run_symbolic_pinned(
         for _itr in range(1, max_pin_iters + 1):
             space = StateSpace(process_time() + pin_timeout, search_root=search_root)
             try:
-                with Patched(), GcIsolation() as gc_isolation, StateSpaceContext(space):
+                with Patched(), GcIsolation(), StateSpaceContext(space):
                     if float_model.symbolic_type is not None:
                         director = space.extra(ModelingDirector)
                         director.global_representations[float] = (
@@ -762,7 +762,7 @@ def run_symbolic_pinned(
                         res = summarize_execution(
                             applier, [proxies[n] for n in arg_names]
                         )
-                        gc_isolation.collect_new_garbage()
+                        collect_garbage()
                 # A proxy-intolerance TypeError (a C fn / coercion refusing the
                 # symbolic value) is caught INSIDE summarize_execution and recorded
                 # as res.exc.  The real analysis loop reclassifies it as

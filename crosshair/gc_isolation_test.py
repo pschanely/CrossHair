@@ -3,6 +3,7 @@ import sys
 
 import pytest
 
+from crosshair import gc_isolation
 from crosshair.gc_isolation import GcIsolation
 from crosshair.statespace import CANNOT_CONFIRM, CONFIRMED, optional_context_statespace
 from crosshair.test_util import check_states
@@ -182,3 +183,46 @@ def test_nested_isolation_restores_callbacks(registered_callback):
     assert not is_wrapped()
     assert gc.callbacks.count(callback) == 1
     assert gc.isenabled() == was_enabled
+
+
+def test_nested_isolation_unfreezes_once():
+    assert gc.get_freeze_count() == 0
+    with GcIsolation():
+        frozen = gc.get_freeze_count()
+        assert frozen > 0
+        with GcIsolation():
+            pass
+        assert gc.get_freeze_count() >= frozen
+    assert gc.get_freeze_count() == 0
+
+
+def test_isolation_keeps_existing_freeze():
+    gc.freeze()
+    try:
+        frozen = gc.get_freeze_count()
+        with GcIsolation():
+            pass
+        assert gc.get_freeze_count() >= frozen
+    finally:
+        gc.unfreeze()
+
+
+def test_objects_from_before_isolation_are_not_collected_inside():
+    finalized = []
+    cycle = Cycle(lambda: finalized.append(True))
+    with GcIsolation():
+        del cycle
+        gc.collect()
+        assert finalized == []
+    gc.collect()
+    assert finalized == [True]
+
+
+def test_isolation_periodically_collects_old_garbage(monkeypatch):
+    finalized = []
+    cycle = Cycle(lambda: finalized.append(True))
+    gc.collect()
+    del cycle
+    monkeypatch.setattr(gc_isolation, "_FULL_COLLECTION_INTERVAL", 1)
+    with GcIsolation():
+        assert finalized == [True]

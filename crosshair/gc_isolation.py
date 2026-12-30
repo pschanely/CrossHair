@@ -26,30 +26,51 @@ class _UntracedGcCallback:
         return hash(self.callback)
 
 
+_FULL_COLLECTION_INTERVAL = 50
+_entries_since_full_collection = 0
+
+
 class GcIsolation:
     """
     Confine garbage collection inside the block to explicit collections.
 
-    On entry, collects all garbage, disables automatic collection, and wraps
-    each existing ``gc.callbacks`` entry so that it runs with tracing off.
-    Explicit collections still run, and so do callbacks registered inside the
-    block, with whatever tracing status the collection has.
+    On entry, disables automatic collection and wraps each existing
+    ``gc.callbacks`` entry so that it runs with tracing off. Explicit
+    collections still run, and so do callbacks registered inside the block,
+    with whatever tracing status the collection has.
 
-    On exit, restores the original callbacks (keeping ones registered inside
-    the block) and re-enables automatic collection if it was enabled on entry.
+    If no objects are frozen on entry, collects the youngest generation (or,
+    periodically, all of them) and then freezes every object, so that
+    collections inside the block only see objects created inside it. Otherwise,
+    collects all garbage instead.
+
+    On exit, unfreezes all objects if it froze them (including any frozen
+    inside the block), restores the original callbacks (keeping ones
+    registered inside the block), and re-enables automatic collection if it
+    was enabled on entry.
     """
 
     def __init__(self) -> None:
         self._was_enabled = False
+        self._froze = False
         self._wrappers: List[_UntracedGcCallback] = []
-        self._collections_on_entry = 0
 
     @assert_tracing(False)
     def __enter__(self) -> "GcIsolation":
-        gc.collect()
+        global _entries_since_full_collection
+        self._froze = gc.get_freeze_count() == 0
+        if self._froze:
+            _entries_since_full_collection += 1
+            if _entries_since_full_collection >= _FULL_COLLECTION_INTERVAL:
+                _entries_since_full_collection = 0
+                gc.collect()
+            else:
+                gc.collect(0)
+            gc.freeze()
+        else:
+            gc.collect()
         self._was_enabled = gc.isenabled()
         gc.disable()
-        self._collections_on_entry = _count_collections()
         callbacks = gc.callbacks
         for idx, callback in enumerate(callbacks):
             if not isinstance(callback, _UntracedGcCallback):
@@ -66,23 +87,10 @@ class GcIsolation:
             if id(callback) in wrapper_ids:
                 callbacks[idx] = callback.callback  # type: ignore
         self._wrappers.clear()
+        if self._froze:
+            gc.unfreeze()
         if self._was_enabled:
             gc.enable()
-
-    @assert_tracing(True)
-    def collect_new_garbage(self) -> None:
-        """
-        Collect garbage like ``collect_garbage``.
-
-        Covers at least every object allocated since entry.
-        """
-        with NoTracing():
-            collected_since_entry = _count_collections() != self._collections_on_entry
-        collect_garbage(2 if collected_since_entry else 0)
-
-
-def _count_collections() -> int:
-    return sum(stats["collections"] for stats in gc.get_stats())
 
 
 @assert_tracing(True)

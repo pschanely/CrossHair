@@ -81,7 +81,7 @@ from crosshair.fnutil import (
     get_top_level_classes_and_functions,
     resolve_signature,
 )
-from crosshair.gc_isolation import GcIsolation
+from crosshair.gc_isolation import GcIsolation, collect_garbage
 from crosshair.lazy_registration import (
     clear_lazy_registrations,
     register_lazy_module,
@@ -1705,13 +1705,11 @@ class Exploration(Generic[_T]):
         self.exhausted = False
         self.iterations = 0
 
-    def _attempt(
-        self, run: Callable[[], PathOutcome[_T]], gc_isolation: GcIsolation
-    ) -> PathOutcome[_T]:
+    def _attempt(self, run: Callable[[], PathOutcome[_T]]) -> PathOutcome[_T]:
         try:
             outcome = run()
             with ResumedTracing():
-                gc_isolation.collect_new_garbage()
+                collect_garbage()
             return outcome
         except IgnoreAttempt:
             return PathOutcome()
@@ -1729,15 +1727,13 @@ class Exploration(Generic[_T]):
         )
         with (
             condition_parser(self.options.analysis_kind),
-            GcIsolation() as gc_isolation,
+            GcIsolation(),
             COMPOSITE_TRACER,
             NoTracing(),
             StateSpaceContext(space),
             DeadlineCheck(space.check_timeout),
         ):
-            return self._attempt(
-                lambda: self.run_path(space, args), gc_isolation
-            ).candidate
+            return self._attempt(lambda: self.run_path(space, args)).candidate
 
     def __iter__(self) -> Iterator[_T]:
         options = self.options
@@ -1767,7 +1763,7 @@ class Exploration(Generic[_T]):
                     replay_args: Optional[BoundArguments] = None
                     with (
                         condition_parser(options.analysis_kind),
-                        GcIsolation() as gc_isolation,
+                        GcIsolation(),
                         COMPOSITE_TRACER,
                         NoTracing(),
                         StateSpaceContext(space),
@@ -1780,7 +1776,7 @@ class Exploration(Generic[_T]):
                             args = self.gen_args()
                             return self.run_path(space, args)
 
-                        outcome = self._attempt(run, gc_isolation)
+                        outcome = self._attempt(run)
                         if outcome.candidate is not None and space.is_approximate:
                             replay_args = deep_realize(args)
                         debug("Verification status:", outcome.status)
