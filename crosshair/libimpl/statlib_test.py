@@ -141,9 +141,11 @@ def test_non_int_and_int_subclass_match_cpython(space, arg):
 
 
 def test_symbolic_float_and_keyword_arg_rejected(space):
+    with NoTracing():
+        expected = _outcome(stat.S_ISDIR, 1.5)
+    assert expected[0] is TypeError
     sym_float = proxy_for_type(float, "sym_float")
     with ResumedTracing():
-        with pytest.raises(TypeError, match="an integer is required"):
-            stat.S_ISDIR(sym_float)
+        assert _outcome(stat.S_ISDIR, sym_float) == expected
         with pytest.raises(TypeError):
             stat.S_ISDIR(mode=0)
