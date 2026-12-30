@@ -39,9 +39,9 @@ needs_splitroot = pytest.mark.skipif(
     reason="os.path.splitroot and its drive parsing were added in 3.12",
 )
 
-needs_native_splitroot = pytest.mark.skipif(
-    sys.version_info < (3, 13),
-    reason="os.path.splitroot is a native function since 3.13",
+needs_native_splitroot_keyword = pytest.mark.skipif(
+    not (3, 13) <= sys.version_info < (3, 15),
+    reason="the native os.path.splitroot only takes a keyword on 3.13 and 3.14",
 )
 
 
@@ -116,7 +116,7 @@ class _PathLike:
         return self.path
 
 
-@needs_native_splitroot
+@needs_native_splitroot_keyword
 def test_splitroot_accepts_its_native_keyword(space):
     path = proxy_for_type(str, "path")
     with ResumedTracing():
