@@ -39,6 +39,7 @@ from crosshair.libimpl.builtinslib import (
     SymbolicIntable,
     SymbolicValue,
     _Missing,
+    combine_all,
     force_to_smt_sort,
     make_concrete_or_symbolic,
     origin_of,
@@ -245,7 +246,7 @@ def sequences_equal(a: Sequence, b: Sequence) -> bool:
             a, b = b, a
         compare_itemwise = not isinstance(a, CrossHairValue) and type(a) is not type(b)
     if compare_itemwise:
-        return a.__len__() == b.__len__() and all(map(ops.eq, a, b))
+        return a.__len__() == b.__len__() and combine_all(map(ops.eq, a, b))
     return a == b
 
 

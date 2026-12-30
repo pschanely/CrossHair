@@ -416,7 +416,7 @@ def _parse_isoformat_time(tstr):
             raise ValueError("Malformed time zone string")
 
         tz_comps = _parse_hh_mm_ss_ff(tzstr)
-        if all(x == 0 for x in tz_comps):
+        if all([x == 0 for x in tz_comps]):
             tzi = timezone.utc
         else:
             tzsign = -1 if tstr[tz_pos - 1] == "-" else 1

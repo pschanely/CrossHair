@@ -7,7 +7,13 @@ from typing import List, Mapping, Sequence, Type, TypeVar, Union
 
 from crosshair import smt
 from crosshair.core import realize
-from crosshair.libimpl.builtinslib import SymbolicBool, SymbolicInt, force_to_smt_sort
+from crosshair.libimpl.builtinslib import (
+    SymbolicBool,
+    SymbolicInt,
+    combine_all,
+    combine_any,
+    force_to_smt_sort,
+)
 from crosshair.tracers import NoTracing
 from crosshair.util import assert_tracing
 
@@ -60,8 +66,10 @@ def _matches_at(points, index: int, subpoints):
     sublen = len(subpoints)
     if sublen == 1:
         return points[index] == subpoints[0]
-    # all()/zip defers the character comparisons into one SMT query.
-    return all(a == b for a, b in zip(points[index : index + sublen], subpoints))
+    # combine_all() defers the character comparisons into one SMT query.
+    return combine_all(
+        a == b for a, b in zip(points[index : index + sublen], subpoints)
+    )
 
 
 class AbcString(collections.abc.Sequence, collections.abc.Hashable):
@@ -169,7 +177,7 @@ class AbcString(collections.abc.Sequence, collections.abc.Hashable):
 
     def endswith(self, suffix, start=None, end=None):
         if isinstance(suffix, tuple):
-            return any(self.endswith(s, start, end) for s in suffix)
+            return combine_any(self.endswith(s, start, end) for s in suffix)
         suffixpoints = self._ch_operand_points(suffix)
         slen = len(suffixpoints)
         matchable = self if start is None and end is None else self[start:end]
@@ -178,7 +186,7 @@ class AbcString(collections.abc.Sequence, collections.abc.Hashable):
         if slen > len(matchable):
             return False
         tail = matchable._ch_codepoints[-slen:]
-        return all(a == b for a, b in zip(tail, suffixpoints))
+        return combine_all(a == b for a, b in zip(tail, suffixpoints))
 
     def expandtabs(self, tabsize=8):
         if not isinstance(tabsize, Integral):
@@ -517,7 +525,7 @@ class AbcString(collections.abc.Sequence, collections.abc.Hashable):
 
     def startswith(self, prefix, start=None, end=None):
         if isinstance(prefix, tuple):
-            return any(self.startswith(p, start, end) for p in prefix)
+            return combine_any(self.startswith(p, start, end) for p in prefix)
         prefixpoints = self._ch_operand_points(prefix)
         if start is None and end is None:
             matchable = self
@@ -530,7 +538,7 @@ class AbcString(collections.abc.Sequence, collections.abc.Hashable):
         if plen > len(matchable):
             return False
         head = matchable._ch_codepoints[:plen]
-        return all(a == b for a, b in zip(head, prefixpoints))
+        return combine_all(a == b for a, b in zip(head, prefixpoints))
 
     def strip(self, chars=None):
         return self.data.strip(_real_string(chars))

@@ -110,6 +110,41 @@ def test_crosshair_types_for_python_type() -> None:
     assert crosshair_types_for_python_type(Color) == ()
 
 
+@pytest.mark.parametrize("fn,decider", [(all, False), (any, True)])
+def test_all_and_any_stop_at_deciding_item(space, fn, decider):
+    x = proxy_for_type(bool, "x")
+    with ResumedTracing():
+        space.add(x == decider)
+        items = iter([x, not decider, not decider])
+        assert fn(items) == decider
+        assert len(list(items)) == 2
+
+
+def test_all_guards_later_conditions():
+    def f(xs: List[int]) -> bool:
+        """post: True"""
+
+        def conditions():
+            yield len(xs) > 0
+            yield xs[0] > 0
+
+        return all(conditions())
+
+    check_states(f, CONFIRMED)
+
+
+@pytest.mark.parametrize("fn", [all, any])
+@pytest.mark.parametrize("container", [list, tuple])
+def test_all_and_any_do_not_fork_on_sequences(space, fn, container):
+    x = proxy_for_type(int, "x")
+    with ResumedTracing():
+        result = fn(container([x > 0, x > 10]))
+    assert isinstance(result, SymbolicBool)
+    assert space.is_possible(result)
+    with ResumedTracing():
+        assert space.is_possible(not result)
+
+
 def test_isinstance():
     with standalone_statespace:
         with NoTracing():
