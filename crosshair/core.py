@@ -150,6 +150,7 @@ _MISSING = object()
 _OPCODE_PATCHES: List[TracingModule] = []
 
 _PATCH_REGISTRATIONS: Dict[Callable, Callable] = {}
+_INCLUDE_REGISTERED_CONTRACTS = False
 
 _PATCH_LOCK = threading.RLock()
 _PATCHED_DEPTH = 0
@@ -170,6 +171,8 @@ class Patched:
                     for fn, patch in _PATCH_REGISTRATIONS.items()
                     if get_contract(fn) is None
                 )
+                if _INCLUDE_REGISTERED_CONTRACTS:
+                    _ACTIVE_PATCHES.update(_registered_contract_patches())
                 COMPOSITE_TRACER.patching_module.add(_ACTIVE_PATCHES)
                 _ACTIVE_OPCODE_MODULES.clear()
                 try:
@@ -1294,17 +1297,32 @@ def fn_returning(values: list) -> Callable:
 
 class patch_to_return:
     def __init__(self, return_values: Dict[Callable, list]):
-        self.patches = PatchingModule(
-            {fn: fn_returning(values) for (fn, values) in return_values.items()}
-        )
+        self.replacements = {
+            fn: fn_returning(values) for (fn, values) in return_values.items()
+        }
+        self.patches = PatchingModule(self.replacements)
+        self._originals: List[Tuple[Callable, Any, Any]] = []
 
     def __enter__(self):
+        # A generated test runs with no CrossHair tracer, so the patch has to
+        # replace the function itself. During analysis the tracer is already
+        # active and intercepts the call, so the module is left alone.
+        if not is_tracing():
+            for fn, replacement in self.replacements.items():
+                module = sys.modules.get(getattr(fn, "__module__", ""))
+                name = getattr(fn, "__name__", None)
+                if module is not None and name and getattr(module, name, None) is fn:
+                    self._originals.append((fn, module, name))
+                    setattr(module, name, replacement)
         COMPOSITE_TRACER.push_module(self.patches)
         return COMPOSITE_TRACER.__enter__()
 
     def __exit__(self, *a):
         ret = COMPOSITE_TRACER.__exit__(*a)
         COMPOSITE_TRACER.pop_config(self.patches)
+        for fn, module, name in reversed(self._originals):
+            setattr(module, name, fn)
+        self._originals.clear()
         return ret
 
 
@@ -1314,20 +1332,40 @@ class FunctionInterps:
     def __init__(self, *a):
         self._interpretations = defaultdict(list)
 
+    def realized_returns(self) -> Dict[Callable, List[object]]:
+        return {
+            fn: [deep_realize(value) for value in values]
+            for fn, values in self._interpretations.items()
+        }
+
     def append_return(self, callable: Callable, retval: object) -> None:
         self._interpretations[callable].append(retval)
 
     def has_interpretations(self) -> bool:
         return bool(self._interpretations)
 
-    def patch_string(self) -> Optional[str]:
-        if self._interpretations:
-            patches = ",".join(
+    def _patch_body(self) -> Optional[str]:
+        if not self._interpretations:
+            return None
+        with NoTracing():
+            return ",".join(
                 f"{method_identifier(fn)}: {eval_friendly_repr(deep_realize(vals))}"
                 for fn, vals in self._interpretations.items()
             )
-            return f"crosshair.patch_to_return({{{patches}}})"
-        return None
+
+    def patch_string(self) -> Optional[str]:
+        # Check messages name the patch as it is exported from the package.
+        body = self._patch_body()
+        if body is None:
+            return None
+        return f"crosshair.patch_to_return({{{body}}})"
+
+    def cover_patch_string(self) -> Optional[str]:
+        # Generated tests import the name, so they call it without the prefix.
+        body = self._patch_body()
+        if body is None:
+            return None
+        return f"patch_to_return({{{body}}})"
 
 
 class ShortCircuitingContext:
@@ -1425,6 +1463,69 @@ class ShortCircuitingContext:
         functools.update_wrapper(_crosshair_wrapper, original)
         self.interceptor_cache[original] = _crosshair_wrapper
         return _crosshair_wrapper
+
+
+class registered_contract_patches:
+    """
+    Short-circuit calls that have a registered ``skip_body`` contract.
+
+    The function under analysis does not have its own preconditions or
+    postconditions checked. Return values are recorded on the active
+    ``StateSpace``.
+    """
+
+    def __enter__(self) -> "registered_contract_patches":
+        global _INCLUDE_REGISTERED_CONTRACTS
+        if _PATCHED_DEPTH != 0:
+            raise CrossHairInternal("registered contracts must be engaged first")
+        _INCLUDE_REGISTERED_CONTRACTS = True
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> bool:
+        global _INCLUDE_REGISTERED_CONTRACTS
+        _INCLUDE_REGISTERED_CONTRACTS = False
+        return False
+
+
+def _registered_contract_patches() -> Dict[Callable, Callable]:
+    from crosshair.register_contract import REGISTERED_CONTRACTS
+
+    return {
+        fn: _skip_registered_body(fn)
+        for fn, contract in REGISTERED_CONTRACTS.items()
+        if contract.skip_body
+    }
+
+
+def _skip_registered_body(original: Callable) -> Callable:
+    def patched(*a: object, **kw: object) -> object:
+        space = optional_context_statespace()
+        contract = get_contract(original)
+        if space is None or contract is None or not contract.skip_body:
+            return original(*a, **kw)
+        sigs = contract.sigs
+        if not sigs:
+            resolved = resolve_signature(original)
+            if not isinstance(resolved, Signature):
+                return original(*a, **kw)
+            sigs = [resolved]
+        best_sig = sigs[0]
+        if len(sigs) > 1:
+            matched = find_best_sig(sigs, *a, **kw)
+            if matched is None:
+                return original(*a, **kw)
+            best_sig = matched
+        return_type = best_sig.return_annotation
+        if return_type == Signature.empty:
+            return_type = object
+        elif return_type is None:
+            return_type = type(None)
+        retval = proxy_for_type(return_type, "proxyreturn" + space.uniq())
+        space.extra(FunctionInterps).append_return(original, retval)
+        return retval
+
+    functools.update_wrapper(patched, original)
+    return patched
 
 
 @dataclass

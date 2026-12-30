@@ -1,0 +1,7 @@
+* ``crosshair cover`` and ``crosshair diffbehavior`` now short-circuit calls
+  that have a registered ``skip_body`` contract, the same way ``crosshair check``
+  does. ``cover`` records the values those calls returned and emits them as
+  ``patch_to_return(...)`` in the generated test. ``diffbehavior``
+  gives both functions the same short-circuited returns, so a contract does not
+  look like a behavior difference.
+  (`see #825 <https://github.com/pschanely/CrossHair/issues/825>`__)
