@@ -70,6 +70,43 @@ def buffer_to_byte_seq(obj: object) -> Optional[Sequence[int]]:
     return None
 
 
+@assert_tracing(True)
+def buffer_to_raw_bytes(
+    obj: object, *, require_c_contiguous: bool = True
+) -> Sequence[int]:
+    with NoTracing():
+        if type(obj) in (bytes, bytearray):
+            return obj  # type: ignore[return-value]
+        if isinstance(obj, (SymbolicBytes, SymbolicByteArray)):
+            return obj.inner
+        if isinstance(obj, SymbolicMemoryView) and (
+            type(obj.obj) in (bytes, bytearray)
+            or isinstance(obj.obj, (SymbolicBytes, SymbolicByteArray))
+        ):
+            return obj._sliced
+        is_symbolic = isinstance(obj, CrossHairValue)
+    if is_symbolic:
+        if not isinstance(obj, (Buffer, array)):
+            raise TypeError(
+                f"a bytes-like object is required, not '{name_of_type(type(obj))}'"
+            )
+        with NoTracing():
+            obj = realize(obj)
+    with NoTracing():
+        try:
+            view = memoryview(obj)  # type: ignore[arg-type]
+        except TypeError:
+            view = None
+    if view is None:
+        raise TypeError(
+            f"a bytes-like object is required, not '{name_of_type(type(obj))}'"
+        )
+    if require_c_contiguous and not view.c_contiguous:
+        raise BufferError("memoryview: underlying buffer is not C-contiguous")
+    with NoTracing():
+        return view.cast("B") if view.c_contiguous else view.tobytes()
+
+
 @assert_tracing(False)
 def _comparable_byte_seq(byte_seq: Sequence[int]) -> Sequence[int]:
     """
