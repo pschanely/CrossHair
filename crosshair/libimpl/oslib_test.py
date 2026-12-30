@@ -142,6 +142,10 @@ def test_splitroot_on_a_concrete_subclass_matches_native(space, path):
     assert type(rest) is expected_type
 
 
+@pytest.mark.skipif(
+    os.name == "nt" and sys.version_info < (3, 12),
+    reason="arguments are realized on Windows before 3.12",
+)
 def test_normpath_of_pathlike_holding_a_symbolic_str(space):
     path = proxy_for_type(str, "path")
     with ResumedTracing():
