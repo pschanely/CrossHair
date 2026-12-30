@@ -11,11 +11,10 @@ from operator import index
 from typing import Any, Iterator, List, Literal, Tuple, Union
 
 from crosshair.core import deep_realize, realize, register_patch
+from crosshair.libimpl.builtinslib import _MISSING, lookup_dunder, typeable_value
 from crosshair.libimpl.builtinslib.byteslike import SymbolicByteArray, SymbolicBytes
 from crosshair.tracers import NoTracing, ResumedTracing
 from crosshair.util import name_of_type
-
-_MISSING = object()
 
 
 def _is_symbolic_buffer(buf: object) -> bool:
@@ -89,8 +88,11 @@ def _parse_format(fmt: Union[str, bytes]) -> Tuple[str, List[Tuple[str, int]]]:
                 count = 1
             items.append((fc, count))
         elif fc in _STANDARD_SIZES.keys():
-            for _ in range(count):
-                items.append((fc, 1))
+            if count == 0:
+                items.append((fc, 0))
+            else:
+                for _ in range(count):
+                    items.append((fc, 1))
         else:
             raise struct.error("bad char in struct format")
     return (prefix, items)
@@ -100,25 +102,42 @@ def _get_item_size(fc: str, count: int, prefix: str) -> int:
     """Get size in bytes for a format item."""
     if fc in _STANDARD_SIZES:
         size, _ = _STANDARD_SIZES[fc]
-        if size == 0:
-            return struct.calcsize(prefix + fc)
         if size == -1:
             return count
+        if prefix == "@" or size == 0:
+            return struct.calcsize(prefix + fc) * count
         return size * count
     raise struct.error("bad char in struct format")
 
 
+def _item_layout(
+    prefix: str, items: List[Tuple[str, int]]
+) -> Tuple[List[Tuple[int, int, int, str, int]], int]:
+    """Return ([(pad, offset, size, fc, count), ...], total_size)."""
+    layout: List[Tuple[int, int, int, str, int]] = []
+    offset = 0
+    for fc, count in items:
+        size = _get_item_size(fc, count, prefix)
+        pad = 0
+        if prefix == "@":
+            # 'b' has size 1, so aligning after it yields fc's alignment.
+            align = struct.calcsize("@b0" + fc)
+            pad = (-offset) % align
+            offset += pad
+        layout.append((pad, offset, size, fc, count))
+        offset += size
+    return layout, offset
+
+
 def _struct_items_total_size(prefix: str, items: List[Tuple[str, int]]) -> int:
     """Validate format and return total packed size."""
-    total = 0
-    for fc, count in items:
-        total += _get_item_size(fc, count, prefix)
+    _, total = _item_layout(prefix, items)
     return total
 
 
 def _pack_arg_count(items: List[Tuple[str, int]]) -> int:
-    """Number of values struct.pack / pack_into expect (padding 'x' has no argument)."""
-    return sum(1 for fc, _ in items if fc != "x")
+    """Number of values struct.pack / pack_into expect."""
+    return sum(1 for fc, count in items if fc != "x" and (count != 0 or fc in "sp"))
 
 
 def _is_int_format(fc: str) -> bool:
@@ -183,7 +202,7 @@ def _pack(fmt, /, *args) -> Union[bytes, SymbolicBytes]:
     with NoTracing():
         fmt_arg = realize(fmt)
         prefix, items = _parse_format(fmt_arg)
-        _struct_items_total_size(prefix, items)
+        layout, _ = _item_layout(prefix, items)
         parts: List[Union[bytes, SymbolicBytes]] = []
         expected_args = _pack_arg_count(items)
         if len(args) != expected_args:
@@ -192,30 +211,51 @@ def _pack(fmt, /, *args) -> Union[bytes, SymbolicBytes]:
             )
         byteorder = _byteorder_for_int(prefix)
         argi = 0
-        for fc, count in items:
+        for pad, _offset, size, fc, count in layout:
+            if pad:
+                parts.append(b"\x00" * pad)
             if fc == "x":
-                parts.append(b"\x00" * count)
+                parts.append(b"\x00" * size)
+                continue
+            if count == 0 and fc not in "sp":
                 continue
             val = args[argi]
             argi += 1
             if fc == "c":
                 val = realize(val)
-                b = val if isinstance(val, (bytes, bytearray)) else bytes([val])
-                if len(b) != 1:
+                if not isinstance(val, bytes) or len(val) != 1:
                     raise struct.error(
                         "char format requires a bytes object of length 1"
                     )
-                parts.append(bytes(b))
+                parts.append(bytes(val))
             elif fc == "?":
                 with ResumedTracing():
-                    parts.append(val.to_bytes(1, byteorder, signed=False))
+                    parts.append(b"\x01" if val else b"\x00")
             elif _is_int_format(fc):
-                size = _get_item_size(fc, count, prefix)
                 signed = fc in "bhlqin"
+                val = typeable_value(val)
                 try:
                     with ResumedTracing():
-                        parts.append(val.to_bytes(size, byteorder, signed=signed))
+                        if not isinstance(val, int):
+                            if lookup_dunder(type(val), "__index__") is _MISSING:
+                                raise struct.error(
+                                    "required argument is not an integer"
+                                )
+                            val = index(val)  # type: ignore[arg-type]
+                        if isinstance(val, bool):
+                            val = val.__int__()
+                        parts.append(int.to_bytes(val, size, byteorder, signed=signed))
                 except OverflowError as e:
+                    if sys.version_info >= (3, 12):
+                        lo = -(1 << (size * 8 - 1)) if signed else 0
+                        hi = (
+                            (1 << (size * 8 - 1)) - 1
+                            if signed
+                            else (1 << (size * 8)) - 1
+                        )
+                        raise struct.error(
+                            f"'{fc}' format requires {lo} <= number <= {hi}"
+                        ) from e
                     raise struct.error(str(e)) from e
             else:
                 subfmt = _pack_subfmt(prefix, fc, count)
@@ -241,21 +281,18 @@ def _unpack(
         if not _is_symbolic_buffer(buffer):
             return struct.unpack(fmt_arg, buffer)
         prefix, items = _parse_format(fmt_arg)
-        need = _struct_items_total_size(prefix, items)
+        layout, need = _item_layout(prefix, items)
         with ResumedTracing():
             buf_len = len(buffer)
-            if buf_len < need:
+            if buf_len != need:
                 raise struct.error(f"unpack requires a buffer of {need} bytes")
-        offset = 0
         results: List[Any] = []
         byteorder = _byteorder_for_int(prefix)
-        for fc, count in items:
-            size = _get_item_size(fc, count, prefix)
+        for _pad, offset, size, fc, count in layout:
+            if fc == "x" or (count == 0 and fc not in "sp"):
+                continue
             with ResumedTracing():
                 chunk = buffer[offset : offset + size]
-            offset += size
-            if fc == "x":
-                continue
             if fc == "c":
                 results.append(chunk)
             elif fc == "?":
@@ -337,10 +374,32 @@ def _unpack_from(
     with NoTracing():
         # Match CPython: Struct/calcsize reject non-ASCII str formats with UnicodeEncodeError
         # before buffer or offset checks.
-        struct.calcsize(fmt_arg)
+        size = struct.calcsize(fmt_arg)
     _check_readable_buffer_arg(buffer)
     offset = index(offset)
-    return struct.unpack(fmt_arg, buffer[offset:])
+    if not _is_symbolic_buffer(buffer):
+        with NoTracing():
+            return struct.unpack_from(fmt_arg, buffer, offset)
+    if offset > sys.maxsize or offset < -sys.maxsize - 1:
+        raise OverflowError("Python int too large to convert to C ssize_t")
+    buf_len = len(buffer)
+    if offset < 0:
+        if offset + size > 0:
+            raise struct.error(
+                f"not enough data to unpack {size} bytes at offset {offset}"
+            )
+        if offset + buf_len < 0:
+            raise struct.error(
+                f"offset {offset} out of range for {buf_len}-byte buffer"
+            )
+        offset += buf_len
+    if buf_len - offset < size:
+        raise struct.error(
+            f"unpack_from requires a buffer of at least {size + offset} bytes for "
+            f"unpacking {size} bytes at offset {offset} "
+            f"(actual buffer size is {buf_len})"
+        )
+    return _unpack(fmt_arg, buffer[offset : offset + size])
 
 
 def _iter_unpack(
@@ -351,6 +410,9 @@ def _iter_unpack(
     _check_format_arg(fmt)
     with NoTracing():
         fmt_arg = deep_realize(fmt)
+    if not _is_symbolic_buffer(buffer):
+        return struct.iter_unpack(fmt_arg, buffer)
+    with NoTracing():
         size = _calcsize(fmt_arg)
     _check_readable_buffer_arg(buffer)
     if size == 0:
@@ -359,23 +421,12 @@ def _iter_unpack(
         raise struct.error(
             f"iterative unpacking requires a buffer of a multiple of {size} bytes"
         )
-    return _iter_unpack_chunks(fmt_arg, size, buffer)
-
-
-def _iter_unpack_chunks(
-    fmt: Union[str, bytes],
-    size: int,
-    buffer: Union[bytes, bytearray, SymbolicBytes, SymbolicByteArray],
-) -> Iterator[Tuple[Any, ...]]:
-    with NoTracing():
-        offset = 0
-        buf_len = len(buffer)
-        while offset + size <= buf_len:
-            if _is_symbolic_buffer(buffer):
-                yield _unpack(fmt, buffer[offset : offset + size])
-            else:
-                yield struct.unpack(fmt, buffer[offset : offset + size])
-            offset += size
+    return iter(
+        [
+            _unpack(fmt_arg, buffer[offset : offset + size])
+            for offset in range(0, len(buffer), size)
+        ]
+    )
 
 
 def make_registrations() -> None:

@@ -1,0 +1,7 @@
+* ``math.copysign()`` now always returns a ``float`` and accepts objects that
+  define ``__float__``.
+* ``math.gcd()`` now accepts any number of arguments and rejects non-integers.
+* ``math.isnan()``, ``isinf()``, ``isfinite()``, ``floor()``, ``ceil()``, and
+  ``trunc()`` no longer fail when a user-defined ``__float__``, ``__floor__``,
+  ``__ceil__``, or ``__trunc__`` uses symbolic values.
+  (`see #708 <https://github.com/pschanely/CrossHair/issues/708>`__)
