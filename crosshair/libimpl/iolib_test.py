@@ -23,6 +23,34 @@ def test_StringIO_newlines(nl) -> None:
 
 
 @pytest.mark.parametrize("nl", [None, "", "\n", "\r\n", "\r"])
+@pytest.mark.parametrize("text", ["", "ab", "a\nb", "a\r\nb", "\r", "a\rb\r\nc\n"])
+@pytest.mark.parametrize("size", [0, 1, 100])
+def test_StringIO_realization_preserves_newlines(text, nl, size) -> None:
+    def prepare(stream):
+        stream.truncate(size)
+        stream.seek(2)
+        return stream
+
+    expected = prepare(StringIO(text, newline=nl))
+    with standalone_statespace:
+        actual = deep_realize(prepare(BackedStringIO(text, newline=nl)))
+    assert type(actual) is StringIO
+    assert actual.newlines == expected.newlines
+    assert actual.getvalue() == expected.getvalue()
+    assert actual.tell() == expected.tell()
+
+
+def test_StringIO_returned_after_close():
+    def f(text: str) -> StringIO:
+        """post: not _.closed"""
+        stream = StringIO(text, None)
+        stream.close()
+        return stream
+
+    check_states(f, POST_FAIL)
+
+
+@pytest.mark.parametrize("nl", [None, "", "\n", "\r\n", "\r"])
 @pytest.mark.parametrize("method", ["read", "readline"])
 def test_StringIO_read_sizes(method, nl) -> None:
     text = "ab\rcd\r\nef\ngh"

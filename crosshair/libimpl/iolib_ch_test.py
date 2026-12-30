@@ -36,11 +36,13 @@ def _do_something(s: Union[StringIO, BackedStringIO], opname: str) -> object:
     return None
 
 
-def check_stringio_realize(s: str, mode: str):
+def check_stringio_realize(s: str, mode: Optional[str]):
     """post: _"""
     if mode not in (None, "", "\n", "\r", "\r\n"):
         raise IgnoreAttempt
-    return compare_returns(lambda io: io.getvalue(), BackedStringIO(s, mode))
+    return compare_returns(
+        lambda io: (io.getvalue(), io.newlines), BackedStringIO(s, mode)
+    )
 
 
 def check_stringio_readlines(s: StringIO, hint: int):
@@ -115,7 +117,7 @@ def check_stringio_seek_readline(s: StringIO, pos: int, limit: Optional[int]):
     return compare_returns(seek_readline, s, pos, limit)
 
 
-def check_stringio_write_newlines(newline_mode: str, ws: str):
+def check_stringio_write_newlines(newline_mode: Optional[str], ws: str):
     """post: _"""
 
     def write_newlines(newline_mode: Optional[str], ws: str):

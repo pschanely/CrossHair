@@ -1,9 +1,9 @@
 import re
 from io import SEEK_CUR, SEEK_END, SEEK_SET, StringIO, TextIOBase
-from typing import Optional, Tuple, Union
+from typing import Dict, Optional, Tuple, Union
 
 from crosshair import ResumedTracing, SymbolicFactory, register_type
-from crosshair.core import realize, register_patch
+from crosshair.core import deep_realize, realize, register_patch
 from crosshair.tracers import NoTracing
 from crosshair.util import CrossHairValue, IgnoreAttempt, assert_tracing
 
@@ -53,13 +53,29 @@ class BackedStringIO(TextIOBase, CrossHairValue):
         contents = realize(self._contents)
         newline_mode = realize(self._newline_mode)
         pos = realize(self._pos)
+        discovered = deep_realize(self._discovered_newlines)
         with NoTracing():
-            # Avoid constructor newline translation; set exact underlying state instead.
-            sio = StringIO("", newline_mode)
-            sio.__setstate__((contents, newline_mode, pos, None))
+            if discovered:
+                # `newlines` can only be set by writing each kind of newline.
+                if newline_mode is None:
+                    contents = contents.replace("\n", min(discovered))
+                sio = StringIO(contents, newline_mode)
+                size = sio.seek(0, SEEK_END)
+                for newline in discovered:
+                    sio.write(newline)
+                sio.truncate(size)
+                sio.seek(pos)
+            else:
+                # Avoid newline translation; set exact underlying state instead.
+                sio = StringIO("", newline_mode)
+                sio.__setstate__((contents, newline_mode, pos, None))
         if self.closed:
             sio.close()
         return sio
+
+    def __ch_deep_realize__(self, memo: Dict) -> StringIO:
+        # Copying a real StringIO would lose its `newlines`.
+        return self.__ch_realize__()
 
     @property
     def newlines(self) -> Union[None, str, Tuple[str, ...]]:  # type: ignore
