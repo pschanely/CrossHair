@@ -185,6 +185,10 @@ def test_nested_isolation_restores_callbacks(registered_callback):
     assert gc.isenabled() == was_enabled
 
 
+@pytest.mark.skipif(
+    sys.version_info[:2] == (3, 12),
+    reason="On 3.12, collections freeze immortal objects",
+)
 def test_nested_isolation_unfreezes_once():
     assert gc.get_freeze_count() == 0
     with GcIsolation():
@@ -196,6 +200,10 @@ def test_nested_isolation_unfreezes_once():
     assert gc.get_freeze_count() == 0
 
 
+@pytest.mark.skipif(
+    sys.version_info[:2] == (3, 12),
+    reason="On 3.12, collections freeze immortal objects",
+)
 def test_isolation_keeps_existing_freeze():
     gc.freeze()
     try:
@@ -214,6 +222,19 @@ def test_objects_from_before_isolation_are_not_collected_inside():
         del cycle
         gc.collect()
         assert finalized == []
+    gc.collect()
+    assert finalized == [True]
+
+
+def test_isolation_freezes_after_full_collection():
+    finalized = []
+    cycle = Cycle(lambda: finalized.append(True))
+    gc.collect()
+    with GcIsolation():
+        with GcIsolation():
+            del cycle
+            gc.collect()
+            assert finalized == []
     gc.collect()
     assert finalized == [True]
 

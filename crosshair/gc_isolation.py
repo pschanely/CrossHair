@@ -28,6 +28,15 @@ class _UntracedGcCallback:
 
 _FULL_COLLECTION_INTERVAL = 50
 _entries_since_full_collection = 0
+_freezing = False
+
+
+def _has_frozen_objects() -> bool:
+    if sys.version_info[:2] == (3, 12):
+        # Collections move immortal objects into the permanent generation, so
+        # the freeze count cannot tell whether anything else froze objects.
+        return False
+    return gc.get_freeze_count() > 0
 
 
 class GcIsolation:
@@ -39,10 +48,11 @@ class GcIsolation:
     collections still run, and so do callbacks registered inside the block,
     with whatever tracing status the collection has.
 
-    If no objects are frozen on entry, collects the youngest generation (or,
-    periodically, all of them) and then freezes every object, so that
-    collections inside the block only see objects created inside it. Otherwise,
-    collects all garbage instead.
+    Unless an enclosing block or anything else has frozen objects, collects the
+    youngest generation (or, periodically, all of them) and then freezes every
+    object, so that collections inside the block only see objects created
+    inside it. Otherwise, collects all garbage instead. On Python 3.12, objects
+    frozen outside of these blocks go undetected.
 
     On exit, unfreezes all objects if it froze them (including any frozen
     inside the block), restores the original callbacks (keeping ones
@@ -57,9 +67,10 @@ class GcIsolation:
 
     @assert_tracing(False)
     def __enter__(self) -> "GcIsolation":
-        global _entries_since_full_collection
-        self._froze = gc.get_freeze_count() == 0
+        global _entries_since_full_collection, _freezing
+        self._froze = not _freezing and not _has_frozen_objects()
         if self._froze:
+            _freezing = True
             _entries_since_full_collection += 1
             if _entries_since_full_collection >= _FULL_COLLECTION_INTERVAL:
                 _entries_since_full_collection = 0
@@ -81,6 +92,7 @@ class GcIsolation:
 
     @assert_tracing(False)
     def __exit__(self, *a: object) -> None:
+        global _freezing
         wrapper_ids = set(map(id, self._wrappers))
         callbacks = gc.callbacks
         for idx, callback in enumerate(callbacks):
@@ -89,6 +101,7 @@ class GcIsolation:
         self._wrappers.clear()
         if self._froze:
             gc.unfreeze()
+            _freezing = False
         if self._was_enabled:
             gc.enable()
 
