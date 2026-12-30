@@ -24,6 +24,7 @@ from crosshair.libimpl.builtinslib import (
     _MISSING,
     SymbolicBool,
     SymbolicInt,
+    combine_all,
     invoke_dunder,
     invoke_dunder_or_realize,
     invoke_text_dunder,
@@ -560,7 +561,7 @@ class LazyIntSymbolicStr(AnySymbolicStr, CrossHairValue):
                 if len(mypoints) != len(otherpoints):
                     return False
                 with ResumedTracing():
-                    return all(map(ops.eq, mypoints, otherpoints))
+                    return combine_all(map(ops.eq, mypoints, otherpoints))
             with ResumedTracing():
                 return mypoints == otherpoints
 

@@ -2410,7 +2410,7 @@ def _ascii(obj: object, /) -> str:
         return realize(text).encode("ascii", "backslashreplace").decode("ascii")
 
 
-def _all(items: Iterable) -> Union[SymbolicBool, bool]:
+def _fold_all(items: Iterable, may_read_ahead: bool) -> Union[SymbolicBool, bool]:
     with NoTracing():
         # a lazy accumulation of symbolic expressions:
         smt_prefix: List[smt.ExprRef] = []
@@ -2427,7 +2427,10 @@ def _all(items: Iterable) -> Union[SymbolicBool, bool]:
                 with ResumedTracing():
                     item = bool(item)
             if isinstance(item, SymbolicBool):
-                smt_prefix.append(item.var)
+                if may_read_ahead:
+                    smt_prefix.append(item.var)
+                elif not space.smt_fork(item.var):
+                    return False
             elif not item:
                 return False
         if not smt_prefix:
@@ -2435,7 +2438,7 @@ def _all(items: Iterable) -> Union[SymbolicBool, bool]:
         return SymbolicBool(smt.and_(*smt_prefix))
 
 
-def _any(items: Iterable) -> Union[SymbolicBool, bool]:
+def _fold_any(items: Iterable, may_read_ahead: bool) -> Union[SymbolicBool, bool]:
     with NoTracing():
         # a lazy accumulation of symbolic expressions:
         smt_prefix: List[smt.ExprRef] = []
@@ -2452,12 +2455,42 @@ def _any(items: Iterable) -> Union[SymbolicBool, bool]:
                 with ResumedTracing():
                     item = bool(item)
             if isinstance(item, SymbolicBool):
-                smt_prefix.append(item.var)
+                if may_read_ahead:
+                    smt_prefix.append(item.var)
+                elif space.smt_fork(item.var):
+                    return True
             elif item:
                 return True
         if not smt_prefix:
             return False
         return SymbolicBool(smt.or_(*smt_prefix))
+
+
+def _is_list_or_tuple(items: object) -> bool:
+    with NoTracing():
+        return python_type(items) in (list, tuple)
+
+
+def _all(items: Iterable) -> Union[SymbolicBool, bool]:
+    return _fold_all(items, may_read_ahead=_is_list_or_tuple(items))
+
+
+def _any(items: Iterable) -> Union[SymbolicBool, bool]:
+    return _fold_any(items, may_read_ahead=_is_list_or_tuple(items))
+
+
+def combine_all(items: Iterable) -> bool:
+    """Like all(), but may read past the deciding item to avoid branching."""
+    if not is_tracing():
+        return all(items)
+    return _fold_all(items, may_read_ahead=True)  # type: ignore
+
+
+def combine_any(items: Iterable) -> bool:
+    """Like any(), but may read past the deciding item to avoid branching."""
+    if not is_tracing():
+        return any(items)
+    return _fold_any(items, may_read_ahead=True)  # type: ignore
 
 
 _bin = with_realized_args(bin)
