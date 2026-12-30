@@ -166,6 +166,39 @@ def test_decode_utf8_symbolic_char(space):
         assert space.is_possible(decoded == "b")
 
 
+@pytest.mark.parametrize(
+    "fn, args",
+    [
+        (codecs.encode, ("a", 5)),
+        (codecs.encode, ("a", None)),
+        (codecs.encode, ("a", "ascii\x00")),
+        (codecs.encode, ("a", "ascii", 5)),
+        (codecs.encode, ("a", "ascii", "x\x00")),
+        (codecs.decode, (b"a", 5)),
+        (codecs.decode, (b"a", "ascii", None)),
+        (codecs.decode, (b"a", "ascii", "x\x00")),
+        (codecs.lookup, (5,)),
+        (codecs.lookup, ("ascii\x00",)),
+        (codecs.getencoder, (5,)),
+    ],
+)
+def test_invalid_arguments_match_native(space, fn, args):
+    with pytest.raises((TypeError, ValueError)) as expected:
+        fn(*args)
+    with ResumedTracing():
+        with pytest.raises(expected.type) as actual:
+            fn(*args)
+    assert str(actual.value) == str(expected.value)
+
+
+def test_unsupported_codec_classes_are_stable(space):
+    with ResumedTracing():
+        first = codecs.lookup("cp858")
+        second = codecs.lookup("CP858")
+    assert first.incrementalencoder is second.incrementalencoder
+    assert first.streamreader is second.streamreader
+
+
 def test_unsupported_codec_encode(space):
     s = proxy_for_type(str, "s")
     with ResumedTracing():
