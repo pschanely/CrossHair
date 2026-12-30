@@ -8,6 +8,7 @@ from typing import Union, overload
 import pytest
 
 import crosshair.register_contract
+from crosshair.fnutil import FunctionInfo
 from crosshair.register_contract import (
     get_contract,
     register_contract,
@@ -216,3 +217,60 @@ def test_register_modules():
 
     register_modules(random)
     check_states(f, POST_FAIL)
+
+
+def test_cover_emits_patch_for_registered_contract():
+    from crosshair._cover_contract_example import cover_registered, native_only
+    from crosshair.options import DEFAULT_OPTIONS
+    from crosshair.path_cover import (
+        CoverageType,
+        import_statements_for_references,
+        output_pytest_paths,
+        path_cover,
+    )
+
+    register_contract(
+        native_only,
+        pre=lambda n: True,
+        post=lambda __return__, n: isinstance(__return__, int),
+    )
+
+    paths = path_cover(
+        FunctionInfo.from_fn(cover_registered),
+        DEFAULT_OPTIONS,
+        CoverageType.OPCODE,
+    )
+    references, lines = output_pytest_paths(cover_registered, paths)
+    source = "\n".join(lines)
+    prelude = "\n".join(sorted(import_statements_for_references(references)))
+    assert "patch_to_return(" in source
+    assert "native_only" in source
+    namespace: dict = {"__name__": "generated_cover_test"}
+    exec(prelude + "\n" + source, namespace)
+    namespace["test_cover_registered"]()
+
+
+def test_diffbehavior_shares_registered_contract_returns():
+    from crosshair._cover_contract_example import native_only
+    from crosshair.diff_behavior import diff_behavior
+    from crosshair.options import DEFAULT_OPTIONS
+
+    register_contract(
+        native_only,
+        pre=lambda n: True,
+        post=lambda __return__, n: isinstance(__return__, int),
+    )
+
+    def f1(n: int) -> int:
+        return native_only(n)
+
+    def f2(n: int) -> int:
+        return native_only(n) + 1
+
+    diffs = diff_behavior(
+        FunctionInfo.from_fn(f1),
+        FunctionInfo.from_fn(f2),
+        DEFAULT_OPTIONS.overlay(max_iterations=8),
+    )
+    assert len(diffs) == 1
+    assert int(diffs[0].result2.return_repr) == int(diffs[0].result1.return_repr) + 1

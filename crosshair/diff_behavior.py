@@ -8,10 +8,17 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple, Un
 
 from crosshair import IgnoreAttempt
 from crosshair.behavior_compare import flexible_equal
-from crosshair.core import ExceptionFilter, deep_realize, explore_paths
+from crosshair.core import (
+    ExceptionFilter,
+    FunctionInterps,
+    deep_realize,
+    explore_paths,
+    patch_to_return,
+    registered_contract_patches,
+)
 from crosshair.fnutil import FunctionInfo
 from crosshair.options import AnalysisOptions
-from crosshair.statespace import RootNode, StateSpace
+from crosshair.statespace import RootNode, StateSpace, context_statespace
 from crosshair.tracers import (
     CoverageResult,
     CoverageTracingModule,
@@ -192,7 +199,12 @@ def diff_behavior_with_signature(
             coverage_manager = CoverageTracingModule(fn1, fn2)
         with PushedModule(coverage_manager):
             return1, exc1 = describe_behavior(fn1, args1)
-            return2, exc2 = describe_behavior(fn2, args2)
+            recorded = context_statespace().extra(FunctionInterps).realized_returns()
+            if recorded:
+                with patch_to_return(recorded):
+                    return2, exc2 = describe_behavior(fn2, args2)
+            else:
+                return2, exc2 = describe_behavior(fn2, args2)
         return _ExecutionPair(return1, exc1, return2, exc2, args2, coverage_manager)
 
     def on_path_complete(
@@ -253,16 +265,17 @@ def diff_behavior_with_signature(
             )
         return None
 
-    return list(
-        explore_paths(
-            run_both,
-            sig,
-            options,
-            search_root,
-            on_path_complete,
-            on_nondeterminism=on_nondeterminism,
+    with registered_contract_patches():
+        return list(
+            explore_paths(
+                run_both,
+                sig,
+                options,
+                search_root,
+                on_path_complete,
+                on_nondeterminism=on_nondeterminism,
+            )
         )
-    )
 
 
 def check_exception_equivalence(

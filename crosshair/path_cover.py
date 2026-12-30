@@ -10,10 +10,12 @@ from typing import Callable, Dict, List, Optional, Set, TextIO, Tuple
 
 from crosshair.core import (
     ExceptionFilter,
+    FunctionInterps,
     LazyCreationRepr,
     deep_realize,
     explore_paths,
     realize,
+    registered_contract_patches,
 )
 from crosshair.fnutil import FunctionInfo
 from crosshair.options import AnalysisOptions
@@ -47,6 +49,7 @@ class PathSummary:
     post_args: BoundArguments
     coverage: CoverageResult
     references: Set[ReferencedIdentifier]
+    patch: Optional[str] = None
 
 
 def path_cover(
@@ -97,6 +100,7 @@ def path_cover(
             references = reprer.repr_references
 
             cov = coverage.get_results(fn)
+            patch = space.extra(FunctionInterps).cover_patch_string()
             debug("Realized args:", formatted_pre_args)
             exc_message = None
             if exc is not None:
@@ -113,20 +117,22 @@ def path_cover(
                 post_args,
                 cov,
                 references,
+                patch,
             )
         debug("Skipping path (failed to realize values)", efilter.user_exc)
         return None
 
-    paths: List[PathSummary] = list(
-        explore_paths(
-            run_path,
-            sig,
-            options,
-            search_root,
-            on_path_complete,
-            on_nondeterminism=on_nondeterminism,
+    with registered_contract_patches():
+        paths: List[PathSummary] = list(
+            explore_paths(
+                run_path,
+                sig,
+                options,
+                search_root,
+                on_path_complete,
+                on_nondeterminism=on_nondeterminism,
+            )
         )
-    )
 
     opcodes_found: Set[int] = set()
     selected: List[PathSummary] = []
@@ -231,15 +237,24 @@ def output_pytest_paths(
         test_name_suffix = "" if idx == 0 else "_" + str(idx + 1)
         exec_fn = f"{fn_name}({path.formatted_args})"
         lines.append(f"def test_{name_with_underscores}{test_name_suffix}():")
+        body_indent = "    "
+        if path.patch:
+            references.add(ReferencedIdentifier("crosshair", "patch_to_return"))
+            for module_name in re.findall(
+                r"\b([A-Za-z_][\w.]*)\.[A-Za-z_]", path.patch
+            ):
+                references.add(ReferencedIdentifier("", module_name.split(".", 1)[0]))
+            lines.append(f"    with {path.patch}:")
+            body_indent = "        "
         if path.exc_type is None:
-            lines.append(f"    assert {exec_fn} == {path.result}")
+            lines.append(f"{body_indent}assert {exec_fn} == {path.result}")
         else:
             references.add(ReferencedIdentifier("", "pytest"))
             raises_args = path.exc_type
             if path.exc_message is not None:
                 raises_args += f", match={repr(re.escape(path.exc_message))}"
-            lines.append(f"    with pytest.raises({raises_args}):")
-            lines.append(f"        {exec_fn}")
+            lines.append(f"{body_indent}with pytest.raises({raises_args}):")
+            lines.append(f"{body_indent}    {exec_fn}")
         lines.append("")
         references |= path.references
     return (references, lines)
