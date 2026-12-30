@@ -7,7 +7,7 @@ from crosshair import gc_isolation
 from crosshair.gc_isolation import GcIsolation
 from crosshair.statespace import CANNOT_CONFIRM, CONFIRMED, optional_context_statespace
 from crosshair.test_util import check_states
-from crosshair.tracers import is_tracing
+from crosshair.tracers import ResumedTracing, is_tracing
 from crosshair.util import IgnoreAttempt
 
 
@@ -247,3 +247,13 @@ def test_isolation_periodically_collects_old_garbage(monkeypatch):
     monkeypatch.setattr(gc_isolation, "_FULL_COLLECTION_INTERVAL", 1)
     with GcIsolation():
         assert finalized == [True]
+
+
+def test_exit_while_tracing_restores_gc(space):
+    was_enabled = gc.isenabled()
+    isolation = GcIsolation()
+    isolation.__enter__()
+    with ResumedTracing():
+        isolation.__exit__(None, None, None)
+    assert gc.isenabled() == was_enabled
+    assert not gc_isolation._freezing

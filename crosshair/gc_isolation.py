@@ -90,20 +90,20 @@ class GcIsolation:
                 self._wrappers.append(wrapper)
         return self
 
-    @assert_tracing(False)
     def __exit__(self, *a: object) -> None:
         global _freezing
-        wrapper_ids = set(map(id, self._wrappers))
-        callbacks = gc.callbacks
-        for idx, callback in enumerate(callbacks):
-            if id(callback) in wrapper_ids:
-                callbacks[idx] = callback.callback  # type: ignore
-        self._wrappers.clear()
-        if self._froze:
-            gc.unfreeze()
-            _freezing = False
-        if self._was_enabled:
-            gc.enable()
+        with NoTracing():
+            wrapper_ids = set(map(id, self._wrappers))
+            callbacks = gc.callbacks
+            for idx, callback in enumerate(callbacks):
+                if id(callback) in wrapper_ids:
+                    callbacks[idx] = callback.callback  # type: ignore
+            self._wrappers.clear()
+            if self._froze:
+                gc.unfreeze()
+                _freezing = False
+            if self._was_enabled:
+                gc.enable()
 
 
 @assert_tracing(True)
