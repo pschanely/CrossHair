@@ -1,3 +1,4 @@
+import math
 import random
 import time
 from inspect import Parameter, Signature
@@ -90,6 +91,15 @@ def test_register_randint():
         sig=randint_sig,
     )
     check_states(f, CONFIRMED)
+
+
+def test_registered_contract_replaces_builtin_patch():
+    def f(x: int) -> int:
+        """post: _ == abs(x)"""
+        return math.gcd(x, x)
+
+    register_contract(math.gcd, post=lambda __return__: __return__ >= 0)
+    check_states(f, POST_FAIL)
 
 
 def test_register_numpy_randint():

@@ -165,7 +165,11 @@ class Patched:
                 raise CrossHairInternal("Opcode patches haven't been loaded yet.")
             if _PATCHED_DEPTH == 0:
                 _ACTIVE_PATCHES.clear()
-                _ACTIVE_PATCHES.update(_PATCH_REGISTRATIONS)
+                _ACTIVE_PATCHES.update(
+                    (fn, patch)
+                    for fn, patch in _PATCH_REGISTRATIONS.items()
+                    if get_contract(fn) is None
+                )
                 COMPOSITE_TRACER.patching_module.add(_ACTIVE_PATCHES)
                 _ACTIVE_OPCODE_MODULES.clear()
                 try:
@@ -684,12 +688,13 @@ def register_patch(entity: Callable, patch_value: Callable):
     Intercept a call to `entity` when tracing is enabled; `patch_value` will be called
     instead.
     `patch_value` will be called with tracing enabled.
+    The patch is skipped if `entity` has a registered contract.
     """
     with _PATCH_LOCK:
         if entity in _PATCH_REGISTRATIONS:
             raise CrossHairInternal(f"Doubly registered patch: {entity}")
         _PATCH_REGISTRATIONS[entity] = patch_value
-        if _PATCHED_DEPTH > 0:
+        if _PATCHED_DEPTH > 0 and get_contract(entity) is None:
             COMPOSITE_TRACER.patching_module.add({entity: patch_value})
             _ACTIVE_PATCHES[entity] = patch_value
 
@@ -1787,10 +1792,9 @@ class Exploration(Generic[_T]):
                         debug("Stopping due to path exhaustion")
                         break
                     if max_uninteresting_iterations != sys.maxsize:
-                        iters_since_discovery = getattr(
-                            search_root.pathing_oracle, "iters_since_discovery"
+                        iters_since_discovery = (
+                            search_root.pathing_oracle.iters_since_discovery
                         )
-                        assert isinstance(iters_since_discovery, int)
                         debug("iters_since_discovery", iters_since_discovery)
                         if iters_since_discovery > max_uninteresting_iterations:
                             debug(
