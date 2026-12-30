@@ -3,7 +3,16 @@ import copy
 import dataclasses
 import numbers
 import re
-from typing import Callable, List, Tuple, Type, TypeVar, get_type_hints
+from typing import (
+    Callable,
+    List,
+    Optional,
+    Tuple,
+    Type,
+    TypeVar,
+    Union,
+    get_type_hints,
+)
 
 import pytest
 
@@ -101,6 +110,23 @@ def test_type_issubclass_fail() -> None:
     def f(typ: Type):
         """post: _"""
         return issubclass(typ, str)
+
+    check_states(f, POST_FAIL)
+
+
+@pytest.mark.parametrize("types", [int | str, Union[int, str], Optional[str]])
+def test_isinstance_of_union_on_unknown_type(types) -> None:
+    def f(o: object) -> bool:
+        """post: _"""
+        return not isinstance(o, types) or o != "ab"
+
+    check_states(f, POST_FAIL)
+
+
+def test_issubclass_of_union_on_symbolic_type() -> None:
+    def f(t: Type[Cat]) -> bool:
+        """post: _"""
+        return not issubclass(t, BiggerCat | int)
 
     check_states(f, POST_FAIL)
 
