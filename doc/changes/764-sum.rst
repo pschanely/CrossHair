@@ -1,0 +1,7 @@
+* Fixed ``sum()`` of symbolic floats being less precise than CPython on Python
+  3.12+ (for example, ``sum([a, 1.0, 1.0]) == a + 1.0 + 1.0`` was falsely
+  confirmed).
+  (`see #764 <https://github.com/pschanely/CrossHair/issues/764>`__)
+* Fixed arithmetic between a symbolic number and a ``complex`` losing the sign of a
+  zero imaginary part on Python 3.14+.
+  (`see #764 <https://github.com/pschanely/CrossHair/issues/764>`__)

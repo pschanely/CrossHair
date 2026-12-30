@@ -966,6 +966,100 @@ def test_ieee_float_from_str(space, literal):
     assert repr(ret) == repr(float(literal))
 
 
+def _ieee_float(value):
+    sort = PreciseIeeeSymbolicFloat._ch_smt_sort()
+    return PreciseIeeeSymbolicFloat(smt.fp_val(value, sort))
+
+
+@pytest.mark.parametrize(
+    "values, start",
+    [
+        ([1e16, 1.0, 1.0], 0),
+        ([0.1] * 10, 0),
+        ([1.0, 1e100, 1.0, -1e100], 0.5),
+        ([1, 2, 0.1, 0.2, 0.3], 0),
+        ([1e16, 1, 1.0, True], 0),
+        ([0.1, 0.1, 0.1, Fraction(1, 3)], 1.5),
+        ([-0.0], -0.0),
+        ([], 1.5),
+        ([sys.float_info.max, sys.float_info.max, -math.inf], 0),
+        ([math.nan, 1.0, 1.0], 0),
+        ([1e16, 1, 1], 0),
+        ([1e16, 1.0, True, 1.0, 1.0], 0),
+        ([1e16, 1.0, 2**63, -(2**63), 1.0, 1.0], 0),
+        ([2**63, 1e16, 1.0, 1.0], 0),
+        ([2**63 - 1, 1, 1e16, 1.0, 1.0], 0),
+        ([1e16, 1.0, 1.0], True),
+        ([1e16, 1.0, 1.0, 1j, 1.0, 1.0], 0),
+        ([0.5, 1.0, complex(1.0, -0.0)], 0),
+    ],
+    ids=repr,
+)
+def test_ieee_sum_matches_native(space, values, start):
+    space.extra(ModelingDirector).global_representations[float] = (
+        PreciseIeeeSymbolicFloat
+    )
+
+    def symbolic(value):
+        if type(value) is float:
+            return _ieee_float(value)
+        if type(value) is int:
+            return SymbolicInt(smt.int_val(value))
+        return value
+
+    symbolics = [symbolic(v) for v in values]
+    symbolic_start = symbolic(start)
+    with ResumedTracing():
+        from_list = deep_realize(sum(symbolics, symbolic_start))
+        from_generator = deep_realize(sum((v for v in symbolics), start=symbolic_start))
+    assert repr(from_list) == repr(sum(values, start))
+    assert repr(from_generator) == repr(sum(values, start))
+    assert not space.is_approximate
+
+
+@pytest.mark.parametrize("num_terms", [2, 3])
+def test_ieee_sum_stays_symbolic(space, num_terms):
+    space.extra(ModelingDirector).global_representations[float] = (
+        PreciseIeeeSymbolicFloat
+    )
+    floats = [proxy_for_type(float, f"f{i}") for i in range(num_terms)]
+    with ResumedTracing():
+        total = sum(floats)
+    assert isinstance(total, PreciseIeeeSymbolicFloat)
+    assert not space.is_approximate
+
+
+def test_sum_stops_iterating_at_first_error(space):
+    items = iter([1.0, "a", 2.0])
+    with ResumedTracing():
+        with pytest.raises(TypeError):
+            sum(items)
+    assert list(items) == [2.0]
+
+
+@pytest.mark.skipif(sys.version_info < (3, 12), reason="sum() compensates in 3.12+")
+def test_sum_compensates_for_rounding(space):
+    space.extra(ModelingDirector).global_representations[float] = (
+        PreciseIeeeSymbolicFloat
+    )
+    a = _pinned_ieee_float(space, 1e16)
+    with ResumedTracing():
+        total = sum([a, 1.0, 1.0])
+        assert space.is_possible(total == 1e16 + 2.0)
+        assert not space.is_possible(total == a + 1.0 + 1.0)
+
+
+def test_sum_of_three_floats_can_be_confirmed():
+    def f(a: float) -> bool:
+        """
+        pre: a > 0.0
+        post: _
+        """
+        return sum([a, 1.0, math.inf]) == math.inf
+
+    check_states(f, CONFIRMED)
+
+
 @pytest.mark.parametrize(
     "float_type", [RealBasedSymbolicFloat, PreciseIeeeSymbolicFloat]
 )

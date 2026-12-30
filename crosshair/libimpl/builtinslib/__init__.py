@@ -23,6 +23,7 @@ from typing import (
     Final,
     Hashable,
     Iterable,
+    Iterator,
     List,
     MutableMapping,
     NamedTuple,
@@ -871,7 +872,7 @@ def setup_binops():
     def _(op: BinFn, a: SymbolicNumberAble, b: complex):
         if op not in _VALID_OPS_ON_COMPLEX_TYPES:
             raise TypeError
-        return op(complex(a), b)  # type: ignore
+        return op(realize(a), b)
 
     setup_binop(_, _ALL_OPS)
 
@@ -2841,12 +2842,159 @@ def _sorted(ls, /, *, key=None, reverse=False):
     return ret
 
 
-# TODO: consider what to do here
-# def sum(i: Iterable[_T]) -> Union[_T, int]:
-#    '''
-#    post[]: _ == 0 or len(i) > 0
-#    '''
-#    return sum(i)
+_NATIVE_NUMBERS = {bool, int, float, complex}
+_NATIVE_AND_SYMBOLIC_INTS = {bool, int, SymbolicBool, SymbolicInt}
+
+# How float sums treat ints varies between patch releases of CPython.
+_SUM_COMPENSATES_INT = sum([1e16, 1, 1]) > 1e16
+_SUM_COMPENSATES_INT_SUBCLASS = sum([1e16, True, True]) > 1e16
+
+_IeeeFloat = Union[float, PreciseIeeeSymbolicFloat]
+
+
+@assert_tracing(False)
+def _two_sum(a: _IeeeFloat, b: _IeeeFloat) -> Tuple[_IeeeFloat, _IeeeFloat]:
+    """The rounded sum of `a` and `b`, and its rounding error."""
+    if isinstance(a, float) and isinstance(b, float):
+        total = a + b
+        larger, smaller = (a, b) if abs(a) >= abs(b) else (b, a)
+        return total, (larger - total) + smaller
+    rne = smt.RNE
+    a_var = force_to_smt_sort(a, PreciseIeeeSymbolicFloat)
+    b_var = force_to_smt_sort(b, PreciseIeeeSymbolicFloat)
+    total_var = smt.fp_add(rne, a_var, b_var)
+    a_is_larger = smt.fp_ge(smt.fp_abs(a_var), smt.fp_abs(b_var))
+    larger_var = smt.ite(a_is_larger, a_var, b_var)
+    smaller_var = smt.ite(a_is_larger, b_var, a_var)
+    error_var = smt.fp_add(rne, smt.fp_sub(rne, larger_var, total_var), smaller_var)
+    return PreciseIeeeSymbolicFloat(total_var), PreciseIeeeSymbolicFloat(error_var)
+
+
+@assert_tracing(False)
+def _add_errors(total: _IeeeFloat, errors: List[_IeeeFloat]) -> _IeeeFloat:
+    """`total` plus the sum of `errors`, if that sum is finite."""
+    if isinstance(total, float):
+        error = functools.reduce(ops.add, errors)
+        return total + error if error and isfinite(error) else total
+    error_var = functools.reduce(
+        functools.partial(smt.fp_add, smt.RNE),
+        [force_to_smt_sort(error, PreciseIeeeSymbolicFloat) for error in errors],
+    )
+    ignore_error = smt.or_(
+        smt.fp_is_zero(error_var),
+        smt.fp_is_infinite(error_var),
+        smt.fp_is_nan(error_var),
+    )
+    compensated_var = smt.fp_add(smt.RNE, total.var, error_var)
+    return PreciseIeeeSymbolicFloat(smt.ite(ignore_error, total.var, compensated_var))
+
+
+@assert_tracing(True)
+def _fits_signed(value: int, maximum: int) -> bool:
+    return (-maximum - 1 <= value) & (value <= maximum)
+
+
+@assert_tracing(False)
+def _is_native_or_ieee(value: object) -> bool:
+    """Whether `value` is concrete, or this path models floats as IEEE floats."""
+    if not isinstance(value, SymbolicValue):
+        return True
+    float_type = context_statespace().extra(ModelingDirector).choose(float)
+    return float_type is PreciseIeeeSymbolicFloat
+
+
+def _realize_if_ieee(value):
+    with NoTracing():
+        value = typeable_value(value)
+        return realize(value) if _is_native_or_ieee(value) else value
+
+
+@assert_tracing(True)
+def _sum_floats(total: Any, items: Iterator[Any], ints_fit: bool) -> Any:
+    """
+    Add `items` to `total`, like the float loop of CPython's ``sum()``.
+
+    Stops after adding the first item that ends CPython's loop. Compensates for
+    rounding only if `ints_fit`.
+    """
+    errors: List[_IeeeFloat] = []
+    with NoTracing():
+        next_is_exact = isinstance(total, float) and total == 0.0
+    last_items = []
+    for item in items:
+        with NoTracing():
+            item = cast(Any, typeable_value(item))
+            item_type = python_type(item)
+            is_int = issubclass(item_type, int)
+            is_addable = (is_int or item_type is float) and _is_native_or_ieee(item)
+            compensates = is_addable and (
+                item_type is float
+                or (_SUM_COMPENSATES_INT and item_type is int)
+                or (_SUM_COMPENSATES_INT_SUBCLASS and is_int)
+            )
+        if not compensates and (
+            _SUM_COMPENSATES_INT
+            or not is_addable
+            or not _fits_signed(item, _C_LONG_MAX)
+        ):
+            last_items.append(item)
+            break
+        with NoTracing():
+            if is_int:
+                native = isinstance(item, int)
+                item = int.__float__(item) if native else item.__float__()
+            total, error = _two_sum(total, item)
+            if not next_is_exact:
+                errors.append(error if compensates else 0.0)
+            next_is_exact = False
+    # The error of a single addition is always too small to change its result.
+    if len(errors) > 1 and ints_fit:
+        with NoTracing():
+            total = _add_errors(total, errors)
+    for item in last_items:
+        total = total + item
+    return total
+
+
+def _sum(iterable, /, start=0):
+    """
+    Sum, matching the float rounding compensation of Python 3.12+.
+
+    Models the compensation of IEEE symbolic floats. Real-based symbolic floats are
+    added without compensation.
+    """
+    with NoTracing():
+        total = typeable_value(start)
+        use_native = python_type(total) not in (int, float, complex)
+        if type(iterable) in (list, tuple, range):
+            types = {type(total), *map(type, iterable)}
+            use_native |= types <= _NATIVE_NUMBERS or types <= _NATIVE_AND_SYMBOLIC_INTS
+    if use_native:
+        return sum(iterable, start)
+    remaining = iter(iterable)
+    # CPython only compensates while the preceding ints fit in native integers.
+    ints_fit = True
+    if type(total) is int:
+        ints_fit = _fits_signed(total, _C_LONG_MAX)
+        for item in remaining:
+            with NoTracing():
+                item = typeable_value(item)
+                is_int = python_type(item) in (int, bool)
+            total = total + item
+            if not is_int:
+                break
+            ints_fit &= _fits_signed(item, _C_LONG_MAX)
+            ints_fit &= _fits_signed(total, sys.maxsize)
+    if type(total) is float:
+        with NoTracing():
+            may_compensate = _is_native_or_ieee(total)
+        if may_compensate:
+            total = _sum_floats(total, remaining, ints_fit)
+    if type(total) is complex and ints_fit:
+        return sum(map(_realize_if_ieee, remaining), total)
+    for item in remaining:
+        total = total + item
+    return total
 
 
 def _type(*a, **kw) -> type:
@@ -2952,6 +3100,8 @@ def make_registrations():
     register_patch(repr, _repr)
     register_patch(setattr, _setattr)
     register_patch(sorted, _sorted)
+    if version_info >= (3, 12):
+        register_patch(sum, _sum)
     register_patch(type, _type)
 
     # Patches on constructors
