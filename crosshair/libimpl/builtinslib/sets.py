@@ -590,9 +590,8 @@ class SymbolicFrozenSet(SymbolicDictOrSet, FrozenSetBase):
         )
 
     def __contains__(self, key):
+        check_hashable(key)
         with NoTracing():
-            if getattr(key, "__hash__", None) is None:
-                raise TypeError("unhashable type")
             if self.ch_key_type:
                 k = self.ch_key_type._coerce_to_smt_sort(key)
             else:

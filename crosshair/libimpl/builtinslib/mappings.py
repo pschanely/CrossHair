@@ -522,8 +522,8 @@ class SymbolicDict(SymbolicDictOrSet, collections.abc.Mapping):
             if smt_key is None:
                 # TODO: this class isn't used with heap-able keys any more I think.
                 # So, remove?
-                if getattr(k, "__hash__", None) is None:
-                    raise TypeError("unhashable type")
+                with ResumedTracing():
+                    check_hashable(k)
                 for self_k in iter(self):
                     if self_k == k:
                         return self[self_k]

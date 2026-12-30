@@ -104,6 +104,16 @@ def test_check_hashable_on_issue_805_examples(space):
             {1: 2}.get((1, []))
 
 
+def test_symbolic_containers_check_inside_tuples(space):
+    symbolic_set = proxy_for_type(Set[int], "s")
+    symbolic_dict = proxy_for_type(Dict[int, int], "d")
+    with ResumedTracing():
+        with pytest.raises(TypeError):
+            (1, []) in symbolic_set
+        with pytest.raises(TypeError):
+            symbolic_dict[(1, [])]
+
+
 def test_set_add_keeps_fields_symbolic():
     def f(s: Set[Point], x: int, name: str) -> int:
         """post: _ != 1"""

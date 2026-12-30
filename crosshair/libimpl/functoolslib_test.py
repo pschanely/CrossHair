@@ -1,3 +1,4 @@
+import dataclasses
 import functools
 import operator
 import pickle
@@ -147,6 +148,29 @@ def test_lru_cache_rejects_unhashable_symbolics(space, typ):
     with ResumedTracing():
         with pytest.raises(TypeError, match="unhashable type"):
             cached_identity(x)
+
+
+@dataclasses.dataclass(frozen=True)
+class FrozenPair:
+    first: object
+    second: object
+
+
+def test_lru_cache_checks_inside_user_hash(space):
+    with ResumedTracing():
+        with pytest.raises(TypeError, match="unhashable type"):
+            cached_identity(FrozenPair(1, []))
+
+
+def test_lru_cache_does_not_realize_dataclass_fields(space):
+    x = proxy_for_type(int, "x")
+    s = proxy_for_type(str, "s")
+    with ResumedTracing():
+        cached_identity(FrozenPair(x, s))
+        assert space.is_possible(x == 1)
+        assert space.is_possible(x == 2)
+        assert space.is_possible(s == "a")
+        assert space.is_possible(s == "b")
 
 
 @pytest.mark.parametrize("typ", (int, str, Tuple[int, ...]))
