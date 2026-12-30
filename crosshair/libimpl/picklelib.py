@@ -6,19 +6,19 @@ from crosshair.core import deep_realize, realize, register_patch
 from crosshair.tracers import NoTracing
 
 
-def _with_realized_obj(fn: Callable, obj_index: int) -> Callable:
+def _with_realized_obj(fn: Callable) -> Callable:
     """
     Wrap a pickling function so that it receives realized arguments.
 
-    Only the object to pickle (the positional argument at ``obj_index``, or the
-    ``obj`` keyword) is realized deeply. Deep realization copies its argument, and the
-    pickler, file, and buffer callback must keep their identity.
+    Only the object to pickle (the first positional argument, or the ``obj``
+    keyword) is realized deeply. Deep realization copies its argument, and the
+    file and buffer callback must keep their identity.
     """
 
     def realizer(*a: Any, **kw: Any) -> Any:
         with NoTracing():
             args = [
-                deep_realize(arg) if idx == obj_index else realize(arg)
+                deep_realize(arg) if idx == 0 else realize(arg)
                 for idx, arg in enumerate(a)
             ]
             kwargs = {
@@ -32,7 +32,5 @@ def _with_realized_obj(fn: Callable, obj_index: int) -> Callable:
 
 
 def make_registrations() -> None:
-    register_patch(pickle.dump, _with_realized_obj(pickle.dump, 0))
-    register_patch(pickle.dumps, _with_realized_obj(pickle.dumps, 0))
-    # Subclasses that do not override dump() inherit this method.
-    register_patch(pickle.Pickler.dump, _with_realized_obj(pickle.Pickler.dump, 1))
+    register_patch(pickle.dump, _with_realized_obj(pickle.dump))
+    register_patch(pickle.dumps, _with_realized_obj(pickle.dumps))

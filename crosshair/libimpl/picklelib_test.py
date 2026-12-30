@@ -10,10 +10,6 @@ from crosshair.test_util import check_states
 from crosshair.tracers import ResumedTracing
 
 
-class InheritingPickler(pickle.Pickler):
-    pass
-
-
 class Holder:
     def __init__(self, value):
         self.value = value
@@ -35,25 +31,14 @@ def _pickle_with_dump_keywords(obj):
     return buf.getvalue()
 
 
-def _pickler_function(pickler_type):
-    def pickle_with_pickler(obj):
-        buf = io.BytesIO()
-        pickler_type(buf).dump(obj)
-        return buf.getvalue()
-
-    return pickle_with_pickler
-
-
 pickling_functions = pytest.mark.parametrize(
     "pickle_fn",
     [
         _pickle_with_dumps,
         _pickle_with_dump,
         _pickle_with_dump_keywords,
-        _pickler_function(pickle.Pickler),
-        _pickler_function(InheritingPickler),
     ],
-    ids=["dumps", "dump", "dump-keywords", "Pickler", "InheritingPickler"],
+    ids=["dumps", "dump", "dump-keywords"],
 )
 
 
@@ -135,11 +120,13 @@ def test_round_trip_through_dump_is_not_an_error():
     check_states(f, CANNOT_CONFIRM)
 
 
-def test_counterexample_found_through_pickler():
-    def f(x: int) -> int:
-        """post: _ != 0"""
-        buf = io.BytesIO()
-        pickle.Pickler(buf).dump(x)
-        return pickle.loads(buf.getvalue())
-
-    check_states(f, POST_FAIL)
+def test_pickler_keeps_identity_across_dumps(space):
+    shared = [1, 2]
+    buf = io.BytesIO()
+    with ResumedTracing():
+        pickler = pickle.Pickler(buf)
+        pickler.dump(shared)
+        pickler.dump(shared)
+    buf.seek(0)
+    unpickler = pickle.Unpickler(buf)
+    assert unpickler.load() is unpickler.load()
