@@ -132,6 +132,7 @@ from crosshair.util import (
     format_boundargs,
     frame_summary_for_fn,
     in_debug,
+    is_hashable,
     method_identifier,
     name_of_type,
     origin_of,
@@ -2224,6 +2225,21 @@ def is_deeply_immutable(o: object) -> bool:
         COMPOSITE_TRACER.pop_config(hash_intercept_module)
         for module in orig_modules:
             COMPOSITE_TRACER.push_module(module)
+
+
+def check_hashable(value: object) -> None:
+    """Raise the TypeError that ``hash(value)`` would, without realizing symbolics."""
+    with NoTracing():
+        if isinstance(value, CrossHairValue):
+            if not is_hashable(value):
+                raise TypeError(f"unhashable type: '{name_of_type(type(value))}'")
+            return
+        if type(value) is tuple:
+            with ResumedTracing():
+                for item in value:
+                    check_hashable(item)
+            return
+    hash(value)
 
 
 def find_best_sig(

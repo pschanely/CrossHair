@@ -576,6 +576,24 @@ def is_uninterpreted_const(expr: ExprRef) -> bool:
     return z3.is_const(expr) and expr.decl().kind() == z3.Z3_OP_UNINTERPRETED
 
 
+def mentions_any(expr: ExprRef, consts: Sequence[ExprRef]) -> bool:
+    """Whether any of the uninterpreted constants ``consts`` occurs in ``expr``."""
+    wanted = {c.get_id() for c in consts}
+    seen = set()
+    stack = [expr]
+    while stack:
+        term = stack.pop()
+        term_key = term.get_id()
+        if term_key in wanted:
+            return True
+        if term_key in seen:
+            continue
+        seen.add(term_key)
+        if z3.is_app(term):
+            stack.extend(term.children())
+    return False
+
+
 def is_true(expr: ExprRef) -> bool:
     return z3.is_true(expr)
 

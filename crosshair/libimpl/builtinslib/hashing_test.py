@@ -1,5 +1,6 @@
 import dataclasses
 import sys
+from typing import Dict, Set
 
 import pytest
 
@@ -109,3 +110,24 @@ def test_user_hash_with_arithmetic():
         return hash(Pair(a, b)) == hash(Pair(a, b))
 
     check_states(f, MessageType.CONFIRMED)
+
+
+def test_check_hashable_on_issue_805_examples(space):
+    symbolic_set = proxy_for_type(Set[int], "s")
+    symbolic_dict = proxy_for_type(Dict[int, int], "d")
+    with ResumedTracing():
+        with pytest.raises(TypeError):
+            symbolic_set.add((1, []))
+        with pytest.raises(TypeError):
+            (1, []) in symbolic_dict
+        with pytest.raises(TypeError):
+            {1: 2}.get((1, []))
+
+
+def test_check_hashable_does_not_realize(space):
+    p = Point(proxy_for_type(int, "x"), proxy_for_type(str, "name"))
+    symbolic_set = proxy_for_type(Set[Point], "s")
+    with ResumedTracing():
+        symbolic_set.add(p)
+        assert space.is_possible(p.x == 1)
+        assert space.is_possible(p.x == 2)

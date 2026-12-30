@@ -17,6 +17,7 @@ from typing import (
 from crosshair import smt
 from crosshair.core import (
     SymbolicFactory,
+    check_hashable,
     deep_realize,
     normalize_pytype,
     proxy_for_type,
@@ -214,8 +215,7 @@ class SimpleDict(MapBase):
         self.contents_ = contents
 
     def _index_of(self, key) -> Optional[int]:
-        if not is_hashable(key):
-            raise TypeError("unhashable type")
+        check_hashable(key)
         for i, (k, _) in enumerate(self.contents_):
             # The identity check is required to implement the semantics of NaN keys.
             if k is key or k == key:

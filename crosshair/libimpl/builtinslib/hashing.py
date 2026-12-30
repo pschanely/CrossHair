@@ -13,7 +13,7 @@ from crosshair.libimpl.builtinslib.byteslike import SymbolicBytes
 from crosshair.libimpl.builtinslib.strings import AnySymbolicStr
 from crosshair.statespace import context_statespace
 from crosshair.tracers import NoTracing, ResumedTracing
-from crosshair.util import ATOMIC_IMMUTABLE_TYPES, is_hashable
+from crosshair.util import ATOMIC_IMMUTABLE_TYPES, IgnoreAttempt, is_hashable
 
 _HASH_MIN = -(2 ** (sys.hash_info.width - 1))
 _HASH_MAX = 2 ** (sys.hash_info.width - 1) - 1
@@ -30,7 +30,33 @@ _DEFERRABLE_LEAF_TYPES = (AnySymbolicStr, SymbolicBytes, SymbolicFloat)
 class DeferredHashes:
     def __init__(self, solver):
         self.by_id: Dict[int, Tuple[object, SymbolicInt]] = {}
+        self.unsettled: List[Tuple[SymbolicInt, Callable[[], int]]] = []
         self.patched_dunder_depth = 0
+        self.listening = False
+
+    def settle_before_use(self, expr: smt.ExprRef, is_realization: bool) -> None:
+        if not self.unsettled:
+            return
+        if not smt.mentions_any(expr, [h.var for h, _ in self.unsettled]):
+            return
+        if not is_realization:
+            space = context_statespace()
+            if not (space.is_possible(expr) and space.is_possible(smt.not_(expr))):
+                return
+        self.settle_all()
+
+    def settle_all(self) -> bool:
+        with NoTracing():
+            space = context_statespace()
+            unsettled, self.unsettled = self.unsettled, []
+            for symbolic_hash, compute_real_hash in unsettled:
+                with ResumedTracing():
+                    real_hash = compute_real_hash()
+                settled = smt.eq(symbolic_hash.var, smt.int_val(real_hash))
+                if not space.is_possible(settled):
+                    raise IgnoreAttempt("deferred hash is inconsistent")
+                space.add(settled)
+        return True
 
 
 def _int_hash_expr(value: smt.ExprRef) -> smt.ExprRef:
@@ -83,16 +109,16 @@ def _deferred_hash(obj: object, compute_real_hash: Callable[[], int]) -> Symboli
     entry = deferred.by_id.get(id(obj))
     if entry is not None:
         return entry[1]
+    if not deferred.listening:
+        deferred.listening = True
+        space.branch_listeners.append(deferred.settle_before_use)
+        space.defer_assumption("deferred hashes are consistent", deferred.settle_all)
     result = SymbolicInt("hash" + space.uniq())
     space.add(smt.le(smt.int_val(_HASH_MIN), result.var))
     space.add(smt.le(result.var, smt.int_val(_HASH_MAX)))
     space.add(smt.not_(smt.eq(result.var, smt.int_val(-1))))
     deferred.by_id[id(obj)] = (obj, result)
-
-    def check() -> bool:
-        return result == compute_real_hash()
-
-    space.defer_assumption("hash matches realized value", check)
+    deferred.unsettled.append((result, compute_real_hash))
     return result
 
 
@@ -104,18 +130,18 @@ def _hash(obj: object) -> int:
         if obj_type in ATOMIC_IMMUTABLE_TYPES:
             return hash(obj)
         if isinstance(obj, SymbolicBool):
-            return SymbolicInt(smt.ite(obj.var, smt.int_val(1), smt.int_val(0)))
+            return SymbolicInt(smt.ite(obj.var, smt.int_val(1), smt.int_val(0)))  # type: ignore
         if isinstance(obj, SymbolicInt) and obj.python_type is int:
-            return SymbolicInt(_int_hash_expr(obj.var))
+            return SymbolicInt(_int_hash_expr(obj.var))  # type: ignore
         if isinstance(obj, _DEFERRABLE_LEAF_TYPES):
             if _caller_may_receive_symbolic_hash():
-                return _deferred_hash(obj, lambda: hash(deep_realize(obj)))
+                return _deferred_hash(obj, lambda: hash(deep_realize(obj)))  # type: ignore
         elif obj_type is tuple and _caller_may_receive_symbolic_hash():
             with ResumedTracing():
-                item_hashes = [_hash(item) for item in obj]
+                item_hashes = [_hash(item) for item in obj]  # type: ignore
             if all(type(h) is int for h in item_hashes):
                 return tuple_hash_of_item_hashes(item_hashes)  # type: ignore
-            return _deferred_hash(
+            return _deferred_hash(  # type: ignore
                 obj,
                 lambda: tuple_hash_of_item_hashes([realize(h) for h in item_hashes]),
             )
@@ -127,7 +153,7 @@ def _hash(obj: object) -> int:
         deferred.patched_dunder_depth -= 1
     with NoTracing():
         if isinstance(result, SymbolicInt):
-            return SymbolicInt(_hash_result_expr(result.var))
+            return SymbolicInt(_hash_result_expr(result.var))  # type: ignore
         if not isinstance(result, int):
             raise TypeError("__hash__ method should return an integer")
         if result == -1 or not (_HASH_MIN <= result <= _HASH_MAX):
