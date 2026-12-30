@@ -393,6 +393,17 @@ def test_pop_removes_wrapped_patches():
     assert patching.overrides == {examplefn: examplefn}
 
 
+def test_pop_getattr_patch_while_tracing():
+    def patch(obj, name, *default):
+        return getattr(obj, name, *default)
+
+    patching = PatchingModule({getattr: patch})
+    with COMPOSITE_TRACER, PushedModule(patching):
+        patching.pop({getattr: patch})
+    assert patching.nextfn == {}
+    assert patching.overrides == {getattr: getattr}
+
+
 def test_recursive_calls_of_wrapped_original_are_intercepted():
     calls = []
 

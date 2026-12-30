@@ -247,11 +247,13 @@ class PatchingModule(TracingModule):
     def pop(self, overrides: Dict[Callable, Callable]):
         for orig, the_override in overrides.items():
             assert self.overrides[orig] is the_override
-            prev_override = self.nextfn.pop((the_override.__code__, orig))
+            prev_override = self.nextfn[(the_override.__code__, orig)]
+            # Tracing may be on; stop using the patch before dismantling it.
+            self.overrides[orig] = prev_override
+            del self.nextfn[(the_override.__code__, orig)]
             for code in _wrapped_code_objects(the_override, orig):
                 if self.nextfn.get((code, orig)) is prev_override:
                     del self.nextfn[(code, orig)]
-            self.overrides[orig] = prev_override
 
     def __repr__(self):
         return f"PatchingModule({list(self.overrides.keys())})"
