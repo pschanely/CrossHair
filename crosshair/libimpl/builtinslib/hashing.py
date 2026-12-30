@@ -2,7 +2,7 @@ import sys
 from typing import Callable, Dict, List, Tuple
 
 from crosshair import smt
-from crosshair.core import deep_realize, realize, register_patch
+from crosshair.core import deep_realize, hashes_like_tuple, realize, register_patch
 from crosshair.libimpl.builtinslib import (
     SymbolicBool,
     SymbolicFloat,
@@ -136,9 +136,9 @@ def _hash(obj: object) -> int:
         if isinstance(obj, _DEFERRABLE_LEAF_TYPES):
             if _caller_may_receive_symbolic_hash():
                 return _deferred_hash(obj, lambda: hash(deep_realize(obj)))  # type: ignore
-        elif obj_type is tuple and _caller_may_receive_symbolic_hash():
+        elif hashes_like_tuple(obj) and _caller_may_receive_symbolic_hash():
             with ResumedTracing():
-                item_hashes = [_hash(item) for item in obj]  # type: ignore
+                item_hashes = [_hash(item) for item in tuple.__iter__(obj)]  # type: ignore
             if all(type(h) is int for h in item_hashes):
                 return tuple_hash_of_item_hashes(item_hashes)  # type: ignore
             return _deferred_hash(  # type: ignore

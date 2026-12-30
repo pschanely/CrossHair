@@ -2227,6 +2227,10 @@ def is_deeply_immutable(o: object) -> bool:
             COMPOSITE_TRACER.push_module(module)
 
 
+def hashes_like_tuple(value: object) -> bool:
+    return isinstance(value, tuple) and type(value).__hash__ is tuple.__hash__
+
+
 def check_hashable(value: object) -> None:
     """Raise the TypeError that ``hash(value)`` would, without realizing symbolics."""
     with NoTracing():
@@ -2234,9 +2238,9 @@ def check_hashable(value: object) -> None:
             if not is_hashable(value):
                 raise TypeError(f"unhashable type: '{name_of_type(type(value))}'")
             return
-        if type(value) is tuple:
+        if hashes_like_tuple(value):
             with ResumedTracing():
-                for item in value:
+                for item in tuple.__iter__(value):  # type: ignore
                     check_hashable(item)
             return
     hash(value)

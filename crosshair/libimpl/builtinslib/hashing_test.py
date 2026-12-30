@@ -1,6 +1,6 @@
 import dataclasses
 import sys
-from typing import Dict, Set
+from typing import Dict, NamedTuple, Set
 
 import pytest
 
@@ -81,6 +81,50 @@ class Point:
     name: str
 
 
+class NamedPoint(NamedTuple):
+    x: int
+    name: str
+
+
+@dataclasses.dataclass(frozen=True)
+class Wrapper:
+    inner: NamedPoint
+
+
+class CustomHashTuple(tuple):
+    def __hash__(self):
+        return 42
+
+
+def test_namedtuple_hash_matches_native(space):
+    x = proxy_for_type(int, "x")
+    name = proxy_for_type(str, "name")
+    with ResumedTracing():
+        assert hash(NamedPoint(1, "a")) == hash((1, "a"))
+        h = hash(NamedPoint(x, name))
+        space.add(x == 3)
+        realized_hash = realize(h)
+        assert realized_hash == hash((3, realize(name)))
+
+
+@pytest.mark.parametrize(
+    "make", [NamedPoint, lambda x, name: Wrapper(NamedPoint(x, name))]
+)
+def test_namedtuple_hash_does_not_realize(space, make):
+    x = proxy_for_type(int, "x")
+    name = proxy_for_type(str, "name")
+    with ResumedTracing():
+        hash(make(x, name))
+        assert space.is_possible(x == 1)
+        assert space.is_possible(x == 2)
+
+
+def test_tuple_subclass_with_custom_hash(space):
+    x = proxy_for_type(int, "x")
+    with ResumedTracing():
+        assert hash(CustomHashTuple((x,))) == 42
+
+
 def test_dataclass_hash_via_builtin_does_not_realize(space):
     p = Point(proxy_for_type(int, "x"), proxy_for_type(str, "name"))
     with ResumedTracing():
@@ -126,8 +170,9 @@ def test_check_hashable_on_issue_805_examples(space):
 
 def test_check_hashable_does_not_realize(space):
     p = Point(proxy_for_type(int, "x"), proxy_for_type(str, "name"))
-    symbolic_set = proxy_for_type(Set[Point], "s")
+    symbolic_set = proxy_for_type(Set[object], "s")
     with ResumedTracing():
         symbolic_set.add(p)
+        symbolic_set.add(NamedPoint(p.x, p.name))
         assert space.is_possible(p.x == 1)
         assert space.is_possible(p.x == 2)
