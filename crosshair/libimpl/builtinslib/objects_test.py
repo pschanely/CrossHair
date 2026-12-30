@@ -1,5 +1,6 @@
 import copy
 import dataclasses
+import enum
 import re
 from typing import Callable, List, Tuple, Type, TypeVar, get_type_hints
 
@@ -120,6 +121,31 @@ def test_type_instance_creation(space: StateSpace) -> None:
     with ResumedTracing():
         inst = t()
         assert inst.size() > 0
+
+
+def test_enum_defined_in_analyzed_code() -> None:
+    def f(x: int) -> bool:
+        """post: _"""
+
+        class Color(enum.Enum):
+            RED = 1
+            BLUE = 2
+
+        return x not in (1, 2) or Color(x) is not Color.BLUE
+
+    check_states(f, POST_FAIL)
+
+
+def test_class_from_dict_call(space: StateSpace) -> None:
+    class Base:
+        def __init_subclass__(cls, **kwargs):
+            cls.kwargs = kwargs
+
+    with ResumedTracing():
+        cls = type.__new__(type, "A", (Base,), dict(x=1), y=2)
+        assert vars(cls)["x"] == 1
+        assert vars(cls)["kwargs"] == {"y": 2}
+    assert cls.__module__ == __name__
 
 
 def test_type_passes_keywords_to_init_subclass(space) -> None:

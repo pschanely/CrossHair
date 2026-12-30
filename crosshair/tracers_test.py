@@ -179,6 +179,14 @@ def test_normalize_super_bound_c_method_target():
     assert binding_target is example
 
 
+@pytest.mark.parametrize("cls", [type, object, tuple])
+def test_normalize_call_target_leaves_new_unbound(cls):
+    target, binding_target = _normalize_call_target(cls.__new__)
+
+    assert target == cls.__new__
+    assert binding_target is None
+
+
 def test_normalize_call_target_propagates_type_lookup_errors():
     class ExplodingDescriptor:
         def __get__(self, obj, owner=None):

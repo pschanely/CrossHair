@@ -1765,6 +1765,12 @@ crosshair_tracers_normalize_call_target_impl(
             if (target_name == NULL) {
                 goto error;
             }
+            // __new__ is a static method, even though its __self__ is a type.
+            if (PyType_Check(bound_self) && PyUnicode_Check(target_name) &&
+                PyUnicode_CompareWithASCIIString(target_name, "__new__") == 0) {
+                Py_DECREF(target_name);
+                goto done;
+            }
             // A method-wrapper's __objclass__ is the class that defines the slot,
             // which differs from the type of __self__ when bound via super().
             PyObject *lookup_type = NULL;
@@ -1803,6 +1809,7 @@ crosshair_tracers_normalize_call_target_impl(
         }
     }
 
+done:
     *target_out = target_obj;
     *binding_target_out = binding_target;
     Py_DECREF(bound_self);

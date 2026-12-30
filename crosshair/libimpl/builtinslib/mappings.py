@@ -615,7 +615,7 @@ def make_dictionary(creator: SymbolicFactory, key_type=Any, value_type=Any):
     return ShellMutableMap(SymbolicDict(varname, creator.pytype))
 
 
-def _dict(arg=_MISSING, **kwargs) -> ShellMutableMap:
+def _dict(arg=_MISSING, /, **kwargs) -> ShellMutableMap:
     if isinstance(arg, Mapping):
         newdict = ShellMutableMap(SimpleDict(list(arg.items())))
     elif arg is _MISSING:
@@ -627,7 +627,7 @@ def _dict(arg=_MISSING, **kwargs) -> ShellMutableMap:
         for pair in arg:  # NOTE: `arg` can be an iterator; scan only once
             if len(pair) != 2:
                 raise ValueError
-            key, val = pair
+            key, val = pair = tuple(pair)
             if not is_hashable(key):
                 raise ValueError
             all_items.append(pair)

@@ -11,6 +11,7 @@ import typing
 import warnings
 from dataclasses import dataclass
 from fractions import Fraction
+from inspect import CO_OPTIMIZED
 from math import inf, isfinite, isinf, isnan, nan, nextafter
 from numbers import Integral, Number, Real
 from sys import version_info
@@ -2474,6 +2475,53 @@ def _eval(expr: str, _globals=None, _locals=None) -> object:
     return eval(realize(expr), _globals, _locals)
 
 
+if sys.version_info >= (3, 13):
+
+    def _exec_namespaces(globals: Any = None, locals: Any = None) -> Tuple[Any, Any]:
+        return globals, locals
+
+else:
+
+    def _exec_namespaces(globals: Any = None, locals: Any = None, /) -> Tuple[Any, Any]:
+        return globals, locals
+
+
+def _exec(source: Any, /, *args: Any, **kwargs: Any) -> None:
+    closure = {"closure": kwargs.pop("closure")} if "closure" in kwargs else {}
+    globals, locals = _exec_namespaces(*args, **kwargs)
+    source = realize(source)
+    if globals is None:
+        frame = sys._getframe(1)
+        globals = frame.f_globals
+        if locals is None:
+            locals = frame.f_locals
+            if sys.version_info >= (3, 13) and frame.f_code.co_flags & CO_OPTIMIZED:
+                with NoTracing():
+                    locals = dict(locals)
+    with NoTracing():
+        needs_real_globals = isinstance(globals, MapBase)
+    if not needs_real_globals:
+        exec(source, globals, locals, **closure)
+        return
+    items = list(globals.items())
+    with NoTracing():
+        before = {realize(key): value for key, value in items}
+        real_globals = before.copy()
+    try:
+        exec(
+            source,
+            real_globals,
+            real_globals if locals is globals else locals,
+            **closure,
+        )
+    finally:
+        for key in before.keys() - real_globals.keys():
+            del globals[key]
+        for key, value in real_globals.items():
+            if key not in before or before[key] is not value:
+                globals[key] = value
+
+
 def _compile(*args, **kwargs):
     # compile() rejects a symbolic source outright; realize before compiling.
     with NoTracing():
@@ -2806,6 +2854,19 @@ def _type(*a, **kw) -> type:
     return type(*map(deep_realize, a), **kw)
 
 
+def _type_new(*args: Any, **kwargs: Any) -> type:
+    if len(args) == 4 and isinstance(args[3], dict):
+        metacls, name, bases, namespace = args
+        items = list(namespace.items())
+        with NoTracing():
+            namespace = {realize(key): value for key, value in items}
+            caller_globals = sys._getframe(1).f_globals
+            if "__name__" in caller_globals:
+                namespace.setdefault("__module__", caller_globals["__name__"])
+            args = (metacls, realize(name), realize(bases), namespace)
+    return type.__new__(*args, **kwargs)
+
+
 #
 # Patches on builtin classes
 #
@@ -2887,6 +2948,7 @@ def make_registrations():
     register_patch(bin, _bin)
     register_patch(callable, _callable)
     register_patch(eval, _eval)
+    register_patch(exec, _exec)
     register_patch(compile, _compile)
     register_patch(filter, _filter)
     register_patch(getattr, _getattr)
@@ -2903,6 +2965,7 @@ def make_registrations():
     register_patch(setattr, _setattr)
     register_patch(sorted, _sorted)
     register_patch(type, _type)
+    register_patch(type.__new__, _type_new)
 
     # Patches on constructors
     register_patch(float, _float)
@@ -2962,6 +3025,7 @@ from crosshair.libimpl.builtinslib import (
     strings,
 )
 from crosshair.libimpl.builtinslib.byteslike import SymbolicBytes
+from crosshair.libimpl.builtinslib.mappings import MapBase
 from crosshair.libimpl.builtinslib.objects import SymbolicObject, SymbolicType
 from crosshair.libimpl.builtinslib.sequences import (
     SymbolicBoundedIntTuple as SymbolicBoundedIntTuple,  # used by hypothesis-crosshair
