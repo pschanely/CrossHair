@@ -20,5 +20,6 @@ def compute_total(cart: ShoppingCart, prices: Dict[str, float]) -> float:
     prices that are greater than zero.
 
     post: __return__ > 0
+    raises: OverflowError
     """
     return sum(prices[pid] * quantity for (pid, quantity) in cart.items)
