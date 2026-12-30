@@ -205,6 +205,16 @@ class TracingModule:
 TracerConfig = Tuple[Tuple[TracingModule, ...], DefaultDict[int, List[TracingModule]]]
 
 
+def _wrapped_code_objects(patch: Callable, orig: Callable) -> Iterable[CodeType]:
+    """Yield the code of each function that a patch wraps."""
+    wrapped = getattr(patch, "__wrapped__", None)
+    # Calls made by the original itself (e.g. recursion) must stay intercepted.
+    while wrapped not in (None, orig):
+        if hasattr(wrapped, "__code__"):
+            yield wrapped.__code__
+        wrapped = getattr(wrapped, "__wrapped__", None)
+
+
 class PatchingModule(TracingModule):
     """Hot-swap functions on the interpreter stack."""
 
@@ -230,12 +240,18 @@ class PatchingModule(TracingModule):
                 f"Function patch {new_override} has already been applied"
             )
             self.nextfn[(new_override.__code__, orig)] = prev_override
+            for code in _wrapped_code_objects(new_override, orig):
+                self.nextfn.setdefault((code, orig), prev_override)
             self.overrides[orig] = new_override
 
     def pop(self, overrides: Dict[Callable, Callable]):
         for orig, the_override in overrides.items():
             assert self.overrides[orig] is the_override
-            self.overrides[orig] = self.nextfn.pop((the_override.__code__, orig))
+            prev_override = self.nextfn.pop((the_override.__code__, orig))
+            for code in _wrapped_code_objects(the_override, orig):
+                if self.nextfn.get((code, orig)) is prev_override:
+                    del self.nextfn[(code, orig)]
+            self.overrides[orig] = prev_override
 
     def __repr__(self):
         return f"PatchingModule({list(self.overrides.keys())})"

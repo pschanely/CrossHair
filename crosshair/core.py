@@ -486,14 +486,17 @@ def with_realized_args(fn: Callable, deep=False) -> Callable:
     return realizer
 
 
-def with_checked_self(pytype, method_name):
+def with_checked_self(
+    pytype: Type, method_name: str, fallback: Optional[Callable] = None
+) -> Callable:
     # This is used to patch methods on native python types to handle
     # the (unlikely) possibility of them getting called on a symbolic
     # directly (e.g. `map(dict.pop, ...)`)
     #
     # Generally, we apply this patch when the method takes no arguments
     # and has a meaningful return value.
-    native_method = getattr(pytype, method_name)
+    if fallback is None:
+        fallback = getattr(pytype, method_name)
 
     def with_checked_self(self, *a, **kw):
         with NoTracing():
@@ -502,9 +505,9 @@ def with_checked_self(pytype, method_name):
                     bound_method = getattr(self, method_name)
                     with ResumedTracing():
                         return bound_method(*a, **kw)
-        return native_method(self, *a, **kw)
+        return fallback(self, *a, **kw)
 
-    functools.update_wrapper(with_checked_self, native_method)
+    functools.update_wrapper(with_checked_self, fallback)
     return with_checked_self
 
 
@@ -516,7 +519,12 @@ def _argument_is_symbolic(value: object) -> bool:
     return False
 
 
-def with_symbolic_self(symbolic_cls: Type, fn: Callable):
+def with_symbolic_self(
+    symbolic_cls: Type, fn: Callable, fallback: Optional[Callable] = None
+) -> Callable:
+    if fallback is None:
+        fallback = fn
+
     def call_with_symbolic_self(self, *args, **kwargs):
         with NoTracing():
             symbolic_self = None
@@ -530,12 +538,12 @@ def with_symbolic_self(symbolic_cls: Type, fn: Callable):
             if symbolic_self is None:
                 args = map(realize, args)
                 kwargs = {k: realize(v) for (k, v) in kwargs.items()}
-                target_fn, receiver = fn, self
+                target_fn, receiver = fallback, self
             else:
                 target_fn, receiver = getattr(symbolic_cls, fn.__name__), symbolic_self
         return target_fn(receiver, *args, **kwargs)
 
-    functools.update_wrapper(call_with_symbolic_self, fn)
+    functools.update_wrapper(call_with_symbolic_self, fallback)
     return call_with_symbolic_self
 
 

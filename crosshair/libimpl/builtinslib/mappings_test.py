@@ -31,7 +31,7 @@ from crosshair.statespace import (
     StateSpace,
 )
 from crosshair.test_util import check_states
-from crosshair.tracers import NoTracing, ResumedTracing
+from crosshair.tracers import NoTracing, ResumedTracing, is_tracing
 from crosshair.util import CrossHairValue
 
 
@@ -320,6 +320,20 @@ def test_dict__items__works_with_symbolic_self(space) -> None:
         assert (42, 42) in list(dict.items(x))
 
 
+def test_dict_get_on_concrete_dict_hashes_key_with_tracing_on(space):
+    hashed_while_tracing = []
+
+    class Key(str):
+        def __hash__(self):
+            hashed_while_tracing.append(is_tracing())
+            return str.__hash__(self)
+
+    key = Key("a")
+    with ResumedTracing():
+        assert dict.get({"a": 1}, key) == 1
+    assert hashed_while_tracing == [True]
+
+
 def test_dict___repr___symbolic_in_concrete(space) -> None:
     x = proxy_for_type(int, "x")
     with ResumedTracing():
@@ -388,6 +402,14 @@ def test_dict_get_method():
         """
         a = {2: 3, 4: 5, 6: 7}
         return a.get(x, 9)
+
+    check_states(f, POST_FAIL)
+
+
+def test_dict_get_finds_symbolic_key_in_concrete_dict():
+    def f(k: int):
+        """post: _ is None"""
+        return dict.get({(1234567,): 1}, (k,))
 
     check_states(f, POST_FAIL)
 

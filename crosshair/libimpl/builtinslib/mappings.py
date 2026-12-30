@@ -20,7 +20,6 @@ from crosshair.core import (
     deep_realize,
     normalize_pytype,
     proxy_for_type,
-    python_type,
     realize,
     register_patch,
     register_type,
@@ -657,10 +656,6 @@ def _dict_repr(self):  # de-optimize
 def _dict_get(self: dict, key, default=None):
     # Special handling for when concrete dict might be indexed by a symbolic key:
     with NoTracing():
-        if hasattr(self, "__ch_pytype__") and python_type(self) is dict:
-            bound_method = getattr(self, "get")
-            with ResumedTracing():
-                return bound_method(key, default)
         # We might check for CrossHairValue, but we also want to cover cases where the
         # key is, for instance, a tuple with symbolic contents. Err on the side of
         # assuming the key is symbolic.
@@ -684,7 +679,7 @@ def make_registrations() -> None:
     register_patch(dict.items, with_checked_self(dict, "items"))
     register_patch(dict.keys, with_checked_self(dict, "keys"))
     # TODO: dict.update (concrete w/ symbolic argument), __getitem__, & more?
-    register_patch(dict.get, _dict_get)
+    register_patch(dict.get, with_checked_self(dict, "get", _dict_get))
     register_patch(dict.values, with_checked_self(dict, "values"))
     for method_name in ("clear", "pop", "popitem", "setdefault", "update"):
         register_patch(getattr(dict, method_name), with_checked_self(dict, method_name))

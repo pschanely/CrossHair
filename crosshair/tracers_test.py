@@ -1,4 +1,5 @@
 import dis
+import functools
 import gc
 import sys
 
@@ -318,6 +319,96 @@ def test_resumed_tracing_in_untraced_frame_intercepts_calls():
         with NoTracing():
             assert examplefn(42) == 1
             assert entered_without_tracing() == 2
+
+
+def passthrough(fn):
+    @functools.wraps(fn)
+    def wrapper(*a):
+        return fn(*a)
+
+    return wrapper
+
+
+def another_passthrough(fn):
+    @functools.wraps(fn)
+    def another_wrapper(*a):
+        return fn(*a)
+
+    return another_wrapper
+
+
+def add_ten(x):
+    return examplefn(x) + 10
+
+
+def add_hundred(x):
+    return examplefn(x) + 100
+
+
+@pytest.mark.parametrize(
+    "patch", [passthrough(add_ten), another_passthrough(passthrough(add_ten))]
+)
+def test_wrapped_patch_can_call_original(patch):
+    with COMPOSITE_TRACER, PushedModule(PatchingModule({examplefn: patch})):
+        assert examplefn(42) == 11
+
+
+def test_stacked_wrapped_patches_each_call_the_next_layer():
+    patching = PatchingModule({examplefn: passthrough(add_ten)})
+    patching.add({examplefn: another_passthrough(add_hundred)})
+    with COMPOSITE_TRACER, PushedModule(patching):
+        assert examplefn(42) == 111
+
+
+def test_patch_can_wrap_the_patch_below_it():
+    patching = PatchingModule({examplefn: add_ten})
+    patching.add({examplefn: passthrough(add_ten)})
+    with COMPOSITE_TRACER, PushedModule(patching):
+        assert examplefn(42) == 11
+
+
+def test_patch_can_wrap_a_patch_further_below():
+    patching = PatchingModule({examplefn: add_ten})
+    patching.add({examplefn: add_hundred})
+    upper = passthrough(add_ten)
+    patching.add({examplefn: upper})
+    with COMPOSITE_TRACER, PushedModule(patching):
+        assert examplefn(42) == 11
+    patching.pop({examplefn: upper})
+    with COMPOSITE_TRACER, PushedModule(patching):
+        assert examplefn(42) == 111
+
+
+def test_pop_removes_wrapped_patches():
+    lower, upper = passthrough(add_ten), another_passthrough(add_hundred)
+    patching = PatchingModule({examplefn: lower})
+    nextfn, overrides = dict(patching.nextfn), dict(patching.overrides)
+    patching.add({examplefn: upper})
+    assert len(patching.nextfn) == 4
+    patching.pop({examplefn: upper})
+    assert patching.nextfn == nextfn
+    assert patching.overrides == overrides
+    patching.pop({examplefn: lower})
+    assert patching.nextfn == {}
+    assert patching.overrides == {examplefn: examplefn}
+
+
+def test_recursive_calls_of_wrapped_original_are_intercepted():
+    calls = []
+
+    def countdown(n):
+        return 0 if n == 0 else countdown(n - 1)
+
+    @functools.wraps(countdown)
+    def patch(n):
+        calls.append(n)
+        return countdown(n)
+
+    patching = PatchingModule({countdown: lambda n: countdown(n)})
+    patching.add({countdown: patch})
+    with COMPOSITE_TRACER, PushedModule(patching):
+        countdown(2)
+    assert calls == [2, 1, 0]
 
 
 @needs_sys_monitoring
