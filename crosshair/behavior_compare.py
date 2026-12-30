@@ -47,6 +47,7 @@ from crosshair.core import (
     RESOURCE_EXHAUSTION_EXCEPTIONS,
     Patched,
     deep_realize,
+    is_resource_exhaustion,
     pin_to,
     proxy_for_type,
     suspected_proxy_intolerance_exception,
@@ -770,7 +771,7 @@ def run_symbolic_pinned(
                     res.exc, Exception
                 ) and suspected_proxy_intolerance_exception(res.exc):
                     return SkipReason.UNSUPPORTED
-                if isinstance(res.exc, RESOURCE_EXHAUSTION_EXCEPTIONS):
+                if is_resource_exhaustion(res.exc):
                     return SkipReason.EXHAUSTED
                 return res
             except IgnoreAttempt:

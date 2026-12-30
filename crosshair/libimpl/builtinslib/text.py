@@ -1,6 +1,7 @@
 import collections.abc
 import re
 from collections import UserString
+from itertools import zip_longest
 from numbers import Integral
 from sys import version_info
 from typing import List, Mapping, Sequence, Type, TypeVar, Union
@@ -383,18 +384,30 @@ class AbcString(collections.abc.Sequence, collections.abc.Hashable):
     def replace(self, old, new, count=-1):
         oldpoints = self._ch_operand_points(old)
         self._ch_operand_points(new)  # validate the replacement's type
-        if count == 0:
+        oldlen = len(oldpoints)
+        parts: List["AbcString"] = []
+        rest = self
+        while count != 0:
+            if oldlen == 0:
+                # starts with rest[:0] to keep the type of self
+                parts.append(rest[:0] + new + rest[:1])
+                if len(rest) == 0:
+                    break
+                rest = rest[1:]
+            else:
+                idx = rest.find(old)
+                if idx == -1:
+                    break
+                parts.append(rest[:idx] + new)
+                rest = rest[idx + oldlen :]
+            count -= 1
+        if not parts:
             return self
-        if len(self) == 0:
-            if len(oldpoints) == 0:
-                return self._ch_make(self._ch_operand_points(new))
-            return self
-        if len(oldpoints) == 0:
-            return new + self[:1] + self[1:].replace(old, new, count - 1)
-        prefix, match, suffix = self.partition(old)
-        if len(match) == 0:
-            return self
-        return prefix + new + suffix.replace(old, new, count - 1)
+        parts.append(rest)
+        while len(parts) > 1:  # in pairs, so that concatenations don't nest deeply
+            pairs = zip_longest(parts[::2], parts[1::2])
+            parts = [a if b is None else a + b for a, b in pairs]
+        return parts[0]
 
     def rfind(self, sub, start=None, end=None):
         return self._find(sub, start, end, from_right=True)
@@ -433,15 +446,18 @@ class AbcString(collections.abc.Sequence, collections.abc.Hashable):
         seplen = len(self._ch_operand_points(sep))
         if seplen == 0:
             raise ValueError("empty separator")
-        if maxsplit == 0:
-            return [self[:]]
-        last_occurence = self.rfind(sep)
-        if last_occurence == -1:
-            return [self[:]]
-        new_maxsplit = -1 if maxsplit < 0 else maxsplit - 1
-        ret = self[:last_occurence].rsplit(sep, new_maxsplit)
-        ret.append(self[last_occurence + seplen :])
-        return ret
+        parts: List["AbcString"] = []
+        rest = self
+        while maxsplit != 0:
+            idx = rest.rfind(sep)
+            if idx == -1:
+                break
+            parts.append(rest[idx + seplen :])
+            rest = rest[:idx]
+            maxsplit = -1 if maxsplit < 0 else maxsplit - 1
+        parts.append(rest[:])
+        parts.reverse()
+        return parts
 
     def _rsplit_whitespace_default(self, maxsplit: int):
         parts: List["AbcString"] = []
@@ -470,15 +486,17 @@ class AbcString(collections.abc.Sequence, collections.abc.Hashable):
         seplen = len(self._ch_operand_points(sep))
         if seplen == 0:
             raise ValueError("empty separator")
-        if maxsplit == 0:
-            return [self[:]]
-        first_occurence = self.find(sep)
-        if first_occurence == -1:
-            return [self[:]]
-        new_maxsplit = -1 if maxsplit < 0 else maxsplit - 1
-        ret = [self[:first_occurence]]
-        ret.extend(self[first_occurence + seplen :].split(sep, new_maxsplit))
-        return ret
+        parts: List["AbcString"] = []
+        rest = self
+        while maxsplit != 0:
+            idx = rest.find(sep)
+            if idx == -1:
+                break
+            parts.append(rest[:idx])
+            rest = rest[idx + seplen :]
+            maxsplit = -1 if maxsplit < 0 else maxsplit - 1
+        parts.append(rest[:])
+        return parts
 
     def _split_whitespace_default(self, maxsplit: int):
         parts: List["AbcString"] = []
@@ -501,15 +519,19 @@ class AbcString(collections.abc.Sequence, collections.abc.Hashable):
             raise TypeError
         points = self._ch_codepoints
         mylen = len(points)
+        lines: List["AbcString"] = []
+        start = 0
         for idx, point in enumerate(points):
-            if not self._ch_is_line_break(point):
+            if idx < start or not self._ch_is_line_break(point):
                 continue
             end = idx + 1
             if point == 13 and end < mylen and points[end] == 10:  # \r\n
                 end += 1
-            token = self[:end] if keepends else self[:idx]
-            return [token] + self[end:].splitlines(keepends)
-        return [self[:]] if mylen > 0 else []
+            lines.append(self[start:end] if keepends else self[start:idx])
+            start = end
+        if start < mylen:
+            lines.append(self[start:])
+        return lines
 
     def startswith(self, prefix, start=None, end=None):
         if isinstance(prefix, tuple):

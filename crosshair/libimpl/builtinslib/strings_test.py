@@ -737,6 +737,45 @@ def test_str_rsplit():
         assert parts == ["a:b", "c"]
 
 
+@pytest.mark.parametrize(
+    "unit,method,args",
+    [
+        ("ab", "replace", ("a", "xy")),
+        ("ab", "replace", ("", "-")),
+        ("ab", "split", ("a",)),
+        ("ab", "rsplit", ("a",)),
+        ("a\n", "splitlines", ()),
+        (b"ab", "replace", (b"a", b"xy")),
+        (b"ab", "split", (b"a",)),
+    ],
+)
+def test_many_matches(unit, method, args, space):
+    concrete = unit * 1500
+    symbolic = proxy_for_type(type(unit), "symbolic")
+    with ResumedTracing():
+        space.add(symbolic == unit[-1:])
+        result = getattr(concrete[:-1] + symbolic, method)(*args)
+    assert deep_realize(result) == getattr(concrete, method)(*args)
+
+
+def test_bytes_replace_keeps_replacement_length_symbolic():
+    def f(new: bytes) -> bytes:
+        """post: len(_) == 2 + len(new)"""
+        return b"a-b".replace(b"-", new)
+
+    check_states(f, CONFIRMED)
+
+
+@pytest.mark.parametrize("self_type,new_type", [(bytearray, bytes), (bytes, bytearray)])
+def test_bytes_replace_empty_keeps_receiver_type(space, self_type, new_type):
+    new = proxy_for_type(new_type, "new")
+    with ResumedTracing():
+        space.add(new == b"a")
+        result = deep_realize(self_type(b"").replace(b"", new))
+    assert type(result) is self_type
+    assert result == b"a"
+
+
 def test_str_split_symbolic_separator(space):
     sep = proxy_for_type(str, "sep")
     mx = proxy_for_type(int, "mx")

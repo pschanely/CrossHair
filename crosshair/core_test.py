@@ -1,4 +1,5 @@
 import abc
+import ctypes
 import dataclasses
 import enum
 import functools
@@ -1519,6 +1520,22 @@ def test_spurious_recursion_error_is_not_reported() -> None:
         with NoTracing():
             if isinstance(x, SymbolicInt):
                 raise RecursionError
+        return x
+
+    check_states(f, CANNOT_CONFIRM)
+
+
+def test_recursion_error_inside_ctypes_is_not_reported() -> None:
+    class Argument:
+        @property
+        def _as_parameter_(self):
+            raise RecursionError
+
+    def f(x: int) -> int:
+        """post: True"""
+        with NoTracing():
+            if isinstance(x, SymbolicInt):
+                ctypes.pythonapi.Py_IncRef(Argument())
         return x
 
     check_states(f, CANNOT_CONFIRM)
