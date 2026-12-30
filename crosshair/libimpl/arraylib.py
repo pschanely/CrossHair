@@ -5,14 +5,17 @@ from typing import Any, BinaryIO, Dict, Iterable, List, Optional, Sequence, Tupl
 
 from crosshair import SymbolicFactory, realize, register_patch, smt
 from crosshair.core import register_type
+from crosshair.libimpl.builtinslib import SymbolicBool
+from crosshair.libimpl.builtinslib.byteslike import BytesLike
 from crosshair.libimpl.builtinslib.sequences import (
     ShellMutableSequence,
     SymbolicArrayBasedUniformTuple,
+    as_index,
     check_idx,
 )
 from crosshair.statespace import StateSpace
-from crosshair.tracers import NoTracing
-from crosshair.util import CrossHairValue, name_of_type
+from crosshair.tracers import NoTracing, ResumedTracing
+from crosshair.util import CrossHairValue, assert_tracing, name_of_type
 
 
 def _int_bounds(typecode: str) -> Tuple[int, int]:
@@ -53,19 +56,68 @@ def make_array(creator: SymbolicFactory) -> object:
     return SymbolicArray(code, nums)
 
 
-def check_int(item, minval, maxval):
-    if not (minval <= item < maxval):
+@assert_tracing(True)
+def _as_array_item(value: Any, minval: int, maxval: int) -> int:
+    """Convert to the int that an integer array stores, keeping symbolics symbolic."""
+    value = as_index(value)
+    with NoTracing():
+        if isinstance(value, (bool, SymbolicBool)):
+            value = value.__int__()
+    if not (minval <= value < maxval):
         raise OverflowError
-    return item
+    return value
 
 
-def _array(typecode: str, iterable: Iterable = ()):
-    realized_type = realize(typecode)
-    bounds = INT_TYPE_BOUNDS.get(typecode)
-    if bounds:
-        args = [check_int(x, *bounds) for x in iterable]
-        return SymbolicArray(realized_type, args)
-    return array(realized_type, realize(iterable))
+@assert_tracing(True)
+def _as_byte_buffer(value: Any) -> Any:
+    """Return a bytes-like equivalent of any buffer with single-byte items."""
+    with NoTracing():
+        if isinstance(value, (bytes, bytearray, BytesLike)):
+            return value
+        value = realize(value)
+    try:
+        view = memoryview(value)
+    except TypeError:
+        raise TypeError(
+            f"a bytes-like object is required, not '{name_of_type(type(value))}'"
+        ) from None
+    if view.itemsize != 1:
+        raise TypeError("a bytes-like object is required")
+    if not view.c_contiguous:
+        raise BufferError("memoryview: underlying buffer is not C-contiguous")
+    return view.cast("B")
+
+
+def _array(typecode: str, initializer: Iterable = (), /) -> Any:
+    typecode = realize(typecode)
+    if typecode not in INT_TYPE_BOUNDS:
+        return array(typecode, realize(initializer))
+    unusable_kind = None
+    if isinstance(initializer, str):
+        unusable_kind = "str"
+    elif isinstance(initializer, array) and initializer.typecode in ("u", "w"):
+        unusable_kind = "unicode array"
+    if unusable_kind is not None:
+        raise TypeError(
+            f"cannot use a {unusable_kind} to initialize an array"
+            f" with typecode '{typecode}'"
+        )
+    ret = SymbolicArray(typecode)
+    if isinstance(initializer, (bytes, bytearray)):
+        ret.frombytes(initializer)
+    else:
+        ret.extend(iter(initializer))
+    return ret
+
+
+class _AbsentAttribute:
+    """Hide an attribute that a superclass provides."""
+
+    def __set_name__(self, owner: type, name: str) -> None:
+        self._name = name
+
+    def __get__(self, instance: object, owner: Optional[type] = None) -> Any:
+        raise AttributeError(f"'array.array' object has no attribute '{self._name}'")
 
 
 class SymbolicArray(
@@ -88,12 +140,8 @@ class SymbolicArray(
             self.inner = realized
             return realized
 
-    def _iter_checker(self, items: Iterable[int]) -> Iterable[int]:
-        bounds = INT_TYPE_BOUNDS.get(self.typecode)
-        if bounds:
-            return (check_int(i, *bounds) for i in items)
-        else:
-            return items
+    def _as_item(self, value: Any) -> int:
+        return _as_array_item(value, *INT_TYPE_BOUNDS[self.typecode])
 
     __hash__ = None  # type: ignore
 
@@ -135,29 +183,35 @@ class SymbolicArray(
         return self
 
     def __setitem__(self, k, v):
-        bounds = INT_TYPE_BOUNDS.get(self.typecode)
-        if bounds is not None:
-            if isinstance(k, slice):
-                v = self._iter_checker(v)
-            elif isinstance(k, numbers.Integral):
-                k = check_idx(k, len(self))
-                check_int(v, *bounds)
-        return super().__setitem__(k, v)
+        if isinstance(k, slice):
+            if not isinstance(v, array):
+                raise TypeError(
+                    f'can only assign array (not "{name_of_type(type(v))}")'
+                    " to array slice"
+                )
+            if self.typecode != v.typecode:
+                raise TypeError("bad argument type for built-in operation")
+        elif isinstance(k, numbers.Integral):
+            k = check_idx(k, len(self))
+            v = self._as_item(v)
+        super().__setitem__(k, v)
 
     def _spawn(self, items: Sequence) -> ShellMutableSequence:
         return SymbolicArray(self.typecode, items)
 
     def append(self, value) -> None:
-        bounds = INT_TYPE_BOUNDS.get(self.typecode)
-        if bounds:
-            check_int(value, *bounds)
-        return super().append(value)
+        super().append(self._as_item(value))
 
     def buffer_info(self) -> Tuple[int, int]:
         return self._realized_inner().buffer_info()
 
     def byteswap(self) -> None:
         self._realized_inner().byteswap()
+
+    if sys.version_info < (3, 13):
+        clear = _AbsentAttribute()  # type: ignore[assignment]
+
+    copy = _AbsentAttribute()  # type: ignore[assignment]
 
     # count() handled by superclass
 
@@ -166,22 +220,21 @@ class SymbolicArray(
             raise TypeError("can only extend with array of same kind")
         checked: List[int] = []
         try:
-            checked.extend(self._iter_checker(nums))
+            checked.extend(map(self._as_item, nums))
         finally:
             super().extend(checked)
 
-    def frombytes(self, b: bytes) -> None:
-        if not isinstance(b, (bytes, bytearray, memoryview)):
-            raise TypeError(
-                f"a bytes-like object is required, not '{type(b).__name__}'"
-            )
+    def frombytes(self, b: Any) -> None:
+        b = _as_byte_buffer(b)
         itemsize = self.itemsize
         if len(b) % itemsize != 0:
             raise ValueError("bytes length not a multiple of item size")
         signed = INT_TYPE_BOUNDS[self.typecode][0] < 0
-        self.extend(
-            int.from_bytes(b[i : i + itemsize], sys.byteorder, signed=signed)
-            for i in range(0, len(b), itemsize)
+        super().extend(
+            [
+                int.from_bytes(b[i : i + itemsize], sys.byteorder, signed=signed)
+                for i in range(0, len(b), itemsize)
+            ]
         )
 
     def fromfile(self, fd: BinaryIO, num_bytes: int) -> None:
@@ -190,16 +243,21 @@ class SymbolicArray(
     def fromlist(self, nums: List) -> None:
         if not isinstance(nums, list):
             raise TypeError("arg must be list")
-        super().extend(list(self._iter_checker(nums)))
+        super().extend(list(map(self._as_item, nums)))
 
     def fromunicode(self, s: str) -> None:
         self._realized_inner().fromunicode(s)
 
     # index() handled by superclass
-    # insert() handled by superclass
+
+    def insert(self, index: int, value: int) -> None:
+        super().insert(index, self._as_item(value))
+
     # pop() handled by superclass
     # remove() handled by superclass
     # reverse() handled by superclass
+
+    sort = _AbsentAttribute()  # type: ignore[assignment]
 
     def tobytes(self) -> bytes:
         return self._realized_inner().tobytes()
