@@ -1,3 +1,4 @@
+import dataclasses
 import dis
 import gc
 import math
@@ -871,3 +872,88 @@ def test_fstring_repr_does_not_short_circuit():
     with patch("crosshair.core.consider_shortcircuit", record):
         check_states(f, POST_FAIL)
     assert skipped == []
+
+
+@dataclasses.dataclass
+class Point:
+    x: int
+    y: int
+
+
+def _match_builtin(o: object) -> bool:
+    """post: _"""
+    match o:
+        case str():
+            return False
+    return True
+
+
+def _match_later_case(o: object) -> bool:
+    """post: _"""
+    match o:
+        case int():
+            return True
+        case str("ab"):
+            return False
+    return True
+
+
+def _match_captured_value(o: object) -> bool:
+    """post: _"""
+    match o:
+        case int() | str() as value:
+            return value != 42
+    return True
+
+
+def _match_attributes(o: object) -> bool:
+    """post: _"""
+    match o:
+        case Point(3, y=y):
+            return y != 5
+    return True
+
+
+def _match_nested(items: List[object]) -> bool:
+    """post: _"""
+    match items:
+        case [int(), str(s)]:
+            return s != "a"
+    return True
+
+
+@pytest.mark.parametrize(
+    "fn",
+    [
+        _match_builtin,
+        _match_later_case,
+        _match_captured_value,
+        _match_attributes,
+        _match_nested,
+    ],
+)
+def test_class_pattern_on_unknown_type(fn):
+    check_states(fn, POST_FAIL)
+
+
+def test_class_pattern_keeps_identity(space):
+    o = proxy_for_type(object, "o")
+    with ResumedTracing():
+        space.add(isinstance(o, int))
+        match o:
+            case str():
+                assert False
+            case int(captured):
+                assert captured is o
+            case _:
+                assert False
+
+
+def test_class_pattern_with_too_many_positionals(space):
+    o = proxy_for_type(object, "o")
+    with ResumedTracing():
+        space.add(isinstance(o, int))
+        with pytest.raises(TypeError, match="1 positional sub-pattern"):
+            match o:
+                case int(_, _):
+                    pass

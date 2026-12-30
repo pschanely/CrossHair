@@ -2605,6 +2605,10 @@ def _issubclass(subclass, superclass):
     with NoTracing():
         if not isinstance(subclass, (type, SymbolicType)):
             raise TypeError
+        if isinstance(subclass, SymbolicType) and typing_inspect.is_union_type(
+            superclass
+        ):
+            superclass = superclass.__args__
         if type(superclass) is tuple:
             for cur_super in superclass:
                 if _issubclass(subclass, cur_super):

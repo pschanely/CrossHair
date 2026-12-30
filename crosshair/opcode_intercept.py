@@ -4,7 +4,17 @@ import weakref
 from collections import defaultdict
 from collections.abc import MutableMapping, Set
 from types import CodeType, FrameType
-from typing import Any, Callable, Iterable, List, Mapping, Optional, Tuple, Union
+from typing import (
+    Any,
+    Callable,
+    Dict,
+    Iterable,
+    List,
+    Mapping,
+    Optional,
+    Tuple,
+    Union,
+)
 
 from crosshair import smt
 from crosshair.core import (
@@ -21,6 +31,7 @@ from crosshair.libimpl.builtinslib import (
     python_types_using_atomic_symbolics,
 )
 from crosshair.libimpl.builtinslib.mappings import SimpleDict, dict_items, dict_keys
+from crosshair.libimpl.builtinslib.objects import SymbolicObject
 from crosshair.libimpl.builtinslib.sequences import (
     SliceView,
     SymbolicList,
@@ -58,6 +69,7 @@ SET_ADD = dis.opmap["SET_ADD"]
 UNARY_NOT = dis.opmap["UNARY_NOT"]
 TO_BOOL = dis.opmap.get("TO_BOOL", 256)
 IS_OP = dis.opmap["IS_OP"]
+MATCH_CLASS = dis.opmap["MATCH_CLASS"]
 BINARY_MODULO = dis.opmap.get("BINARY_MODULO", 256)
 BINARY_OP = dis.opmap.get("BINARY_OP", 256)
 LOAD_COMMON_CONSTANT = dis.opmap.get("LOAD_COMMON_CONSTANT", 256)
@@ -687,6 +699,54 @@ class IdentityInterceptor(TracingModule):
             frame_stack_write(frame, -2, arg2.__ch_realize__())
 
 
+_MATCH_SELF_FLAG = 1 << 22  # _Py_TPFLAGS_MATCH_SELF
+_MATCH_SELF_ATTR = "__ch_match_self__"
+
+
+class _MatchSubject:
+    def __init__(self, subject: SymbolicObject):
+        self._subject = subject
+
+    def __getattribute__(self, name: str) -> object:
+        subject = object.__getattribute__(self, "_subject")
+        return subject if name == _MATCH_SELF_ATTR else getattr(subject, name)
+
+
+class _MatchClass(type):
+    """
+    Stands in for the class in a class pattern.
+
+    The interpreter calls __instancecheck__ with tracing enabled.
+    """
+
+    _ch_class: type
+
+    def __instancecheck__(self, instance: object) -> bool:
+        subject = object.__getattribute__(instance, "_subject")
+        return isinstance(subject, self._ch_class)
+
+
+class MatchClassInterceptor(TracingModule):
+    """Make class patterns work like isinstance() on values of unknown type."""
+
+    opcodes_wanted = frozenset([MATCH_CLASS])
+
+    def trace_op(self, frame: FrameType, codeobj: CodeType, codenum: int) -> None:
+        subject = frame_stack_read(frame, -3)
+        if type(subject) is not SymbolicObject:
+            return
+        cls = frame_stack_read(frame, -2)
+        if not isinstance(cls, type):
+            return
+        namespace: Dict[str, object] = {"_ch_class": cls}
+        if hasattr(cls, "__match_args__"):
+            namespace["__match_args__"] = cls.__match_args__
+        elif cls.__flags__ & _MATCH_SELF_FLAG:
+            namespace["__match_args__"] = (_MATCH_SELF_ATTR,)
+        frame_stack_write(frame, -3, _MatchSubject(subject))
+        frame_stack_write(frame, -2, _MatchClass(cls.__name__, (), namespace))
+
+
 class ModuloInterceptor(TracingModule):
     opcodes_wanted = frozenset([BINARY_MODULO, BINARY_OP])
     assert BINARY_MODULO != BINARY_OP
@@ -772,5 +832,6 @@ def make_registrations():
     register_opcode_patch(NotInterceptor())
     register_opcode_patch(SetAddInterceptor())
     register_opcode_patch(IdentityInterceptor())
+    register_opcode_patch(MatchClassInterceptor())
     register_opcode_patch(ModuloInterceptor())
     register_opcode_patch(DictViewOperatorInterceptor())
