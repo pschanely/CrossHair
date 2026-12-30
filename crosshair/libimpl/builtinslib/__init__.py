@@ -21,7 +21,6 @@ from typing import (
     Callable,
     Dict,
     Final,
-    Hashable,
     Iterable,
     List,
     MutableMapping,
@@ -88,7 +87,6 @@ from crosshair.util import (
     assert_tracing,
     debug,
     fully_qualified_name,
-    is_hashable,
     is_iterable,
     memo,
     name_of_type,
@@ -2499,18 +2497,6 @@ def _hasattr(obj: object, name: str) -> bool:
     return hasattr(obj, name)
 
 
-def _hash(obj: Hashable) -> int:
-    """
-    post[]: smt_and(-2**63 <= _, _ < 2**63)
-    """
-    # Skip the built-in hash if possible, because it requires the output
-    # to be a native int.
-    with NoTracing():
-        if not is_hashable(obj):
-            return hash(obj)  # error in the native way
-    return invoke_dunder(obj, "__hash__")
-
-
 _ORD_OF_ZERO = ord("0")
 
 
@@ -2891,7 +2877,6 @@ def make_registrations():
     register_patch(filter, _filter)
     register_patch(getattr, _getattr)
     register_patch(hasattr, _hasattr)
-    register_patch(hash, _hash)
     register_patch(hex, with_realized_args(hex))
     register_patch(isinstance, _isinstance)
     register_patch(issubclass, _issubclass)
@@ -2950,11 +2935,13 @@ def make_registrations():
     strings.make_registrations()
     byteslike.make_registrations()
     objects.make_registrations()
+    hashing.make_registrations()
 
 
 # Submodules import from this module, so they are imported last.
 from crosshair.libimpl.builtinslib import (
     byteslike,
+    hashing,
     mappings,
     objects,
     sequences,
