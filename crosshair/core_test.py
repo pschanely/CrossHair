@@ -22,6 +22,7 @@ from crosshair.core import (
     proxy_for_class,
     proxy_for_type,
     run_checkables,
+    with_symbolic_self,
 )
 from crosshair.core_and_libs import (
     AnalysisKind,
@@ -39,6 +40,7 @@ from crosshair.libimpl.builtinslib import (
     SymbolicBool,
     SymbolicInt,
 )
+from crosshair.libimpl.builtinslib.sequences import SymbolicRange
 from crosshair.libimpl.builtinslib.strings import AnySymbolicStr
 from crosshair.options import DEFAULT_OPTIONS, AnalysisOptionSet
 from crosshair.statespace import (
@@ -729,6 +731,19 @@ def test_methods_directly(method_name) -> None:
     messages = analyze_any(walk_qualname(Person, method_name), AnalysisOptionSet())
     actual, expected = check_messages(messages, state=MessageType.CONFIRMED)
     assert actual == expected
+
+
+def test_with_symbolic_self_uses_fallback_only_without_symbolics(space):
+    def fallback(self, value):
+        return ("fallback", range.count(self, value))
+
+    patch = with_symbolic_self(SymbolicRange, range.count, fallback)
+    x = proxy_for_type(int, "x")
+    concrete_range = range(3)
+    with ResumedTracing():
+        space.add(x == 1)
+        assert patch(concrete_range, 1) == ("fallback", 1)
+        assert patch(concrete_range, x) == 1
 
 
 def test_extend_namedtuple(space) -> None:

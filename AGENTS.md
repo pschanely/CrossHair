@@ -57,7 +57,7 @@ The repo ships a **devcontainer** (`.devcontainer/`) that matches CI (dev deps, 
   - CrossHair patching is **not like regular monkey-patching**
     - You never need import the "original" version of some function - the function never changes.
     - CrossHair uses function identity to intercept calls
-  - To call the unpatched version of a function, you can either call it directly from the function body of its patch, or disable tracing.
+  - To call the unpatched version of a function, you can either call it directly from the function body of its patch (or of a function that the patch wraps, per `__wrapped__`), or disable tracing.
   - Nest NoTracing and ResumedTracing blocks inside each other to toggle tracing. It's ok to nest NoTracing inside NoTracing (or ResumedTracing inside ResumedTracing), but the inner block effectively does nothing.
   - The symbolic-vs-conrete duality complicates type annotations. Our convention: annotate parameters according to the tracing state you expect. For example, a function that takes a (symbolic or concrete) int is:
     - Annotated with `Union[int, SymbolicInt]` when tracing will be off
