@@ -277,6 +277,7 @@ def make_registrations():
     register_type(
         collections.abc.MutableMapping, lambda p, kt=Any, vt=Any: p(Dict[kt, vt])
     )  # type: ignore
+
     def _make_ordered_dict(p, kt=Any, vt=Any):
         d = p(Dict[kt, vt])
         with ResumedTracing():
@@ -292,9 +293,7 @@ def make_registrations():
         _make_ordered_dict,
     )  # type: ignore
     # TODO: This implementation of Counter probably over-realizes the symbolic map it is given:
-    register_type(
-        collections.Counter, _make_counter
-    )  # type: ignore
+    register_type(collections.Counter, _make_counter)  # type: ignore
     # TODO: MappingView is missing
     register_type(
         collections.abc.ItemsView,
