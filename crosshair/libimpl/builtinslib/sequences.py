@@ -937,17 +937,17 @@ class SymbolicArrayBasedUniformTuple(SymbolicSequence):
             space = context_statespace()
             arr_var, _ = self.var
             len_int = self._len_int
-            idx = 0
-            while idx < len_int:
+        idx = 0
+        while idx < len_int:
+            with NoTracing():
                 val = smt_to_ch_value(
                     space,
                     self.heap,
                     smt.select(arr_var, smt.int_val(idx)),
                     self.val_pytype,
                 )
-                with ResumedTracing():
-                    yield val
-                idx += 1
+            yield val
+            idx += 1
 
     def __add__(self, other: object):
         if isinstance(other, collections.abc.Sequence):
@@ -1311,16 +1311,15 @@ class SymbolicBoundedIntTuple(collections.abc.Sequence):
         with NoTracing():
             my_len = self._len
             created_vars = self._created_vars
-            idx = 0
-            while True:
-                needed_size = idx + 1
-                with ResumedTracing():
-                    if not (idx < my_len):
-                        return
-                self._create_up_to(needed_size)
-                with ResumedTracing():
-                    yield created_vars[idx]
-                idx += 1
+        idx = 0
+        while True:
+            if not (idx < my_len):
+                return
+            with NoTracing():
+                self._create_up_to(idx + 1)
+                val = created_vars[idx]
+            yield val
+            idx += 1
 
     def __add__(self, other: object):
         if isinstance(other, collections.abc.Sequence):

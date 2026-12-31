@@ -524,9 +524,9 @@ class SymbolicDict(SymbolicDictOrSet, collections.abc.Mapping):
                 # So, remove?
                 with ResumedTracing():
                     check_hashable(k)
-                for self_k in iter(self):
-                    if self_k is k or self_k == k:
-                        return self[self_k]
+                    for self_k in iter(self):
+                        if self_k is k or self_k == k:
+                            return self[self_k]
                 raise KeyError
             possibly_missing = smt.select(self._arr(), smt_key)
             is_missing = smt.apply(self.val_missing_checker, possibly_missing)
@@ -557,7 +557,8 @@ class SymbolicDict(SymbolicDictOrSet, collections.abc.Mapping):
             val_constructor = self.val_constructor
             val_sort = self.smt_val_sort
             is_missing = self.val_missing_checker
-            while True:
+        while True:
+            with NoTracing():
                 split = splits.get(arr_var)
                 if split is None:
                     if not SymbolicBool(smt.gt(len_var, smt.int_val(idx))).__bool__():
@@ -582,9 +583,9 @@ class SymbolicDict(SymbolicDictOrSet, collections.abc.Mapping):
                     splits.record(arr_var, split)
                 idx += 1
                 yieldval = smt_to_ch_value(space, self.heap, split.key, self.key_pytype)
-                with ResumedTracing():
-                    yield yieldval
-                arr_var = split.remaining
+            yield yieldval
+            arr_var = split.remaining
+        with NoTracing():
             # In this conditional, we reconcile the parallel symbolic variables for
             # length and contents:
             if space.choose_possible(

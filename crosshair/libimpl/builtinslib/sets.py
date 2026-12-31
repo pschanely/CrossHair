@@ -637,7 +637,8 @@ class SymbolicFrozenSet(SymbolicDictOrSet, FrozenSetBase):
             arr_sort = smt.array_sort(key_sort, smt.bool_sort)
             keys_on_heap = key_sort == HeapRef
             already_yielded = []
-            while True:
+        while True:
+            with NoTracing():
                 split = splits.get(arr_var)
                 if split is None:
                     if not SymbolicBool(smt.gt(len_var, smt.int_val(idx))).__bool__():
@@ -657,21 +658,17 @@ class SymbolicFrozenSet(SymbolicDictOrSet, FrozenSetBase):
                     splits.record(arr_var, split)
                 idx += 1
                 ch_value = smt_to_ch_value(space, self.heap, split.key, self.key_pytype)
-                with ResumedTracing():
-                    if keys_on_heap:
-                        # need to confirm that we do not yield two keys that are __eq__
-                        for previous_value in already_yielded:
-                            unequal = ch_value != previous_value
-                            with NoTracing():
-                                if not prefer_true(unequal):
-                                    raise IgnoreAttempt("Duplicate items in set")
-                        already_yielded.append(ch_value)
-                    # NOTE: yield from within tracing/notracing context managers should
-                    # be avoided. In the case of a NoTracing + ResumedTracing (only!),
-                    # this work out, because it leaves the config stack as it left it,
-                    # and, whenever __del__ runs, it also won't harm the config stack.
-                    yield ch_value
-                arr_var = split.remaining
+            if keys_on_heap:
+                # need to confirm that we do not yield two keys that are __eq__
+                for previous_value in already_yielded:
+                    unequal = ch_value != previous_value
+                    with NoTracing():
+                        if not prefer_true(unequal):
+                            raise IgnoreAttempt("Duplicate items in set")
+                already_yielded.append(ch_value)
+            yield ch_value
+            arr_var = split.remaining
+        with NoTracing():
             # In this conditional, we reconcile the parallel symbolic variables for length
             # and contents:
             if space.choose_possible(
