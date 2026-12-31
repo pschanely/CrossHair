@@ -118,14 +118,16 @@ class SetBase(CrossHairValue):
 
     def difference(self, *itrs):
         if not itrs:
-            return self.copy()
+            with NoTracing():
+                return copy.copy(self)
         for itr in itrs:
             self = self.__sub__(_force_arg_to_set(itr))
         return self
 
     def intersection(self, *itrs):
         if not itrs:
-            return self.copy()
+            with NoTracing():
+                return copy.copy(self)
         for itr in itrs:
             self = self.__and__(_force_arg_to_set(itr))
         return self
@@ -144,7 +146,8 @@ class SetBase(CrossHairValue):
 
     def union(self, *itrs):
         if not itrs:
-            return self.copy()
+            with NoTracing():
+                return copy.copy(self)
         for itr in itrs:
             self = self.__or__(_force_arg_to_set(itr))
         return self
