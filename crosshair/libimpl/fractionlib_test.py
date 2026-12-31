@@ -91,6 +91,7 @@ def test_generated_fraction_coprime_invariants(space):
 
 def test_generated_fraction_realize_is_reduced(space):
     f = proxy_for_type(Fraction, "f")
+    space.solver.set_rlimit(1_000_000)
     r = deep_realize(f)
     assert type(r) is Fraction
     assert r.denominator > 0
