@@ -1,0 +1,13 @@
+* Fixed ``binascii.a2b_base64`` padding validation and discontinuous padding
+  handling to match CPython across Python 3.10--3.15 (including the backported
+  3.13.13+ and 3.14.4+ semantics).
+  (`see #693 <https://github.com/pschanely/CrossHair/issues/693>`__)
+* Fixed ``binascii.a2b_base64``, ``binascii.b2a_base64``,
+  ``binascii.a2b_base32``, ``binascii.b2a_base32``, and ``base64.b32encode``
+  to read raw buffer bytes (wide-item arrays, cast views, and multi-dimensional
+  C-contiguous views) and match CPython's buffer errors.
+  (`see #693 <https://github.com/pschanely/CrossHair/issues/693>`__)
+* Fixed ``binascii.a2b_base64`` and ``binascii.a2b_base32`` fallback paths to
+  realize all arguments before branching or calling CPython inside
+  ``NoTracing()``.
+  (`see #693 <https://github.com/pschanely/CrossHair/issues/693>`__)
