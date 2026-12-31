@@ -1,0 +1,7 @@
+* ``int()`` now accepts objects whose ``__int__`` or ``__index__`` method returns
+  a symbolic value, instead of raising ``TypeError``.
+  (`see #705 <https://github.com/pschanely/CrossHair/issues/705>`__)
+* ``ipaddress`` networks, interfaces, and address arithmetic now work with
+  symbolic values and keep them symbolic. Symbolic netmask strings no longer
+  cause ``NotDeterministic`` errors.
+  (`see #705 <https://github.com/pschanely/CrossHair/issues/705>`__)

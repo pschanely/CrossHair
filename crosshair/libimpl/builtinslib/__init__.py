@@ -2558,6 +2558,36 @@ def _hash(obj: Hashable) -> int:
 _ORD_OF_ZERO = ord("0")
 
 
+@assert_tracing(True)
+def _int_from_dunder(val: object) -> object:
+    """
+    Convert to a possibly symbolic int with a Python-level `__int__` or `__index__`.
+
+    Returns _MISSING if `val` has no such method.
+    """
+    with NoTracing():
+        method_name = "__int__"
+        method = lookup_dunder(type(val), method_name)
+        if method is _MISSING:
+            method_name = "__index__"
+            method = lookup_dunder(type(val), method_name)
+        if method is _MISSING or method is None or _is_unpatched_native_method(method):
+            return _MISSING
+    result = invoke_dunder(val, method_name)
+    with NoTracing():
+        if isinstance(result, SymbolicBool):
+            with ResumedTracing():
+                return result.__int__()
+        if isinstance(result, SymbolicInt):
+            return result
+        result = realize(result)
+        if isinstance(result, int):
+            return int.__int__(result)
+        raise TypeError(
+            f"{method_name} returned non-int (type {name_of_type(type(result))})"
+        )
+
+
 def _int(val: Any = 0, base=_MISSING):
     with NoTracing():
         if isinstance(val, SymbolicInt):
@@ -2589,7 +2619,12 @@ def _int(val: Any = 0, base=_MISSING):
         elif isinstance(val, CrossHairValue):
             val = deep_realize(val)
             base = deep_realize(base)
+        try_dunder = base is _MISSING and type(val) not in (int, str, float)
 
+    if try_dunder:
+        ret = _int_from_dunder(val)
+        if ret is not _MISSING:
+            return ret
     return int(val) if base is _MISSING else int(val, base=base)
 
 

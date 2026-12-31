@@ -920,6 +920,112 @@ def test_int_from_str_with_bases(space):
             int(i, base="foo")
 
 
+class _HasInt:
+    def __init__(self, value):
+        self.value = value
+
+    def __int__(self):
+        return self.value
+
+
+class _HasIndex:
+    def __init__(self, value):
+        self.value = value
+
+    def __index__(self):
+        return self.value
+
+
+class _IntWithOverride(int):
+    def __new__(cls, value):
+        self = super().__new__(cls, 0)
+        self.value = value
+        return self
+
+    def __int__(self):
+        return self.value
+
+
+class _StrWithInt(str):
+    def __new__(cls, value):
+        self = super().__new__(cls, "0")
+        self.value = value
+        return self
+
+    def __int__(self):
+        return self.value
+
+
+_INT_CONVERTIBLE_TYPES = [_HasInt, _HasIndex, _IntWithOverride, _StrWithInt]
+
+
+@pytest.mark.parametrize("cls", _INT_CONVERTIBLE_TYPES)
+def test_int_of_user_defined_class_stays_symbolic(space, cls):
+    i = proxy_for_type(int, "i")
+    with ResumedTracing():
+        converted = int(cls(i))
+        assert space.is_possible(converted == 5)
+        assert space.is_possible(converted == 6)
+        assert not space.is_possible(converted != i)
+
+
+@pytest.mark.parametrize("cls", _INT_CONVERTIBLE_TYPES)
+def test_int_of_user_defined_class_with_symbolic_bool(space, cls):
+    b = proxy_for_type(bool, "b")
+    with ResumedTracing():
+        converted = int(cls(b))
+        assert space.is_possible(converted == 0)
+        assert space.is_possible(converted == 1)
+        assert type(converted) is int
+
+
+@pytest.mark.parametrize("value", ["5", 5.0, None])
+@pytest.mark.parametrize("cls", _INT_CONVERTIBLE_TYPES)
+def test_int_of_user_defined_class_rejects_non_ints(space, cls, value):
+    symbolic = proxy_for_type(type(value), "symbolic")
+    with ResumedTracing():
+        with pytest.raises(TypeError):
+            int(cls(value))
+        with pytest.raises(TypeError):
+            int(cls(symbolic))
+
+
+def test_int_of_user_defined_class_with_base(space):
+    i = proxy_for_type(int, "i")
+    with ResumedTracing():
+        with pytest.raises(TypeError):
+            int(_HasInt(i), 10)
+
+
+def test_int_calls_user_defined_method_once(space):
+    class Counter:
+        calls = 0
+
+        def __int__(self):
+            self.calls += 1
+            return self.calls
+
+    with ResumedTracing():
+        counter = Counter()
+        assert int(counter) == 1
+        assert int(counter) == 2
+
+
+def test_int_uses_method_from_the_type(space):
+    with ResumedTracing():
+        obj = _HasInt(1)
+        obj.__int__ = lambda: 2
+        assert int(obj) == 1
+
+
+def test_int_of_user_defined_class_finds_counterexample():
+    def f(cents: int) -> bool:
+        """post: _"""
+        return int(_HasInt(cents // 100)) != 1234
+
+    check_states(f, POST_FAIL)
+
+
 def test_easy_float_from_str():
     def f(a: str) -> float:
         """
