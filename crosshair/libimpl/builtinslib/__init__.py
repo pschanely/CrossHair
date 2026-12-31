@@ -875,6 +875,8 @@ def setup_binops():
     setup_binop(_, _ALL_OPS)
 
     def _(op: BinFn, a: complex, b: SymbolicNumberAble):
+        if op not in _VALID_OPS_ON_COMPLEX_TYPES:
+            raise TypeError
         return op(a, realize(b))
 
     setup_binop(_, _ARITHMETIC_OPS.union(_BITWISE_OPS))
