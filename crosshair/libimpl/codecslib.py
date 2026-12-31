@@ -75,7 +75,7 @@ def _lookup(encoding: str) -> codecs.CodecInfo:
         try:
             return codecs.lookup("crosshair_" + encoding)
         except LookupError:
-            return _with_realized_codec_args(codecs.lookup(encoding))
+            return _with_realized_codec_args(codecs.lookup(encoding))  # type: ignore[arg-type]
 
 
 def make_registrations() -> None:
