@@ -1,0 +1,2 @@
+* Added symbolic support for ``io.BytesIO`` and ``BinaryIO`` streams.
+  (`see #151 <https://github.com/pschanely/CrossHair/issues/151>`__)

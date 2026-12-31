@@ -2952,7 +2952,7 @@ def make_registrations():
     # Text: (elsewhere - identical to str)
     # AnyStr,  (it's a type var)
 
-    register_type(typing.BinaryIO, lambda p: io.BytesIO(realize(p(bytes))))
+    register_type(typing.BinaryIO, lambda p: p(io.BytesIO))
     register_type(typing.TextIO, lambda p: p(io.StringIO))
     # TODO: handle Any/AnyStr with a custom class that accepts str/bytes interchangably?:
     register_type(typing.IO, lambda p, t=Any: p(BinaryIO) if t is bytes else p(TextIO))
