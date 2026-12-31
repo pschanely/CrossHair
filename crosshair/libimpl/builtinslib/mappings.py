@@ -17,6 +17,7 @@ from typing import (
 from crosshair import smt
 from crosshair.core import (
     SymbolicFactory,
+    check_hashable,
     deep_realize,
     normalize_pytype,
     proxy_for_type,
@@ -48,7 +49,6 @@ from crosshair.util import (
     CrossHairInternal,
     EmulatesTypeAttributes,
     IgnoreAttempt,
-    is_hashable,
     is_iterable,
     type_arg_of,
 )
@@ -214,8 +214,7 @@ class SimpleDict(MapBase):
         self.contents_ = contents
 
     def _index_of(self, key) -> Optional[int]:
-        if not is_hashable(key):
-            raise TypeError("unhashable type")
+        check_hashable(key)
         for i, (k, _) in enumerate(self.contents_):
             # The identity check is required to implement the semantics of NaN keys.
             if k is key or k == key:
@@ -522,8 +521,8 @@ class SymbolicDict(SymbolicDictOrSet, collections.abc.Mapping):
             if smt_key is None:
                 # TODO: this class isn't used with heap-able keys any more I think.
                 # So, remove?
-                if getattr(k, "__hash__", None) is None:
-                    raise TypeError("unhashable type")
+                with ResumedTracing():
+                    check_hashable(k)
                 for self_k in iter(self):
                     if self_k == k:
                         return self[self_k]
@@ -628,8 +627,7 @@ def _dict(arg=_MISSING, **kwargs) -> ShellMutableMap:
             if len(pair) != 2:
                 raise ValueError
             key, val = pair
-            if not is_hashable(key):
-                raise ValueError
+            check_hashable(key)
             all_items.append(pair)
             key_compares.extend(key == k for k in keys)
             keys.append(key)

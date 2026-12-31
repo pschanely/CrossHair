@@ -81,6 +81,7 @@ from crosshair.fnutil import (
     get_top_level_classes_and_functions,
     resolve_signature,
 )
+from crosshair.gc_isolation import GcIsolation, collect_garbage
 from crosshair.lazy_registration import (
     clear_lazy_registrations,
     register_lazy_module,
@@ -132,6 +133,7 @@ from crosshair.util import (
     format_boundargs,
     frame_summary_for_fn,
     in_debug,
+    is_hashable,
     method_identifier,
     name_of_type,
     origin_of,
@@ -1711,7 +1713,10 @@ class Exploration(Generic[_T]):
 
     def _attempt(self, run: Callable[[], PathOutcome[_T]]) -> PathOutcome[_T]:
         try:
-            return run()
+            outcome = run()
+            with ResumedTracing():
+                collect_garbage()
+            return outcome
         except IgnoreAttempt:
             return PathOutcome()
         except UnexploredPath:
@@ -1728,6 +1733,7 @@ class Exploration(Generic[_T]):
         )
         with (
             condition_parser(self.options.analysis_kind),
+            GcIsolation(),
             COMPOSITE_TRACER,
             NoTracing(),
             StateSpaceContext(space),
@@ -1763,6 +1769,7 @@ class Exploration(Generic[_T]):
                     replay_args: Optional[BoundArguments] = None
                     with (
                         condition_parser(options.analysis_kind),
+                        GcIsolation(),
                         COMPOSITE_TRACER,
                         NoTracing(),
                         StateSpaceContext(space),
@@ -2188,42 +2195,80 @@ def attempt_call(
         return CallAnalysis(VerificationStatus.REFUTED, failures)
 
 
-def _mutability_testing_hash(o: object) -> int:
-    if hasattr(o, "__ch_is_deeply_immutable__"):
-        if o.__ch_is_deeply_immutable__():  # type: ignore
-            return 0
-        else:
-            raise TypeError
-    if isinstance(o, ATOMIC_IMMUTABLE_TYPES):
-        return 0
+def _is_deeply_immutable(o: object) -> bool:
     typ = type(o)
-    if not hasattr(typ, "__hash__"):  # TODO: test for __hash__ = None (list has this)
-        raise TypeError
-    # We err on the side of mutability if this object is using the default hash,
-    # or if hashing would run Python code (which may also cache the result):
-    if typ.__hash__ is object.__hash__ or isinstance(typ.__hash__, types.FunctionType):
-        raise TypeError
-    return typ.__hash__(o)
+    if hasattr(typ, "__ch_is_deeply_immutable__"):
+        return o.__ch_is_deeply_immutable__()  # type: ignore
+    if isinstance(o, ATOMIC_IMMUTABLE_TYPES):
+        return True
+    for base in (tuple, frozenset):
+        if isinstance(o, base) and typ.__hash__ is base.__hash__:
+            return (
+                typ.__dictoffset__ == 0
+                and typ.__basicsize__ == base.__basicsize__
+                and all(map(_is_deeply_immutable, base.__iter__(o)))  # type: ignore
+            )
+    if typ is slice:
+        return all(map(_is_deeply_immutable, (o.start, o.stop, o.step)))  # type: ignore
+    hash_method = getattr(typ, "__hash__", None)
+    if (
+        hash_method is None
+        or hash_method is object.__hash__
+        or isinstance(hash_method, types.FunctionType)
+    ):
+        return False
+    try:
+        hash_method(o)
+    except (TypeError, ValueError):
+        return False
+    return True
 
 
 def is_deeply_immutable(o: object) -> bool:
-    if not is_tracing():
-        raise CrossHairInternal("is_deeply_immutable must be run with tracing enabled")
-    orig_modules = COMPOSITE_TRACER.get_modules()
-    hash_intercept_module = PatchingModule({hash: _mutability_testing_hash})
-    for module in reversed(orig_modules):
-        COMPOSITE_TRACER.pop_config(module)
-    COMPOSITE_TRACER.push_module(hash_intercept_module)
+    """
+    Whether ``o`` and everything reachable from it is known to be immutable.
+
+    Tuples, frozensets, and slices are checked item by item. Other values are
+    considered immutable when their type has a native, non-identity hash that
+    succeeds. Never runs Python-level ``__hash__`` methods.
+    """
+    with NoTracing():
+        return _is_deeply_immutable(o)
+
+
+def hashes_like_tuple(value: object) -> bool:
+    return isinstance(value, tuple) and type(value).__hash__ is tuple.__hash__
+
+
+class HashProbing:
+    """While ``depth`` is positive, ``hash()`` may return symbolic integers."""
+
+    def __init__(self, solver):
+        self.depth = 0
+
+
+def check_hashable(value: object) -> None:
+    """Raise the TypeError that ``hash(value)`` would, without realizing symbolics."""
+    with NoTracing():
+        if isinstance(value, CrossHairValue):
+            if not is_hashable(value):
+                raise TypeError(f"unhashable type: '{name_of_type(type(value))}'")
+            return
+        if hashes_like_tuple(value):
+            with ResumedTracing():
+                for item in tuple.__iter__(value):  # type: ignore
+                    check_hashable(item)
+            return
+        space = optional_context_statespace()
+        if space is None:
+            hash(value)
+            return
+        probing = space.extra(HashProbing)
+        probing.depth += 1
     try:
-        try:
-            hash(o)
-            return True
-        except TypeError:
-            return False
+        hash(value)
     finally:
-        COMPOSITE_TRACER.pop_config(hash_intercept_module)
-        for module in orig_modules:
-            COMPOSITE_TRACER.push_module(module)
+        probing.depth -= 1
 
 
 def find_best_sig(
