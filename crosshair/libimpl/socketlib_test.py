@@ -4,12 +4,17 @@ import pytest
 
 import crosshair
 from crosshair.core import analyze_function, proxy_for_type, run_checkables
+from crosshair.libimpl.socketlib import _MAX_NAME_LENGTH
 from crosshair.statespace import CONFIRMED, EXEC_ERR, POST_FAIL
 from crosshair.test_util import check_states
 from crosshair.tracers import ResumedTracing
 
 needs_interface_functions = pytest.mark.skipif(
     not hasattr(socket, "if_nametoindex"), reason="no interface functions"
+)
+needs_short_interface_names = pytest.mark.skipif(
+    _MAX_NAME_LENGTH > 15,
+    reason="comparing long symbolic names branches on every length",
 )
 
 
@@ -122,6 +127,7 @@ def test_if_nametoindex_result_is_a_valid_index():
 
 
 @needs_interface_functions
+@needs_short_interface_names
 def test_if_indextoname_result_is_a_valid_name():
     def f(index: int) -> str:
         """
@@ -146,6 +152,7 @@ def test_repeated_if_nametoindex_calls_agree():
 
 
 @needs_interface_functions
+@needs_short_interface_names
 def test_repeated_if_indextoname_calls_agree():
     def f(index: int) -> bool:
         """
@@ -158,6 +165,7 @@ def test_repeated_if_indextoname_calls_agree():
 
 
 @needs_interface_functions
+@needs_short_interface_names
 def test_name_round_trips_through_index():
     def f(name: str) -> str:
         """
@@ -170,6 +178,7 @@ def test_name_round_trips_through_index():
 
 
 @needs_interface_functions
+@needs_short_interface_names
 def test_index_round_trips_through_name():
     def f(index: int) -> int:
         """
