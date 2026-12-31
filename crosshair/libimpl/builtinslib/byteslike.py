@@ -18,7 +18,11 @@ from crosshair.core import (
     with_realized_args,
     with_symbolic_self,
 )
-from crosshair.libimpl.builtinslib import _ORD_OF_ZERO, SymbolicIntable, _Missing
+from crosshair.libimpl.builtinslib import (
+    _ORD_OF_ZERO,
+    SymbolicIntable,
+    _Missing,
+)
 from crosshair.libimpl.builtinslib.mappings import _MISSING
 from crosshair.libimpl.builtinslib.sequences import (
     ShellMutableSequence,
@@ -68,6 +72,43 @@ def buffer_to_byte_seq(obj: object) -> Optional[Sequence[int]]:
     elif isinstance(obj, Sequence):
         return obj
     return None
+
+
+@assert_tracing(True)
+def buffer_to_raw_bytes(
+    obj: object, *, require_c_contiguous: bool = True
+) -> Sequence[int]:
+    with NoTracing():
+        if type(obj) in (bytes, bytearray):
+            return obj  # type: ignore[return-value]
+        if isinstance(obj, (SymbolicBytes, SymbolicByteArray)):
+            return obj.inner
+        if isinstance(obj, SymbolicMemoryView) and (
+            type(obj.obj) in (bytes, bytearray)
+            or isinstance(obj.obj, (SymbolicBytes, SymbolicByteArray))
+        ):
+            return obj._sliced
+        is_symbolic = isinstance(obj, CrossHairValue)
+    if is_symbolic:
+        if not isinstance(obj, (Buffer, array)):
+            raise TypeError(
+                f"a bytes-like object is required, not '{name_of_type(type(obj))}'"
+            )
+        with NoTracing():
+            obj = realize(obj)
+    with NoTracing():
+        try:
+            view = memoryview(obj)  # type: ignore[arg-type]
+        except TypeError:
+            view = None
+    if view is None:
+        raise TypeError(
+            f"a bytes-like object is required, not '{name_of_type(type(obj))}'"
+        )
+    if require_c_contiguous and not view.c_contiguous:
+        raise BufferError("memoryview: underlying buffer is not C-contiguous")
+    with NoTracing():
+        return view.cast("B") if view.c_contiguous else view.tobytes()
 
 
 @assert_tracing(False)
@@ -153,7 +194,7 @@ class BytesLike(Buffer, AbcString, CrossHairValue):
         if other_points is None:
             if len(self) != len(other):
                 return False
-            return all(map(ops.eq, self, other))
+            return all([a == b for a, b in zip(self, other)])
         return my_points == other_points
 
     def _ch_operand_points(self, operand):
@@ -298,7 +339,7 @@ class BytesLike(Buffer, AbcString, CrossHairValue):
     def _ch_is_stripped(self, byte, targets):
         if targets is None:
             return is_ascii_space_ord(byte)
-        return any(byte == t for t in targets)
+        return any([byte == t for t in targets])
 
     def lstrip(self, chars=None):
         targets = self._ch_strip_targets(chars)
@@ -498,8 +539,7 @@ class SymbolicBytes(BytesLike):
         return self.inner.__iter__()
 
     def __copy__(self):
-        with NoTracing():
-            return SymbolicBytes(self.inner)
+        return self
 
     def __add__(self, other):
         with NoTracing():
@@ -583,7 +623,7 @@ def _validated_byte_values(seq):
         raise TypeError("an integer is required")
     # Nesting any() over the per-element checks collapses the whole sequence's
     # range test into a single path fork instead of one per element.
-    if any(_out_of_byte_range(x) for x in values):
+    if any([_out_of_byte_range(x) for x in values]):
         raise ValueError("byte must be in range(0, 256)")
     return values
 
@@ -619,6 +659,9 @@ class SymbolicByteArray(BytesLike, ShellMutableSequence):  # type: ignore
     def _ch_make(self, codepoints):
         with NoTracing():
             return SymbolicByteArray(codepoints)
+
+    def _ch_copy_if_mutable(self) -> "SymbolicByteArray":
+        return self._ch_make(self._ch_codepoints)
 
     def join(self, itr):
         return _join(self, itr, self_type=bytearray, item_type=Buffer)
@@ -922,7 +965,7 @@ def _bytes_join(self, itr) -> bytes:
     return _join(self, itr, self_type=bytes, item_type=Buffer)
 
 
-def _bytearray_join(self, itr) -> bytes:
+def _bytearray_join(self, itr) -> bytearray:
     return _join(self, itr, self_type=bytearray, item_type=Buffer)
 
 

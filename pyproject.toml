@@ -45,19 +45,19 @@ dev = [
     "deal>=4.13.0",
     "crosshair-tool[hypothesis]",
     "icontract>=2.4.0",
-    "mypy==2.4.1",
+    "mypy==2.5.0",
     "numpy==1.24.0; python_version < '3.12'",
     "numpy==2.5.3; python_version >= '3.12'",
     "pre-commit~=4.3",
     "pytest==9.2.0",
     "pytest-xdist==3.8.0",
-    "ruff==0.17.4",
+    "ruff==0.17.8",
     "setuptools",
     "sphinx>=3.4.3",
     "sphinx-rtd-theme>=0.5.1",
     "rst2pdf>=0.102",
     # 5.3.3.0 slows some IEEE float queries several-fold; dependabot skips it.
-    "z3-solver==5.4.1.0",
+    "z3-solver==5.5.0.0",
 ]
 
 [project.urls]

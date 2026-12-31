@@ -51,6 +51,20 @@ class _HasIndex:
         return 6
 
 
+class _FloatSubclass(float):
+    def __float__(self):
+        return 9.0
+
+
+class _IntSubclass(int):
+    def __float__(self):
+        return -5.0
+
+
+class _FloatIsNone:
+    __float__ = None
+
+
 @pytest.mark.parametrize(
     "fn,args",
     [
@@ -61,6 +75,15 @@ class _HasIndex:
         (math.copysign, (1, _HasFloat(-2.0))),
         (math.copysign, (_HasIndex(), -1)),
         (math.copysign, ("1", 1)),
+        (math.copysign, (_HasFloat(3), 1)),
+        (math.copysign, (_HasFloat("1"), 1)),
+        (math.copysign, (_FloatSubclass(-2.0), 1)),
+        (math.copysign, (_IntSubclass(3), 1)),
+        (math.copysign, (_FloatIsNone(), 1)),
+        (math.isnan, (_HasFloat(3),)),
+        (math.isnan, (_FloatSubclass(math.nan),)),
+        (math.isinf, (_HasIndex(),)),
+        (math.isfinite, ("1",)),
         (math.gcd, ()),
         (math.gcd, (-4,)),
         (math.gcd, (12, 18, 8)),
@@ -120,6 +143,37 @@ def test_user_defined_float_may_return_symbolic(fn, expected, space):
     with ResumedTracing():
         space.add(value == 2.5)
         assert fn(_HasFloat(value)) == expected
+
+
+@pytest.mark.parametrize(
+    "fn",
+    [lambda x: math.copysign(x, -1), math.isnan, math.isinf, math.isfinite],
+    ids=["copysign", "isnan", "isinf", "isfinite"],
+)
+def test_user_defined_float_keeps_fields_symbolic(fn, space):
+    value = proxy_for_type(float, "value")
+
+    class AddsOne:
+        def __init__(self, value):
+            self.value = value
+
+        def __float__(self):
+            return self.value + 1
+
+    with ResumedTracing():
+        fn(AddsOne(value))
+        assert space.is_possible(value == 1.0)
+        assert space.is_possible(value == 2.0)
+
+
+def test_copysign_uses_symbolic_result_of_user_defined_float(space):
+    value = proxy_for_type(float, "value")
+    with ResumedTracing():
+        space.add(value > 2)
+        signed = math.copysign(_HasFloat(value), -1)
+        assert space.is_possible(signed == -3.0)
+        assert space.is_possible(signed == -4.0)
+        assert not space.is_possible(signed > -2.0)
 
 
 @pytest.mark.parametrize("fn", [math.floor, math.ceil, math.trunc])

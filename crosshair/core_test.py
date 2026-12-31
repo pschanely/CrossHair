@@ -22,6 +22,7 @@ from crosshair.core import (
     proxy_for_class,
     proxy_for_type,
     run_checkables,
+    with_symbolic_self,
 )
 from crosshair.core_and_libs import (
     AnalysisKind,
@@ -39,6 +40,7 @@ from crosshair.libimpl.builtinslib import (
     SymbolicBool,
     SymbolicInt,
 )
+from crosshair.libimpl.builtinslib.sequences import SymbolicRange
 from crosshair.libimpl.builtinslib.strings import AnySymbolicStr
 from crosshair.options import DEFAULT_OPTIONS, AnalysisOptionSet
 from crosshair.statespace import (
@@ -729,6 +731,19 @@ def test_methods_directly(method_name) -> None:
     messages = analyze_any(walk_qualname(Person, method_name), AnalysisOptionSet())
     actual, expected = check_messages(messages, state=MessageType.CONFIRMED)
     assert actual == expected
+
+
+def test_with_symbolic_self_uses_fallback_only_without_symbolics(space):
+    def fallback(self, value):
+        return ("fallback", range.count(self, value))
+
+    patch = with_symbolic_self(SymbolicRange, range.count, fallback)
+    x = proxy_for_type(int, "x")
+    concrete_range = range(3)
+    with ResumedTracing():
+        space.add(x == 1)
+        assert patch(concrete_range, 1) == ("fallback", 1)
+        assert patch(concrete_range, x) == 1
 
 
 def test_extend_namedtuple(space) -> None:
@@ -1997,15 +2012,63 @@ def test_deep_realize(space):
     assert realized.stuff[""] == 4
 
 
+class NamedPair(NamedTuple):
+    first: object
+    second: object
+
+
+class TupleWithDict(tuple):
+    pass
+
+
+class FrozenSetWithSlot(frozenset):
+    __slots__ = ("extra",)
+
+
+class PlainObject:
+    pass
+
+
 @pytest.mark.parametrize(
-    "o", (4, "foo", 23.1, None, (12,), frozenset({1, 2}), ((), (4,)))
+    "o",
+    (
+        4,
+        "foo",
+        23.1,
+        None,
+        b"foo",
+        range(3),
+        (12,),
+        frozenset({1, 2}),
+        ((), (4,)),
+        NamedPair(1, ("a", 2.5)),
+        frozenset({(1, "a")}),
+        slice(1, 2),
+    ),
 )
 def test_is_deeply_immutable(o):
     with standalone_statespace:
         assert is_deeply_immutable(o)
 
 
-@pytest.mark.parametrize("o", ({}, {1: 2}, [], (3, []), ("foo", (3, []))))
+@pytest.mark.parametrize(
+    "o",
+    (
+        {},
+        {1: 2},
+        [],
+        (3, []),
+        ("foo", (3, [])),
+        PlainObject(),
+        (PlainObject(),),
+        frozenset({PlainObject()}),
+        NamedPair(1, (PlainObject(),)),
+        TupleWithDict((1, 2)),
+        FrozenSetWithSlot({1}),
+        slice(1, []),
+        memoryview(bytearray(b"ab")),
+    ),
+)
 def test_is_not_deeply_immutable(o):
     with standalone_statespace:
         assert not is_deeply_immutable(o)
@@ -2017,10 +2080,11 @@ class CachesHash:
         return 1
 
 
-def test_is_deeply_immutable_does_not_run_python_hash():
+@pytest.mark.parametrize("wrap", (lambda o: o, lambda o: (o,), lambda o: ((1, o),)))
+def test_is_deeply_immutable_does_not_run_python_hash(wrap):
     o = CachesHash()
     with standalone_statespace:
-        assert not is_deeply_immutable(o)
+        assert not is_deeply_immutable(wrap(o))
     assert not hasattr(o, "cached_hash")
 
 

@@ -1,0 +1,4 @@
+* Keep file modes symbolic in ``stat.S_IMODE``, ``stat.S_IFMT``, and the
+  ``stat.S_IS*`` predicates using constant-modulus arithmetic while preserving
+  CPython's type and range errors.
+  (`see #720 <https://github.com/pschanely/CrossHair/issues/720>`__)

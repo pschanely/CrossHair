@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from reprlib import recursive_repr
 from types import MappingProxyType
 from typing import (
+    TYPE_CHECKING,
     Any,
     List,
     MutableMapping,
@@ -21,7 +22,6 @@ from crosshair.core import (
     deep_realize,
     normalize_pytype,
     proxy_for_type,
-    python_type,
     realize,
     register_patch,
     register_type,
@@ -57,7 +57,8 @@ from crosshair.util import (
 class DictViewBase(EmulatesTypeAttributes):
     """Shared behavior for views over a mapping that emulate the native dict views."""
 
-    _mapping: Mapping
+    if TYPE_CHECKING:
+        _mapping: Mapping
 
     @abstractmethod
     def _native_view(self, native_dict: dict) -> Any:
@@ -119,9 +120,9 @@ class MapBase(collections.abc.MutableMapping, EmulatesTypeAttributes):
             found = False
             # We do a slow nested loop search because we don't want to hash the key.
             for other_key, other_value in other.items():
-                if other_key != k:
+                if not (other_key is k or other_key == k):
                     continue
-                if self_value == other_value:
+                if self_value is other_value or self_value == other_value:
                     found = True
                     break
                 else:
@@ -203,7 +204,8 @@ class SimpleDict(MapBase):
     [2, 3]
     """
 
-    contents_: MutableSequence
+    if TYPE_CHECKING:
+        contents_: MutableSequence
 
     def __init__(self, contents: MutableSequence):
         """
@@ -336,7 +338,8 @@ class ShellMutableMap(MapBase, collections.abc.MutableMapping):
         if len(self) != len(other):
             return False
         for k, v in other.items():
-            if k not in self or self[k] != v:
+            self_v = self.get(k, _MISSING)
+            if self_v is _MISSING or (self_v is not v and self_v != v):
                 return False
         return True
 
@@ -500,7 +503,7 @@ class SymbolicDict(SymbolicDictOrSet, collections.abc.Mapping):
             return False
         for k, v in other.items():
             self_v = self.get(k, _MISSING)
-            if self_v is _MISSING or self[k] != v:
+            if self_v is _MISSING or (self_v is not v and self_v != v):
                 return False
         return True
 
@@ -523,9 +526,9 @@ class SymbolicDict(SymbolicDictOrSet, collections.abc.Mapping):
                 # So, remove?
                 with ResumedTracing():
                     check_hashable(k)
-                for self_k in iter(self):
-                    if self_k == k:
-                        return self[self_k]
+                    for self_k in iter(self):
+                        if self_k is k or self_k == k:
+                            return self[self_k]
                 raise KeyError
             possibly_missing = smt.select(self._arr(), smt_key)
             is_missing = smt.apply(self.val_missing_checker, possibly_missing)
@@ -556,7 +559,8 @@ class SymbolicDict(SymbolicDictOrSet, collections.abc.Mapping):
             val_constructor = self.val_constructor
             val_sort = self.smt_val_sort
             is_missing = self.val_missing_checker
-            while True:
+        while True:
+            with NoTracing():
                 split = splits.get(arr_var)
                 if split is None:
                     if not SymbolicBool(smt.gt(len_var, smt.int_val(idx))).__bool__():
@@ -581,9 +585,9 @@ class SymbolicDict(SymbolicDictOrSet, collections.abc.Mapping):
                     splits.record(arr_var, split)
                 idx += 1
                 yieldval = smt_to_ch_value(space, self.heap, split.key, self.key_pytype)
-                with ResumedTracing():
-                    yield yieldval
-                arr_var = split.remaining
+            yield yieldval
+            arr_var = split.remaining
+        with NoTracing():
             # In this conditional, we reconcile the parallel symbolic variables for
             # length and contents:
             if space.choose_possible(
@@ -629,7 +633,7 @@ def _dict(arg=_MISSING, /, **kwargs) -> ShellMutableMap:
             key, val = pair = tuple(pair)
             check_hashable(key)
             all_items.append(pair)
-            key_compares.extend(key == k for k in keys)
+            key_compares.extend(key is k or key == k for k in keys)
             keys.append(key)
         if not any(key_compares):
             simpledict = SimpleDict(all_items)
@@ -667,10 +671,6 @@ def _dict_repr(self):  # de-optimize
 def _dict_get(self: dict, key, default=None):
     # Special handling for when concrete dict might be indexed by a symbolic key:
     with NoTracing():
-        if hasattr(self, "__ch_pytype__") and python_type(self) is dict:
-            bound_method = getattr(self, "get")
-            with ResumedTracing():
-                return bound_method(key, default)
         # We might check for CrossHairValue, but we also want to cover cases where the
         # key is, for instance, a tuple with symbolic contents. Err on the side of
         # assuming the key is symbolic.
@@ -694,7 +694,7 @@ def make_registrations() -> None:
     register_patch(dict.items, with_checked_self(dict, "items"))
     register_patch(dict.keys, with_checked_self(dict, "keys"))
     # TODO: dict.update (concrete w/ symbolic argument), __getitem__, & more?
-    register_patch(dict.get, _dict_get)
+    register_patch(dict.get, with_checked_self(dict, "get", _dict_get))
     register_patch(dict.values, with_checked_self(dict, "values"))
     for method_name in ("clear", "pop", "popitem", "setdefault", "update"):
         register_patch(getattr(dict, method_name), with_checked_self(dict, method_name))

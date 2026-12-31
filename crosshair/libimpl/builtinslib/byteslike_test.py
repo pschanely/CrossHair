@@ -590,3 +590,39 @@ def test_proxied_memoryview_can_be_writable():
         return mv.readonly
 
     check_states(f, POST_FAIL)
+
+
+@pytest.mark.parametrize("value", [b"", b"ab"])
+@pytest.mark.parametrize(
+    "operation",
+    [
+        lambda b: b.replace(b"zz", b""),
+        lambda b: b.replace(b"a", b"", 0),
+        lambda b: b.removeprefix(b"zz"),
+        lambda b: b.removesuffix(b"zz"),
+        lambda b: b.removesuffix(b""),
+        lambda b: b.partition(b"zz")[0],
+        lambda b: b.rpartition(b"zz")[2],
+    ],
+    ids=[
+        "replace",
+        "replace_count_0",
+        "removeprefix",
+        "removesuffix",
+        "removesuffix_empty",
+        "partition",
+        "rpartition",
+    ],
+)
+def test_unchanged_result_is_copied_only_for_bytearray(space, operation, value):
+    immutable = proxy_for_type(bytes, "immutable")
+    mutable = proxy_for_type(bytearray, "mutable")
+    with ResumedTracing():
+        space.add(immutable == value)
+        assert operation(immutable) is immutable
+        space.add(mutable == value)
+        result = operation(mutable)
+        result.append(1)
+        assert mutable == value
+        mutable.append(2)
+        assert result == value + b"\x01"

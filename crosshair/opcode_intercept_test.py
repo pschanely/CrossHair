@@ -4,13 +4,13 @@ import math
 import sys
 import weakref
 from abc import ABCMeta
-from typing import Dict, List, Set
+from typing import Dict, FrozenSet, List, Set, Tuple
 from unittest.mock import patch
 
 import pytest
 
 from crosshair import opcode_intercept, smt
-from crosshair.core import consider_shortcircuit, realize
+from crosshair.core import consider_shortcircuit, deep_realize, realize
 from crosshair.core_and_libs import NoTracing, proxy_for_type, standalone_statespace
 from crosshair.libimpl.builtinslib import (
     ModelingDirector,
@@ -21,7 +21,7 @@ from crosshair.libimpl.builtinslib import (
 )
 from crosshair.libimpl.builtinslib.objects import SymbolicType
 from crosshair.opcode_intercept import FormatValueInterceptor, reachable_sequence_pairs
-from crosshair.statespace import POST_FAIL, MessageType
+from crosshair.statespace import CANNOT_CONFIRM, POST_FAIL, MessageType
 from crosshair.test_util import check_states
 from crosshair.tracers import ResumedTracing, supported_opcodes
 
@@ -691,6 +691,134 @@ def test_dict_view_operator_with_symbolic_non_iterable_right_operand():
             x = proxy_for_type(int, "x")
         with pytest.raises(TypeError):
             {1: 2}.keys() & x
+
+
+def _inplace_add(left, right):
+    left += right
+    return left
+
+
+def _inplace_and(left, right):
+    left &= right
+    return left
+
+
+def _inplace_or(left, right):
+    left |= right
+    return left
+
+
+def _inplace_sub(left, right):
+    left -= right
+    return left
+
+
+def _inplace_xor(left, right):
+    left ^= right
+    return left
+
+
+_INPLACE_SET_OPERATORS = {
+    "&=": _inplace_and,
+    "|=": _inplace_or,
+    "-=": _inplace_sub,
+    "^=": _inplace_xor,
+}
+
+
+@pytest.mark.parametrize(
+    "right_type,right_value",
+    [(List[int], [1, 2]), (Tuple[int, ...], (1, 2)), (str, "ab")],
+    ids=["list", "tuple", "str"],
+)
+def test_inplace_add_extends_real_list(space, right_type, right_value):
+    left = [0]
+    right = proxy_for_type(right_type, "right")
+    with ResumedTracing():
+        space.add(right == right_value)
+        result = _inplace_add(left, right)
+    assert result is left
+    assert deep_realize(left) == _inplace_add([0], right_value)
+
+
+def test_inplace_add_keeps_list_items_symbolic(space):
+    left = [0]
+    alias = left
+    right = proxy_for_type(List[int], "right")
+    with ResumedTracing():
+        space.add(len(right) == 1)
+        left += right
+        assert len(alias) == 2
+        assert space.is_possible(alias[1] == 5)
+        assert space.is_possible(alias[1] != 5)
+
+
+def test_inplace_add_on_attribute_and_item_targets(space):
+    class Holder:
+        pass
+
+    holder = Holder()
+    holder.items = attribute_alias = [0]
+    table = {"key": [0]}
+    item_alias = table["key"]
+    right = proxy_for_type(List[int], "right")
+    with ResumedTracing():
+        space.add(right == [1, 2])
+        holder.items += right
+        table["key"] += right
+    assert holder.items is attribute_alias
+    assert table["key"] is item_alias
+    assert deep_realize(attribute_alias) == [0, 1, 2]
+    assert deep_realize(item_alias) == [0, 1, 2]
+
+
+def test_inplace_add_extends_real_bytearray(space):
+    left = bytearray(b"a")
+    right = proxy_for_type(bytes, "right")
+    with ResumedTracing():
+        space.add(right == b"bc")
+        result = _inplace_add(left, right)
+    assert result is left
+    assert left == bytearray(b"abc")
+
+
+@pytest.mark.parametrize("right_type", [Set[int], FrozenSet[int]])
+@pytest.mark.parametrize("op", _INPLACE_SET_OPERATORS.keys())
+def test_inplace_set_operator_mutates_real_set(space, op, right_type):
+    apply_op = _INPLACE_SET_OPERATORS[op]
+    left = {1, 5}
+    right = proxy_for_type(right_type, "right")
+    with ResumedTracing():
+        space.add(right == {1, 2})
+        result = apply_op(left, right)
+    assert result is left
+    assert left == apply_op({1, 5}, {1, 2})
+
+
+def test_inplace_add_is_visible_through_alias():
+    def f(xs: List[int]) -> bool:
+        """
+        post: _
+        """
+        a = [0]
+        b = a
+        a += xs
+        return len(b) == len(xs) + 1
+
+    check_states(f, CANNOT_CONFIRM)
+
+
+def test_inplace_add_through_alias_finds_counterexample():
+    def f(xs: List[int]) -> bool:
+        """
+        post: _
+        """
+        a = [0]
+        b = a
+        a += xs
+        return len(b) == 1
+
+    check_states(f, POST_FAIL)
 
 
 def test_dict_comprehension_basic():

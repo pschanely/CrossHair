@@ -1,4 +1,5 @@
 import abc
+import gc
 import sys
 from contextlib import ExitStack
 
@@ -11,6 +12,7 @@ from crosshair.enforce import (
     PreconditionFailed,
     manual_constructor,
 )
+from crosshair.gc_isolation import GcIsolation
 from crosshair.tracers import COMPOSITE_TRACER, is_tracing
 from crosshair.util import set_debug
 
@@ -92,6 +94,23 @@ class TestCore:
 
         with Enforcement():
             same_thing(CopyableWhileTracing())
+
+    def test_no_enforcement_in_isolated_gc_callbacks(self) -> None:
+        failures = []
+
+        def call_foo(phase, info):
+            try:
+                foo(-1)
+            except PreconditionFailed as exc:
+                failures.append(exc)
+
+        gc.callbacks.append(call_foo)
+        try:
+            with GcIsolation(), Enforcement():
+                gc.collect()
+        finally:
+            gc.callbacks.remove(call_foo)
+        assert failures == []
 
 
 class BaseFooable:

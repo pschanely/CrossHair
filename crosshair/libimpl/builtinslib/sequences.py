@@ -1,8 +1,10 @@
 import collections
 import itertools
 import operator as ops
+import sys
 from numbers import Integral
 from typing import (
+    TYPE_CHECKING,
     Any,
     Iterable,
     List,
@@ -53,6 +55,7 @@ from crosshair.util import (
     CrossHairValue,
     EmulatesTypeAttributes,
     assert_tracing,
+    fully_qualified_name,
     is_hashable,
     is_iterable,
     name_of_type,
@@ -80,8 +83,15 @@ def as_index(value: object, not_indexable_message: Optional[str] = None) -> int:
     with NoTracing():
         if isinstance(indexed, (int, SymbolicIntable)):
             return indexed  # type: ignore
-        returned = name_of_type(python_type(indexed))
-    raise TypeError(f"__index__ returned non-int (type {returned})")
+        returned_type = python_type(indexed)
+        if sys.version_info >= (3, 15):
+            message = (
+                f"{fully_qualified_name(python_type(value))}.__index__() must return"
+                f" an int, not {fully_qualified_name(returned_type)}"
+            )
+        else:
+            message = f"__index__ returned non-int (type {name_of_type(returned_type)})"
+    raise TypeError(message)
 
 
 @assert_tracing(True)
@@ -235,7 +245,7 @@ def sequences_equal(a: Sequence, b: Sequence) -> bool:
             a, b = b, a
         compare_itemwise = not isinstance(a, CrossHairValue) and type(a) is not type(b)
     if compare_itemwise:
-        return a.__len__() == b.__len__() and all(map(ops.eq, a, b))
+        return a.__len__() == b.__len__() and all([x == y for x, y in zip(a, b)])
     return a == b
 
 
@@ -667,6 +677,10 @@ class ShellMutableSequence(ShellSequence, collections.abc.MutableSequence):
         del self[index]
         return item
 
+    def __mul__(self, other):
+        product = super().__mul__(other)
+        return self._spawn(self.inner) if product is self else product
+
     def __imul__(self, other):
         self.inner = (self * other).inner
         return self
@@ -818,6 +832,11 @@ class SymbolicArrayBasedUniformTuple(SymbolicSequence):
             smt.const(varname + "_len" + space.uniq(), smt.int_sort),
         )
 
+    def __deepcopy__(self, memo):
+        if self.val_pytype in (str, bytes):
+            return self
+        return super().__deepcopy__(memo)
+
     def _arr(self):
         return self.var[0]
 
@@ -928,17 +947,17 @@ class SymbolicArrayBasedUniformTuple(SymbolicSequence):
             space = context_statespace()
             arr_var, _ = self.var
             len_int = self._len_int
-            idx = 0
-            while idx < len_int:
+        idx = 0
+        while idx < len_int:
+            with NoTracing():
                 val = smt_to_ch_value(
                     space,
                     self.heap,
                     smt.select(arr_var, smt.int_val(idx)),
                     self.val_pytype,
                 )
-                with ResumedTracing():
-                    yield val
-                idx += 1
+            yield val
+            idx += 1
 
     def __add__(self, other: object):
         if isinstance(other, collections.abc.Sequence):
@@ -1005,9 +1024,10 @@ class SymbolicArrayBasedUniformTuple(SymbolicSequence):
 
 
 class SymbolicRange(EmulatesTypeAttributes):
-    start: Union[int, SymbolicIntable]
-    stop: Union[int, SymbolicIntable]
-    step: Union[int, SymbolicIntable]
+    if TYPE_CHECKING:
+        start: Union[int, SymbolicIntable]
+        stop: Union[int, SymbolicIntable]
+        step: Union[int, SymbolicIntable]
 
     def __init__(
         self,
@@ -1302,16 +1322,15 @@ class SymbolicBoundedIntTuple(collections.abc.Sequence):
         with NoTracing():
             my_len = self._len
             created_vars = self._created_vars
-            idx = 0
-            while True:
-                needed_size = idx + 1
-                with ResumedTracing():
-                    if not (idx < my_len):
-                        return
-                self._create_up_to(needed_size)
-                with ResumedTracing():
-                    yield created_vars[idx]
-                idx += 1
+        idx = 0
+        while True:
+            if not (idx < my_len):
+                return
+            with NoTracing():
+                self._create_up_to(idx + 1)
+                val = created_vars[idx]
+            yield val
+            idx += 1
 
     def __add__(self, other: object):
         if isinstance(other, collections.abc.Sequence):

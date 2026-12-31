@@ -1,3 +1,4 @@
+import copy
 import sys
 from typing import DefaultDict, Deque, Sequence
 
@@ -155,6 +156,50 @@ def check_deque_mul(queue: Deque[int], count: int):
     return compare_results(lambda q, i: q * i, queue, count)
 
 
+def check_deque_rmul(queue: Deque[int], count: int):
+    """post: _"""
+    return compare_results(lambda q, i: i * q, queue, count)
+
+
+def check_deque_imul_through_alias(queue: Deque[int], count: int):
+    """post: _"""
+
+    def checker(q, i):
+        alias = q
+        q *= i
+        return (q, alias, q is alias)
+
+    return compare_results(checker, queue, count)
+
+
+def check_deque_mutation_after_copy(queue: Deque[int], item: int):
+    """post: _"""
+
+    def checker(q, i):
+        shallow, method = copy.copy(q), q.copy()
+        shallow.extend([i])
+        method.insert(0, i)
+        return (q, shallow, method)
+
+    return compare_results(checker, queue, item)
+
+
+def check_deque_reversed(queue: Deque[int]):
+    """post: _"""
+    return compare_results(lambda q: list(reversed(q)), queue)
+
+
+def check_deque_append_during_iteration(queue: Deque[int]):
+    """post: _"""
+
+    def checker(q):
+        for item in q:
+            q.append(item)
+        return q
+
+    return compare_results(checker, queue)
+
+
 # defaultdict
 
 
@@ -257,6 +302,50 @@ def check_defaultdict_values(dictionary: DefaultDict[int, int]) -> ResultCompari
     # TODO: value views compare false even with new views from the same dict.
     # Ensure we match this behavior.
     return compare_results(lambda d: list(d.values()), dictionary)
+
+
+def check_defaultdict_mutation_after_copy(
+    dictionary: DefaultDict[int, int], key: int, value: int
+) -> ResultComparison:
+    """post: _"""
+
+    def checker(d, k, v):
+        shallow, method = copy.copy(d), d.copy()
+        shallow[k] = v
+        method.clear()
+        return (d, shallow, method)
+
+    return compare_results(checker, dictionary, key, value)
+
+
+def check_defaultdict_or(
+    left: DefaultDict[int, int], right: DefaultDict[int, int]
+) -> ResultComparison:
+    """post: _"""
+    return compare_results(lambda d1, d2: (d1 | d2, d1, d2), left, right)
+
+
+def check_defaultdict_ror(dictionary: DefaultDict[int, int]) -> ResultComparison:
+    """post: _"""
+    return compare_results(lambda d: {1: 2, 3: 4} | d, dictionary)
+
+
+def check_defaultdict_ior_through_alias(
+    left: DefaultDict[int, int], right: DefaultDict[int, int]
+) -> ResultComparison:
+    """post: _"""
+
+    def checker(d1, d2):
+        alias = d1
+        d1 |= d2
+        return (d1, alias, d1 is alias)
+
+    return compare_results(checker, left, right)
+
+
+def check_defaultdict_reversed(dictionary: DefaultDict[int, int]) -> ResultComparison:
+    """post: _"""
+    return compare_results(lambda d: list(reversed(d)), dictionary)
 
 
 # This is the only real test definition.

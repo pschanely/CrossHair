@@ -32,7 +32,7 @@ from crosshair.statespace import (
     StateSpace,
 )
 from crosshair.test_util import check_states
-from crosshair.tracers import NoTracing, ResumedTracing
+from crosshair.tracers import NoTracing, ResumedTracing, is_tracing
 from crosshair.util import CrossHairValue
 
 
@@ -321,6 +321,20 @@ def test_dict__items__works_with_symbolic_self(space) -> None:
         assert (42, 42) in list(dict.items(x))
 
 
+def test_dict_get_on_concrete_dict_hashes_key_with_tracing_on(space):
+    hashed_while_tracing = []
+
+    class Key(str):
+        def __hash__(self):
+            hashed_while_tracing.append(is_tracing())
+            return str.__hash__(self)
+
+    key = Key("a")
+    with ResumedTracing():
+        assert dict.get({"a": 1}, key) == 1
+    assert hashed_while_tracing == [True]
+
+
 def test_dict___repr___symbolic_in_concrete(space) -> None:
     x = proxy_for_type(int, "x")
     with ResumedTracing():
@@ -389,6 +403,14 @@ def test_dict_get_method():
         """
         a = {2: 3, 4: 5, 6: 7}
         return a.get(x, 9)
+
+    check_states(f, POST_FAIL)
+
+
+def test_dict_get_finds_symbolic_key_in_concrete_dict():
+    def f(k: int):
+        """post: _ is None"""
+        return dict.get({(1234567,): 1}, (k,))
 
     check_states(f, POST_FAIL)
 
@@ -816,3 +838,27 @@ def test_TypedDict_in_container_fail() -> None:
         return tdlist
 
     check_states(f, POST_FAIL)
+
+
+def test_dict_nan_equality_uses_identity(space):
+    nan = float("nan")
+    other_nan = float("nan")
+    sym_nan = proxy_for_type(float, "sym_nan")
+    with ResumedTracing():
+        d_val = dict([(1, nan)])
+        assert d_val == {1: nan}
+        assert d_val != {1: other_nan}
+
+        d_mod = dict([(1, nan)])
+        d_mod[2] = 3
+        assert d_mod == {1: nan, 2: 3}
+        assert d_mod != {1: other_nan, 2: 3}
+
+        d_key = dict([(nan, 1), (nan, 2)])
+        assert len(d_key) == 1
+        assert d_key == {nan: 2}
+        assert d_key != {other_nan: 2}
+
+        d_sym_val = dict([(1, sym_nan)])
+        assert d_sym_val == {1: sym_nan}
+        assert realize(d_sym_val == {1: other_nan}) is False
