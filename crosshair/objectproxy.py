@@ -359,10 +359,17 @@ class ObjectProxy:
         return iter(self._wrapped())
 
     def __copy__(self):
-        return copy.copy(self._wrapped())
+        inner = self._wrapped()
+        ret = copy.copy(inner)
+        with NoTracing():
+            return self if ret is inner else ret
 
     def __deepcopy__(self, memo):
-        ret = copy.deepcopy(self._wrapped(), memo)
+        inner = self._wrapped()
+        ret = copy.deepcopy(inner, memo)
+        with NoTracing():
+            if ret is inner:
+                ret = self
         memo[id(self)] = ret
         return ret
 

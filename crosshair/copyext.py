@@ -216,7 +216,8 @@ def _deepconstruct(obj: object, mode: CopyMode, memo: Dict):
     if isinstance(obj, type):
         return obj
     if mode != CopyMode.REALIZE and hasattr(obj, "__deepcopy__"):
-        return obj.__deepcopy__(memo)  # type: ignore
+        with ResumedTracing():
+            return obj.__deepcopy__(memo)  # type: ignore
     if cls in dispatch_table:
         to_call = dispatch_table[cls]
         call_args: Tuple = (obj,)

@@ -9,6 +9,7 @@ from typing import (
     Callable,
     FrozenSet,
     Iterable,
+    Iterator,
     Optional,
     Set,
     Type,
@@ -285,6 +286,31 @@ class LazySetCombination(FrozenSetBase):
         return sum(1 for i in self.__iter__())
 
 
+class LazySetUnion(FrozenSetBase):
+    """An immutable view over a flat sequence of sets."""
+
+    def __init__(self, a: AbcSet, b: AbcSet) -> None:
+        left = a._parts if isinstance(a, LazySetUnion) else (a,)
+        right = b._parts if isinstance(b, LazySetUnion) else (b,)
+        self._parts: tuple[AbcSet, ...] = left if a is b else left + right
+
+    def __contains__(self, x: Any) -> bool:
+        return functools.reduce(
+            operator.or_, (part.__contains__(x) for part in self._parts)
+        )
+
+    def __iter__(self) -> Iterator[Any]:
+        previous: list[AbcSet] = []
+        for part in self._parts:
+            for item in part:
+                if not any(item in other for other in previous):
+                    yield item
+            previous.append(part)
+
+    def __len__(self) -> int:
+        return sum(1 for _ in self)
+
+
 class ShellMutableSet(SetBase, AbcMutableSet):
     """
     Provide a mutable view over an immutable set.
@@ -396,15 +422,13 @@ class ShellMutableSet(SetBase, AbcMutableSet):
     def update(self, *iterables):
         for itr in iterables:
             additions = _force_arg_to_set(itr)
-            self._inner = LazySetCombination(operator.or_, self._inner, additions)
+            self._inner = LazySetUnion(self._inner, additions)
 
     def __or__(self, x):
         with NoTracing():
             if not isinstance(x, AbcSet):
                 return NotImplemented
-            return ShellMutableSet(
-                LazySetCombination(operator.or_, self._inner, _force_arg_to_set(x))
-            )
+            return ShellMutableSet(LazySetUnion(self._inner, _force_arg_to_set(x)))
 
     __ror__ = __or__
 
@@ -452,9 +476,7 @@ class ShellMutableSet(SetBase, AbcMutableSet):
         with NoTracing():
             if not isinstance(x, AbcSet):
                 return NotImplemented
-            self._inner = LazySetCombination(
-                operator.or_, self._inner, _force_arg_to_set(x)
-            )
+            self._inner = LazySetUnion(self._inner, _force_arg_to_set(x))
             return self
 
     def __iand__(self, x):
@@ -625,7 +647,8 @@ class SymbolicFrozenSet(SymbolicDictOrSet, FrozenSetBase):
             arr_sort = smt.array_sort(key_sort, smt.bool_sort)
             keys_on_heap = key_sort == HeapRef
             already_yielded = []
-            while True:
+        while True:
+            with NoTracing():
                 split = splits.get(arr_var)
                 if split is None:
                     if not SymbolicBool(smt.gt(len_var, smt.int_val(idx))).__bool__():
@@ -645,21 +668,17 @@ class SymbolicFrozenSet(SymbolicDictOrSet, FrozenSetBase):
                     splits.record(arr_var, split)
                 idx += 1
                 ch_value = smt_to_ch_value(space, self.heap, split.key, self.key_pytype)
-                with ResumedTracing():
-                    if keys_on_heap:
-                        # need to confirm that we do not yield two keys that are __eq__
-                        for previous_value in already_yielded:
-                            unequal = ch_value != previous_value
-                            with NoTracing():
-                                if not prefer_true(unequal):
-                                    raise IgnoreAttempt("Duplicate items in set")
-                        already_yielded.append(ch_value)
-                    # NOTE: yield from within tracing/notracing context managers should
-                    # be avoided. In the case of a NoTracing + ResumedTracing (only!),
-                    # this work out, because it leaves the config stack as it left it,
-                    # and, whenever __del__ runs, it also won't harm the config stack.
-                    yield ch_value
-                arr_var = split.remaining
+            if keys_on_heap:
+                # need to confirm that we do not yield two keys that are __eq__
+                for previous_value in already_yielded:
+                    unequal = ch_value != previous_value
+                    with NoTracing():
+                        if not prefer_true(unequal):
+                            raise IgnoreAttempt("Duplicate items in set")
+                already_yielded.append(ch_value)
+            yield ch_value
+            arr_var = split.remaining
+        with NoTracing():
             # In this conditional, we reconcile the parallel symbolic variables for length
             # and contents:
             if space.choose_possible(

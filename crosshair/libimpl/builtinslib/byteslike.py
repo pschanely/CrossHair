@@ -498,8 +498,7 @@ class SymbolicBytes(BytesLike):
         return self.inner.__iter__()
 
     def __copy__(self):
-        with NoTracing():
-            return SymbolicBytes(self.inner)
+        return self
 
     def __add__(self, other):
         with NoTracing():
@@ -925,7 +924,7 @@ def _bytes_join(self, itr) -> bytes:
     return _join(self, itr, self_type=bytes, item_type=Buffer)
 
 
-def _bytearray_join(self, itr) -> bytes:
+def _bytearray_join(self, itr) -> bytearray:
     return _join(self, itr, self_type=bytearray, item_type=Buffer)
 
 

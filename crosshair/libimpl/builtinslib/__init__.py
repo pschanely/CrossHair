@@ -287,9 +287,9 @@ class SymbolicValue(CrossHairValue):
         raise CrossHairInternal(f"__init_var__ not implemented in {type(self)}")
 
     def __deepcopy__(self, memo):
-        result = copy.copy(self)
-        if self.heap is not None:
-            with NoTracing():
+        with NoTracing():
+            result = copy.copy(self)
+            if self.heap is not None:
                 memoize_copy(self, result, memo)
                 result.heap = deepcopyext(self.heap, CopyMode.BEST_EFFORT, memo)
         return result

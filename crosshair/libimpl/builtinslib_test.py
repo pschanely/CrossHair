@@ -2091,7 +2091,7 @@ _IntHolder = collections.namedtuple("_IntHolder", ["x"])
         ascii,
         lambda v: f"{v!s}{v!r}{v!a}",
         lambda v: "{!s}{!r}{!a}".format(v, v, v),
-        lambda v, template="%s%r%a": template % (v, v, v),
+        lambda v, template="%s%r%a": template % (v, v, v),  # type: ignore[misc]
     ],
 )
 def test_text_conversion_of_containers_with_symbolics(space, wrap, convert):

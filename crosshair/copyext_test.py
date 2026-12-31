@@ -183,3 +183,21 @@ def test_stdlib_deepcopy_of_symbolic_object_in_heap():
         space.add(len(mapping) == 1)
         value = next(iter(mapping.values()))
         deepcopy((mapping, value))
+
+
+class HasBranchingDeepcopy:
+    def __init__(self, x: int):
+        self.x = x
+
+    def __deepcopy__(self, memo):
+        return HasBranchingDeepcopy(self.x + 1 if self.x > 0 else self.x)
+
+
+@pytest.mark.parametrize("mode", [CopyMode.REGULAR, CopyMode.BEST_EFFORT])
+def test_deepcopyext_runs_deepcopy_hooks_traced(mode, space):
+    x = SymbolicInt("x")
+    memo = {}
+    output = deepcopyext(HasBranchingDeepcopy(x), mode, memo)
+    assert copy_failures(memo) == []
+    with ResumedTracing():
+        assert not space.is_possible(output.x == 1)
