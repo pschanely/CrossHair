@@ -260,8 +260,9 @@ Caveats
 
   * As special cases, CrossHair will consider NaN float returns as equal, as well as
     iterators/generators that produce the same values. It will even do this for values
-    inside container types. Other objects, however, will use the same
-    ``__eq__()`` behavior that the class defines.
+    inside container types. Numbers of different builtin types (like ``1`` and
+    ``1.0``, or ``True`` and ``1``) are considered different. Other objects,
+    however, will use the same ``__eq__()`` behavior that the class defines.
 * CrossHair is supported only on Python 3.10+ and only on CPython (the most
   common Python implementation).
 * Only deterministic behavior can be analyzed.

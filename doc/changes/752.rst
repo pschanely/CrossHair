@@ -1,0 +1,4 @@
+* ``diffbehavior`` now reports a difference when two functions return equal
+  numbers of different builtin types, such as ``1`` and ``1.0``, or ``True``
+  and ``1``.
+  (`see #752 <https://github.com/pschanely/CrossHair/issues/752>`__)

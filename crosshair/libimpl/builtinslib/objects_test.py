@@ -122,6 +122,18 @@ def test_type_instance_creation(space: StateSpace) -> None:
         assert inst.size() > 0
 
 
+def test_type_passes_keywords_to_init_subclass(space) -> None:
+    tags = []
+
+    class Base:
+        def __init_subclass__(cls, tag):
+            tags.append(tag)
+
+    with ResumedTracing():
+        type("Child", (Base,), {}, tag="x")
+    assert tags == ["x"]
+
+
 def test_type_annotations_delegate_to_realized_type(space) -> None:
     t = proxy_for_type(Type[Annotated2d], "t")
     with ResumedTracing():

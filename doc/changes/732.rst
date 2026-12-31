@@ -1,3 +1,0 @@
-* Out-of-range subscripts and ``pop()`` calls on symbolic lists, tuples, deques,
-  bytearrays, and arrays now raise ``IndexError`` with CPython's message.
-  (`see #732 <https://github.com/pschanely/CrossHair/issues/732>`__)
