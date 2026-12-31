@@ -1,0 +1,8 @@
+* Fixed ``datetime.timedelta()`` with float arguments. It now stores integers
+  and rounds as CPython does.
+  (`see #699 <https://github.com/pschanely/CrossHair/issues/699>`__)
+* Fixed subtraction between ``date`` or ``datetime`` objects and symbolic
+  ``timedelta`` objects. ``timedelta - date`` now raises ``TypeError``, and
+  subtracting a symbolic ``timedelta`` from a concrete ``date`` or ``datetime``
+  now works.
+  (`see #699 <https://github.com/pschanely/CrossHair/issues/699>`__)

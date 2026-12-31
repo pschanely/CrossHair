@@ -1,0 +1,4 @@
+* Fixed symbolic built-in values exposing ``__annotations__`` (e.g. to
+  ``typing.get_type_hints()``) after stdlib ABC ``__annotations__`` attributes
+  are accessed.
+  (`see #795 <https://github.com/pschanely/CrossHair/issues/795>`__)

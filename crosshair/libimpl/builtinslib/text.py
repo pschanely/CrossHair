@@ -216,6 +216,10 @@ class AbcString(collections.abc.Sequence, collections.abc.Hashable):
         """Build an instance of the receiver's own type from a codepoint seq."""
         raise NotImplementedError
 
+    def _ch_copy_if_mutable(self) -> "AbcString":
+        """Return the receiver, or a copy of it if its type is mutable."""
+        return self
+
     def _ch_operand_points(self, operand):
         """Validate a needle/separator operand; return its codepoint seq."""
         raise NotImplementedError
@@ -382,22 +386,22 @@ class AbcString(collections.abc.Sequence, collections.abc.Hashable):
                     self._ch_make(seppoints),
                     self._ch_make(mypoints[start + seplen :]),
                 )
-        return (self, self._ch_make([]), self._ch_make([]))
+        return (self._ch_copy_if_mutable(), self._ch_make([]), self._ch_make([]))
 
     def replace(self, old, new, count=-1):
         oldpoints = self._ch_operand_points(old)
         self._ch_operand_points(new)  # validate the replacement's type
         if count == 0:
-            return self
+            return self._ch_copy_if_mutable()
         if len(self) == 0:
             if len(oldpoints) == 0:
                 return self._ch_make(self._ch_operand_points(new))
-            return self
+            return self._ch_copy_if_mutable()
         if len(oldpoints) == 0:
             return new + self[:1] + self[1:].replace(old, new, count - 1)
         prefix, match, suffix = self.partition(old)
         if len(match) == 0:
-            return self
+            return self._ch_copy_if_mutable()
         return prefix + new + suffix.replace(old, new, count - 1)
 
     def rfind(self, sub, start=None, end=None):
@@ -426,7 +430,7 @@ class AbcString(collections.abc.Sequence, collections.abc.Hashable):
                     self._ch_make(seppoints),
                     self._ch_make(mypoints[start + seplen :]),
                 )
-        return (self._ch_make([]), self._ch_make([]), self)
+        return (self._ch_make([]), self._ch_make([]), self._ch_copy_if_mutable())
 
     def rsplit(self, sep=None, maxsplit=-1):
         if not isinstance(maxsplit, Integral):
@@ -557,15 +561,15 @@ class AbcString(collections.abc.Sequence, collections.abc.Hashable):
     def removeprefix(self, prefix: str) -> "AbcString":
         if self.startswith(prefix):
             return self[len(prefix) :]
-        return self
+        return self._ch_copy_if_mutable()
 
     def removesuffix(self, suffix: str) -> "AbcString":
         if self.endswith(suffix):
             suffixlen = len(suffix)
             if suffixlen == 0:
-                return self
+                return self._ch_copy_if_mutable()
             return self[:-suffixlen]
-        return self
+        return self._ch_copy_if_mutable()
 
 
 _T = TypeVar("_T")

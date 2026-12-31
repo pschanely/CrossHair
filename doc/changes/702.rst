@@ -1,0 +1,5 @@
+* Fixed ``importlib.import_module()`` and ``__import__()`` failing when given a
+  symbolic module name or symbolic ``fromlist`` entries.
+  (`see #702 <https://github.com/pschanely/CrossHair/issues/702>`__)
+* ``importlib.reload()`` no longer traces the code of the reloaded module.
+  (`see #702 <https://github.com/pschanely/CrossHair/issues/702>`__)
