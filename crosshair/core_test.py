@@ -1997,15 +1997,63 @@ def test_deep_realize(space):
     assert realized.stuff[""] == 4
 
 
+class NamedPair(NamedTuple):
+    first: object
+    second: object
+
+
+class TupleWithDict(tuple):
+    pass
+
+
+class FrozenSetWithSlot(frozenset):
+    __slots__ = ("extra",)
+
+
+class PlainObject:
+    pass
+
+
 @pytest.mark.parametrize(
-    "o", (4, "foo", 23.1, None, (12,), frozenset({1, 2}), ((), (4,)))
+    "o",
+    (
+        4,
+        "foo",
+        23.1,
+        None,
+        b"foo",
+        range(3),
+        (12,),
+        frozenset({1, 2}),
+        ((), (4,)),
+        NamedPair(1, ("a", 2.5)),
+        frozenset({(1, "a")}),
+        slice(1, 2),
+    ),
 )
 def test_is_deeply_immutable(o):
     with standalone_statespace:
         assert is_deeply_immutable(o)
 
 
-@pytest.mark.parametrize("o", ({}, {1: 2}, [], (3, []), ("foo", (3, []))))
+@pytest.mark.parametrize(
+    "o",
+    (
+        {},
+        {1: 2},
+        [],
+        (3, []),
+        ("foo", (3, [])),
+        PlainObject(),
+        (PlainObject(),),
+        frozenset({PlainObject()}),
+        NamedPair(1, (PlainObject(),)),
+        TupleWithDict((1, 2)),
+        FrozenSetWithSlot({1}),
+        slice(1, []),
+        memoryview(bytearray(b"ab")),
+    ),
+)
 def test_is_not_deeply_immutable(o):
     with standalone_statespace:
         assert not is_deeply_immutable(o)
@@ -2017,10 +2065,11 @@ class CachesHash:
         return 1
 
 
-def test_is_deeply_immutable_does_not_run_python_hash():
+@pytest.mark.parametrize("wrap", (lambda o: o, lambda o: (o,), lambda o: ((1, o),)))
+def test_is_deeply_immutable_does_not_run_python_hash(wrap):
     o = CachesHash()
     with standalone_statespace:
-        assert not is_deeply_immutable(o)
+        assert not is_deeply_immutable(wrap(o))
     assert not hasattr(o, "cached_hash")
 
 
