@@ -1,8 +1,13 @@
+import gc
+import sys
 import time
+from fractions import Fraction
+from math import inf, nan
 
 import pytest
 
 from crosshair.core import proxy_for_type, standalone_statespace
+from crosshair.libimpl.timelib import EarliestPossibleTime
 from crosshair.statespace import CANNOT_CONFIRM, CONFIRMED, POST_FAIL
 from crosshair.test_util import check_states
 from crosshair.tracers import ResumedTracing
@@ -41,6 +46,22 @@ def test_time_ns():
     check_states(f, POST_FAIL)
 
 
+def test_time_has_realistic_upper_bound():
+    def f():
+        """post: _ < 1e300"""
+        return time.time()
+
+    check_states(f, CONFIRMED)
+
+
+def test_time_ns_has_realistic_upper_bound():
+    def f():
+        """post: _ < 2**100"""
+        return time.time_ns()
+
+    check_states(f, CONFIRMED)
+
+
 @pytest.mark.demo
 def test_monotonic():
     def f():
@@ -65,23 +86,122 @@ def test_monotonic_confirm():
     check_states(f, CONFIRMED)
 
 
-def test_monotonic_ns():
+# Clocks are looked up by name because Pyodide has no time.thread_time().
+@pytest.mark.parametrize("name", ["monotonic_ns", "perf_counter_ns", "thread_time_ns"])
+def test_clock_ns(name):
+    clock = getattr(time, name)
+
     def f():
         """post: _ >= 0"""
-        start = time.monotonic_ns()
-        return time.monotonic_ns() - start
+        start = clock()
+        return clock() - start
 
     check_states(f, CANNOT_CONFIRM)
 
 
-def test_sleep():
+@pytest.mark.parametrize("name", ["perf_counter", "thread_time"])
+def test_clock_can_advance_by_any_amount(name):
+    clock = getattr(time, name)
+
+    def f():
+        """post: _ < 1.0"""
+        start = clock()
+        return clock() - start
+
+    check_states(f, POST_FAIL)
+
+
+@pytest.mark.parametrize("name", ["perf_counter", "thread_time"])
+def test_clock_does_not_go_backwards(name):
+    clock = getattr(time, name)
+
+    def f():
+        """post: _ >= 0"""
+        start = clock()
+        return clock() - start
+
+    check_states(f, CONFIRMED)
+
+
+@pytest.mark.parametrize(
+    "name, other_name",
+    [("monotonic", "perf_counter"), ("process_time", "thread_time")],
+)
+def test_clocks_are_independent(name, other_name):
+    clock, other_clock = getattr(time, name), getattr(time, other_name)
+
+    def f():
+        """post: _ >= 0"""
+        start = clock()
+        return other_clock() - start
+
+    check_states(f, POST_FAIL)
+
+
+@pytest.mark.parametrize("clock", [time.monotonic, time.perf_counter])
+def test_gc_callbacks_read_the_real_clock(clock):
+    readings = []
+
+    def on_gc(phase, info):
+        readings.append(clock())
+
+    collections_remaining = [gc.collect]
+
+    def f(x: int):
+        """post: True"""
+        if collections_remaining:
+            collections_remaining.pop()()
+        return "positive" if x > 0 else "not positive"
+
+    gc.callbacks.append(on_gc)
+    try:
+        check_states(f, CONFIRMED)
+    finally:
+        gc.callbacks.remove(on_gc)
+    assert set(map(type, readings)) == {float}
+
+
+@pytest.mark.parametrize("clock", [time.monotonic, time.perf_counter])
+def test_sleep(clock):
     def f():
         """post: _ >= 60.0"""
-        start = time.monotonic()
+        start = clock()
         time.sleep(60.01)
-        return time.monotonic() - start
+        return clock() - start
 
     check_states(f, CANNOT_CONFIRM)
+
+
+@pytest.mark.parametrize(
+    "duration, error",
+    [
+        (-1, ValueError),
+        (-0.5, ValueError),
+        (nan, ValueError),
+        (inf, OverflowError),
+        (-inf, OverflowError),
+        ("1", TypeError),
+        (1j, TypeError),
+    ],
+)
+def test_sleep_rejects_invalid_duration(space, duration, error):
+    with pytest.raises(error), ResumedTracing():
+        time.sleep(duration)
+    assert space.extra(EarliestPossibleTime).monotonic == 0.0
+
+
+@pytest.mark.skipif(sys.version_info < (3, 15), reason="Requires Python 3.15+")
+def test_sleep_accepts_any_real_number(space):
+    with ResumedTracing():
+        time.sleep(Fraction(1, 2))
+    assert space.extra(EarliestPossibleTime).monotonic == 0.5
+
+
+def test_sleep_rejects_symbolic_negative_duration(space):
+    duration = proxy_for_type(float, "duration")
+    with pytest.raises(ValueError, match="must be non-negative"), ResumedTracing():
+        space.add(duration < 0)
+        time.sleep(duration)
 
 
 def test_strptime_with_symbolic_format_does_not_leak_into_cache():

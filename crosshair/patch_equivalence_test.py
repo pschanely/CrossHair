@@ -5,7 +5,7 @@ import os
 import re
 import sys
 import time
-from typing import Callable, Sequence
+from typing import Callable, Dict, Sequence
 
 import pytest  # type: ignore
 
@@ -57,7 +57,7 @@ untested_patches = {
     set.__repr__,
     frozenset.__repr__,
     # CrossHair intentionally no-ops sleep; it doesn't replicate CPython's
-    # OverflowError for out-of-range durations.
+    # OverflowError for large finite durations.
     time.sleep,
     # All three return codec callables (getencoder/getdecoder a bare encode/decode
     # function; lookup a CodecInfo OF callables) where native is a C builtin and
@@ -91,10 +91,7 @@ if sys.platform == "win32":
 # Inputs on which a patch diverges from the native function: test id -> reason.
 # xfail'd non-strict; run `pytest -rX crosshair/patch_equivalence_test.py` to spot
 # fixes (XPASS) and prune this.
-known_failures = {
-    # https://github.com/pschanely/CrossHair/issues/708
-    "copysign-_1_2_": "returns an int when given an int; CPython returns a float",
-}
+known_failures: Dict[str, str] = {}
 
 
 def _fn_sortkey(kv):

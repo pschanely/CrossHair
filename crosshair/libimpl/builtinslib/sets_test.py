@@ -79,6 +79,47 @@ def test_ShellMutableSet_members() -> None:
     assert list(shell) == []
 
 
+def test_ShellMutableSet_many_adds():
+    shell = ShellMutableSet([0])
+    snapshot = shell.copy()
+    for i in range(1, 1201):
+        shell.add(i)
+    shell.add(300)
+    assert 1200 in shell
+    assert -1 not in shell
+    assert len(shell) == 1201
+    assert list(shell) == list(range(1201))
+    assert list(snapshot) == [0]
+
+
+def test_ShellMutableSet_union_snapshots():
+    shell = ShellMutableSet([1, 2])
+    shell.add(3)
+    snapshot = shell.copy()
+    shell.update([2, 4], [4, 5])
+    combined = shell | snapshot
+    shell.add(6)
+    assert list(snapshot) == [1, 2, 3]
+    assert list(combined) == [1, 2, 3, 4, 5]
+    assert list(shell) == [1, 2, 3, 4, 5, 6]
+    for _ in range(30):
+        shell |= shell
+    assert list(shell) == [1, 2, 3, 4, 5, 6]
+
+
+def test_set_adds_symbolic_membership(space):
+    x = proxy_for_type(int, "x")
+    y = proxy_for_type(int, "y")
+    shell = ShellMutableSet([0])
+    with ResumedTracing():
+        shell.add(x)
+        shell.add(y)
+        assert space.is_possible(x == y)
+        assert space.is_possible(x != y)
+        assert not space.is_possible(smt_not(shell.__contains__(x)))
+        assert not space.is_possible(smt_not(shell.__contains__(y)))
+
+
 def test_ShellMutableSet_comparisons() -> None:
     # Truths
     assert ShellMutableSet([2, 4]) >= {2, 4}
@@ -432,3 +473,31 @@ def test_frozenset___or__(space):
         s1 = frozenset([x])
         s2 = frozenset([y])
         assert len(s1 | s2) == 2
+
+
+def test_set_nan_membership_uses_identity(space):
+    nan = float("nan")
+    other_nan = float("nan")
+    sym_nan = proxy_for_type(float, "sym_nan")
+    with ResumedTracing():
+        s_added = set()
+        s_added.add(nan)
+        assert nan in s_added
+        assert other_nan not in s_added
+        s_added.remove(nan)
+        assert nan not in s_added
+
+        s_from_iter = set([nan])
+        assert nan in s_from_iter
+        assert other_nan not in s_from_iter
+        assert s_from_iter == {nan}
+        assert s_from_iter != {other_nan}
+
+        fs = frozenset([nan])
+        assert nan in fs
+        assert other_nan not in fs
+
+        s_sym = set()
+        s_sym.add(sym_nan)
+        assert realize(sym_nan in s_sym) is True
+        assert realize(other_nan in s_sym) is False

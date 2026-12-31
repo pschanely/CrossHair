@@ -1,5 +1,6 @@
 import math
 import sys
+from fractions import Fraction
 
 import pytest
 
@@ -35,6 +36,105 @@ def test_copysign_symbolics(FloatType, space):
         assert not space.is_possible(math.copysign(x, -0.0) > 0.0)
         assert space.is_possible(math.copysign(x, y) > 0.0)
         assert space.is_possible(math.copysign(x, y) < 0.0)
+
+
+class _HasFloat:
+    def __init__(self, value):
+        self.value = value
+
+    def __float__(self):
+        return self.value
+
+
+class _HasIndex:
+    def __index__(self):
+        return 6
+
+
+@pytest.mark.parametrize(
+    "fn,args",
+    [
+        (math.copysign, (3, -1)),
+        (math.copysign, (True, -1)),
+        (math.copysign, (Fraction(1, 2), -1)),
+        (math.copysign, (_HasFloat(-2.0), 1)),
+        (math.copysign, (1, _HasFloat(-2.0))),
+        (math.copysign, (_HasIndex(), -1)),
+        (math.copysign, ("1", 1)),
+        (math.gcd, ()),
+        (math.gcd, (-4,)),
+        (math.gcd, (12, 18, 8)),
+        (math.gcd, (_HasIndex(), 4)),
+        (math.gcd, (4.0, 2)),
+        (math.gcd, ("a", 2)),
+    ],
+)
+def test_concrete_args_match_cpython(fn, args):
+    def result():
+        try:
+            ret = fn(*args)
+            return type(ret), ret
+        except TypeError as exc:
+            return TypeError, str(exc)
+
+    expected = result()
+    with standalone_statespace:
+        actual = result()
+    assert actual == expected
+
+
+def test_copysign_of_symbolic_int_is_float(space):
+    i = proxy_for_type(int, "i")
+    with ResumedTracing():
+        space.add(i == 3)
+        signed = math.copysign(i, -1.0)
+        assert isinstance(signed, float)
+        assert not space.is_possible(signed != -3.0)
+
+
+def test_gcd_of_three_symbolics(space):
+    a, b, c = (proxy_for_type(int, name) for name in "abc")
+    with ResumedTracing():
+        space.add(a == 12)
+        space.add(b == 18)
+        space.add(c == 8)
+        assert not space.is_possible(math.gcd(a, b, c) != 2)
+
+
+def test_gcd_rejects_keywords(space):
+    with ResumedTracing():
+        with pytest.raises(TypeError):
+            math.gcd(a=1)
+
+
+@pytest.mark.parametrize(
+    "fn,expected",
+    [
+        (math.isnan, False),
+        (math.isinf, False),
+        (math.isfinite, True),
+    ],
+)
+def test_user_defined_float_may_return_symbolic(fn, expected, space):
+    value = proxy_for_type(float, "value")
+    with ResumedTracing():
+        space.add(value == 2.5)
+        assert fn(_HasFloat(value)) == expected
+
+
+@pytest.mark.parametrize("fn", [math.floor, math.ceil, math.trunc])
+def test_user_defined_rounding_may_use_symbolics(fn, space):
+    i = proxy_for_type(int, "i")
+
+    class Rounds:
+        def _round(self):
+            return i + 1
+
+        __floor__ = __ceil__ = __trunc__ = _round
+
+    with ResumedTracing():
+        space.add(i == 4)
+        assert fn(Rounds()) == 5
 
 
 def test_isfinite():
