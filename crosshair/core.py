@@ -132,6 +132,7 @@ from crosshair.util import (
     format_boundargs,
     frame_summary_for_fn,
     in_debug,
+    is_hashable,
     method_identifier,
     name_of_type,
     origin_of,
@@ -165,7 +166,11 @@ class Patched:
                 raise CrossHairInternal("Opcode patches haven't been loaded yet.")
             if _PATCHED_DEPTH == 0:
                 _ACTIVE_PATCHES.clear()
-                _ACTIVE_PATCHES.update(_PATCH_REGISTRATIONS)
+                _ACTIVE_PATCHES.update(
+                    (fn, patch)
+                    for fn, patch in _PATCH_REGISTRATIONS.items()
+                    if get_contract(fn) is None
+                )
                 COMPOSITE_TRACER.patching_module.add(_ACTIVE_PATCHES)
                 _ACTIVE_OPCODE_MODULES.clear()
                 try:
@@ -684,12 +689,13 @@ def register_patch(entity: Callable, patch_value: Callable):
     Intercept a call to `entity` when tracing is enabled; `patch_value` will be called
     instead.
     `patch_value` will be called with tracing enabled.
+    The patch is skipped if `entity` has a registered contract.
     """
     with _PATCH_LOCK:
         if entity in _PATCH_REGISTRATIONS:
             raise CrossHairInternal(f"Doubly registered patch: {entity}")
         _PATCH_REGISTRATIONS[entity] = patch_value
-        if _PATCHED_DEPTH > 0:
+        if _PATCHED_DEPTH > 0 and get_contract(entity) is None:
             COMPOSITE_TRACER.patching_module.add({entity: patch_value})
             _ACTIVE_PATCHES[entity] = patch_value
 
@@ -1787,10 +1793,9 @@ class Exploration(Generic[_T]):
                         debug("Stopping due to path exhaustion")
                         break
                     if max_uninteresting_iterations != sys.maxsize:
-                        iters_since_discovery = getattr(
-                            search_root.pathing_oracle, "iters_since_discovery"
+                        iters_since_discovery = (
+                            search_root.pathing_oracle.iters_since_discovery
                         )
-                        assert isinstance(iters_since_discovery, int)
                         debug("iters_since_discovery", iters_since_discovery)
                         if iters_since_discovery > max_uninteresting_iterations:
                             debug(
@@ -2220,6 +2225,41 @@ def is_deeply_immutable(o: object) -> bool:
         COMPOSITE_TRACER.pop_config(hash_intercept_module)
         for module in orig_modules:
             COMPOSITE_TRACER.push_module(module)
+
+
+def hashes_like_tuple(value: object) -> bool:
+    return isinstance(value, tuple) and type(value).__hash__ is tuple.__hash__
+
+
+class HashProbing:
+    """While ``depth`` is positive, ``hash()`` may return symbolic integers."""
+
+    def __init__(self, solver):
+        self.depth = 0
+
+
+def check_hashable(value: object) -> None:
+    """Raise the TypeError that ``hash(value)`` would, without realizing symbolics."""
+    with NoTracing():
+        if isinstance(value, CrossHairValue):
+            if not is_hashable(value):
+                raise TypeError(f"unhashable type: '{name_of_type(type(value))}'")
+            return
+        if hashes_like_tuple(value):
+            with ResumedTracing():
+                for item in tuple.__iter__(value):  # type: ignore
+                    check_hashable(item)
+            return
+        space = optional_context_statespace()
+        if space is None:
+            hash(value)
+            return
+        probing = space.extra(HashProbing)
+        probing.depth += 1
+    try:
+        hash(value)
+    finally:
+        probing.depth -= 1
 
 
 def find_best_sig(

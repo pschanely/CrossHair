@@ -2,7 +2,7 @@ import functools
 import sys
 from functools import _lru_cache_wrapper, partial, reduce
 
-from crosshair.core import register_patch
+from crosshair.core import check_hashable, register_patch
 
 _PLACEHOLDER = getattr(functools, "Placeholder", object())
 
@@ -41,8 +41,14 @@ _TracedPartial.__name__ = (
 )
 
 
-def _partial(func, *args, **keywords):
-    return _TracedPartial(func, *args, **keywords)
+def _partial(*args, **keywords):
+    if sys.version_info < (3, 13) and args:
+        # These versions do not flatten a partial that overrides `__call__`.
+        inner = args[0]
+        if type(inner) is _TracedPartial and not vars(inner):
+            args = (inner.func, *inner.args, *args[1:])
+            keywords = {**inner.keywords, **keywords}
+    return _TracedPartial(*args, **keywords)
 
 
 def _reduce(function, *a, **kw):
@@ -56,6 +62,9 @@ def make_registrations():
     def call_with_skipped_cache(self, *a, **kw):
         if not isinstance(self, _lru_cache_wrapper):
             raise TypeError
+        if getattr(self, "cache_parameters", dict)().get("maxsize") != 0:
+            for value in (*a, *kw.values()):
+                check_hashable(value)
         return self.__wrapped__(*a, **kw)
 
     register_patch(_lru_cache_wrapper.__call__, call_with_skipped_cache)

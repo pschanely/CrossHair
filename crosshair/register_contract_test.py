@@ -1,3 +1,4 @@
+import math
 import random
 import time
 from inspect import Parameter, Signature
@@ -54,6 +55,26 @@ def test_register_malformed_signature():
     assert not register_contract(Random.randint, sig=sig)
 
 
+def _unimplemented(value, /):
+    raise NotImplementedError
+
+
+def test_register_signature_renaming_positional_only_parameter():
+    sig = Signature(
+        [Parameter("number", Parameter.POSITIONAL_ONLY, annotation=int)],
+        return_annotation=int,
+    )
+    assert register_contract(
+        _unimplemented, post=lambda __return__, number: __return__ > number, sig=sig
+    )
+
+    def f(x: int) -> int:
+        """post: _ > x"""
+        return _unimplemented(x)
+
+    check_states(f, CONFIRMED)
+
+
 def test_register_randint():
     def f(x: int) -> int:
         """
@@ -70,6 +91,15 @@ def test_register_randint():
         sig=randint_sig,
     )
     check_states(f, CONFIRMED)
+
+
+def test_registered_contract_replaces_builtin_patch():
+    def f(x: int) -> int:
+        """post: _ == abs(x)"""
+        return math.gcd(x, x)
+
+    register_contract(math.gcd, post=lambda __return__: __return__ >= 0)
+    check_states(f, POST_FAIL)
 
 
 def test_register_numpy_randint():
