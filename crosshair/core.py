@@ -81,6 +81,7 @@ from crosshair.fnutil import (
     get_top_level_classes_and_functions,
     resolve_signature,
 )
+from crosshair.gc_isolation import GcIsolation, collect_garbage
 from crosshair.lazy_registration import (
     clear_lazy_registrations,
     register_lazy_module,
@@ -1712,7 +1713,10 @@ class Exploration(Generic[_T]):
 
     def _attempt(self, run: Callable[[], PathOutcome[_T]]) -> PathOutcome[_T]:
         try:
-            return run()
+            outcome = run()
+            with ResumedTracing():
+                collect_garbage()
+            return outcome
         except IgnoreAttempt:
             return PathOutcome()
         except UnexploredPath:
@@ -1729,6 +1733,7 @@ class Exploration(Generic[_T]):
         )
         with (
             condition_parser(self.options.analysis_kind),
+            GcIsolation(),
             COMPOSITE_TRACER,
             NoTracing(),
             StateSpaceContext(space),
@@ -1764,6 +1769,7 @@ class Exploration(Generic[_T]):
                     replay_args: Optional[BoundArguments] = None
                     with (
                         condition_parser(options.analysis_kind),
+                        GcIsolation(),
                         COMPOSITE_TRACER,
                         NoTracing(),
                         StateSpaceContext(space),
