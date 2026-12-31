@@ -15,16 +15,19 @@ def _with_realized_obj(fn: Callable) -> Callable:
     file and buffer callback must keep their identity.
     """
 
+    is_dump = fn is pickle.dump
+
+    def prepare_arg(name: str, idx: int, arg: Any) -> Any:
+        if idx == 0 or name == "obj":
+            return deep_realize(arg)
+        if is_dump and (idx == 1 or name == "file"):
+            return arg
+        return realize(arg)
+
     def realizer(*a: Any, **kw: Any) -> Any:
         with NoTracing():
-            args = [
-                deep_realize(arg) if idx == 0 else realize(arg)
-                for idx, arg in enumerate(a)
-            ]
-            kwargs = {
-                name: deep_realize(arg) if name == "obj" else realize(arg)
-                for name, arg in kw.items()
-            }
+            args = [prepare_arg("", idx, arg) for idx, arg in enumerate(a)]
+            kwargs = {name: prepare_arg(name, -1, arg) for name, arg in kw.items()}
         return fn(*args, **kwargs)
 
     functools.update_wrapper(realizer, fn)
