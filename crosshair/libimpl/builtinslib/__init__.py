@@ -50,6 +50,7 @@ import typing_inspect  # type: ignore
 from crosshair import smt
 from crosshair.copyext import CopyMode, deepcopyext, memoize_copy
 from crosshair.core import (
+    HashProbing,
     SymbolicFactory,
     deep_realize,
     normalize_pytype,
@@ -2508,6 +2509,9 @@ def _hash(obj: Hashable) -> int:
     with NoTracing():
         if not is_hashable(obj):
             return hash(obj)  # error in the native way
+        probing = context_statespace().extra(HashProbing).depth > 0
+    if probing:
+        return hashing.probing_hash(obj)
     return invoke_dunder(obj, "__hash__")
 
 
@@ -2955,6 +2959,7 @@ def make_registrations():
 # Submodules import from this module, so they are imported last.
 from crosshair.libimpl.builtinslib import (
     byteslike,
+    hashing,
     mappings,
     objects,
     sequences,
