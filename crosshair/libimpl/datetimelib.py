@@ -1448,6 +1448,13 @@ class time:
     """
 
     def __new__(cls, hour=0, minute=0, second=0, microsecond=0, tzinfo=None, fold=0):
+        if isinstance(hour, (bytes, str)):
+            # We can receive (state[, tzinfo]) when copying a concrete time
+            tzinfo = None if minute == 0 else minute
+            with NoTracing():
+                tm = real_time(realize(hour))  # type: ignore
+                hour, minute, second = tm.hour, tm.minute, tm.second
+                microsecond, fold = tm.microsecond, tm.fold
         hour, minute, second, microsecond, fold = _check_time_fields(
             hour, minute, second, microsecond, fold
         )
@@ -1774,7 +1781,7 @@ class datetime(date):
     def __init__(
         self,
         year,
-        month,
+        month=None,
         day=None,
         hour=0,
         minute=0,
@@ -1784,6 +1791,14 @@ class datetime(date):
         *,
         fold=0,
     ):
+        if isinstance(year, (bytes, str)):
+            # We can receive (state[, tzinfo]) when copying a concrete datetime
+            tzinfo = month
+            with NoTracing():
+                dt = real_datetime(realize(year))  # type: ignore
+                year, month, day = dt.year, dt.month, dt.day
+                hour, minute, second = dt.hour, dt.minute, dt.second
+                microsecond, fold = dt.microsecond, dt.fold
         year, month, day = _check_date_fields(year, month, day)
         hour, minute, second, microsecond, fold = _check_time_fields(
             hour, minute, second, microsecond, fold
