@@ -507,3 +507,58 @@ def test_deadline_check_does_not_interrupt_cleanup(padding):
                 run()
     assert (cm.entered, cm.exited) == (1, 1)
     assert finally_runs == 1
+
+
+def test_symbolic_iterators_and_counter_proxy_do_not_leak_tracing():
+    import collections
+    from typing import Dict, FrozenSet, List
+
+    from crosshair import behavior_compare as bc
+    from crosshair import core_and_libs  # noqa: F401
+    from crosshair.util import IgnoreAttempt
+
+    # Early-closing symbolic container iterators entered with tracing off must
+    # not turn tracing on or leave it enabled after GeneratorExit.
+    with COMPOSITE_TRACER, NoTracing():
+        space = bc.StateSpace(1e9, search_root=bc.RootNode())
+        with bc.Patched(), bc.StateSpaceContext(space):
+            for typ in (List[int], Dict[int, int], FrozenSet[int]):
+                sym = bc.proxy_for_type(typ, "x")
+                it = iter(sym)
+                try:
+                    next(it)
+                except StopIteration:
+                    pass
+                finally:
+                    it.close()
+                assert not is_tracing()
+
+    # Constructing Counter / OrderedDict proxies across multiple pinning
+    # attempts with tracing off must keep tracing off before and after
+    # ResumedTracing exits via IgnoreAttempt (issue #831).
+    args = (collections.Counter({"a": 1}), collections.Counter({"a": 2, "b": 3}))
+    search_root = bc.RootNode()
+    with COMPOSITE_TRACER, NoTracing():
+        for _ in range(10):
+            space = bc.StateSpace(1e9, search_root=search_root)
+            try:
+                with bc.Patched(), bc.StateSpaceContext(space):
+                    assert not is_tracing()
+                    proxies = {
+                        n: bc.proxy_for_type(bc._proxy_type(v), n)
+                        for n, v in zip(("a", "b"), args)
+                    }
+                    assert not is_tracing()
+                    with ResumedTracing():
+                        for name, value in zip(("a", "b"), args):
+                            bc.pin_to(proxies[name], value)
+                        bc.summarize_execution(
+                            lambda a, b: a + b, [proxies["a"], proxies["b"]]
+                        )
+                    assert not is_tracing()
+                break
+            except IgnoreAttempt:
+                assert not is_tracing()
+            _, exhausted = space.bubble_status(None)
+            if exhausted:
+                break
