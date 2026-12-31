@@ -1,4 +1,5 @@
 import collections.abc
+from types import FunctionType
 from typing import (
     Dict,
     Hashable,
@@ -551,6 +552,60 @@ def test_dict_construction_copies_dict(space):
         copy = dict(source)
         source[5] = 6
         assert copy == {1: 2, 3: 4}
+
+
+def test_dict_construction_copies_pairs(space):
+    with ResumedTracing():
+        pairs = [[1, 2], [3, 4]]
+        copy = dict(pairs)
+        pairs[0][1] = 9
+        assert copy == {1: 2, 3: 4}
+
+
+def test_dict_construction_with_keyword_named_arg(space):
+    with ResumedTracing():
+        assert dict(arg=1) == {"arg": 1}
+        assert dict([(1, 2)], arg=3) == {1: 2, "arg": 3}
+
+
+def test_exec_with_dict_call_as_globals(space):
+    x = proxy_for_type(int, "x")
+    with ResumedTracing():
+        namespace = dict(x=x, old=1)
+        exec("y = x\ndel old", namespace)
+        assert namespace["y"] is x
+        assert "old" not in namespace
+        with pytest.raises(ZeroDivisionError):
+            exec("z = 1\n1 / 0", namespace)
+        assert namespace["z"] == 1
+
+
+def test_exec_with_symbolic_globals():
+    def f(d: Dict[str, int]) -> int:
+        """
+        pre: "k" in d
+        post: _ != 8
+        """
+        exec("k = k + 1", d)
+        return d["k"]
+
+    check_states(f, POST_FAIL)
+
+
+def test_exec_uses_namespaces_of_caller(space):
+    local = 1
+    with ResumedTracing():
+        found = []
+        exec("found.append((local, __name__)); local = 2")
+        assert found == [(1, __name__)]
+        assert local == 1
+
+
+def test_function_with_dict_call_as_globals(space):
+    code = (lambda: a).__code__  # noqa: F821
+    with ResumedTracing():
+        function = FunctionType(code, dict(a=4))
+        assert function() == 4
 
 
 def test_dict_construction_with_duplicate_keys(space):

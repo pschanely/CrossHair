@@ -12,10 +12,16 @@ import typing
 import warnings
 from dataclasses import dataclass
 from fractions import Fraction
+from inspect import CO_OPTIMIZED
 from math import inf, isfinite, isinf, isnan, nan, nextafter
 from numbers import Integral, Number, Real
 from sys import version_info
-from types import FunctionType, MethodDescriptorType, WrapperDescriptorType
+from types import (
+    CodeType,
+    FunctionType,
+    MethodDescriptorType,
+    WrapperDescriptorType,
+)
 from typing import (
     Any,
     BinaryIO,
@@ -2516,6 +2522,51 @@ else:
         return eval(realize(expr), *_eval_namespaces(_globals, _locals))
 
 
+if sys.version_info >= (3, 13):
+
+    def _exec_namespaces(globals: Any = None, locals: Any = None) -> Tuple[Any, Any]:
+        return globals, locals
+
+else:
+
+    def _exec_namespaces(globals: Any = None, locals: Any = None, /) -> Tuple[Any, Any]:
+        return globals, locals
+
+
+def _exec(source: Any, /, *args: Any, **kwargs: Any) -> None:
+    closure = {"closure": kwargs.pop("closure")} if "closure" in kwargs else {}
+    globals, locals = _exec_namespaces(*args, **kwargs)
+    source = realize(source)
+    if globals is None:
+        frame = sys._getframe(1)
+        globals = frame.f_globals
+        if locals is None:
+            locals = frame.f_locals
+            if sys.version_info >= (3, 13) and frame.f_code.co_flags & CO_OPTIMIZED:
+                with NoTracing():
+                    locals = dict(locals)
+    with NoTracing():
+        needs_real_globals = isinstance(globals, MapBase)
+    if not needs_real_globals:
+        exec(source, globals, locals, **closure)
+        return
+    before = to_builtin_dict(globals)
+    real_globals = before.copy()
+    try:
+        exec(
+            source,
+            real_globals,
+            real_globals if locals is globals else locals,
+            **closure,
+        )
+    finally:
+        for key in before.keys() - real_globals.keys():
+            del globals[key]
+        for key, value in real_globals.items():
+            if key not in before or before[key] is not value:
+                globals[key] = value
+
+
 def _compile(*args, **kwargs):
     # compile() rejects a symbolic source outright; realize before compiling.
     with NoTracing():
@@ -2900,11 +2951,56 @@ def _sorted(ls, /, *, key=None, reverse=False):
 #    return sum(i)
 
 
+def _class_args(
+    name: str, bases: tuple, namespace: Any, caller_globals: dict
+) -> Tuple[str, tuple, Any]:
+    """
+    Return the arguments for `type.__new__` (after the metaclass) from code with
+    `caller_globals`.
+
+    A mapping namespace becomes a builtin dict, with its keys and the values that
+    `type.__new__` checks realized. `__module__` defaults to the `__name__` of
+    `caller_globals`.
+    """
+    with NoTracing():
+        is_mapping = isinstance(namespace, (dict, MapBase))
+    if is_mapping:
+        namespace = to_builtin_dict(namespace)
+        with NoTracing():
+            for key in ("__qualname__", "__slots__"):
+                if key in namespace:
+                    namespace[key] = deep_realize(namespace[key])
+            if "__name__" in caller_globals:
+                namespace.setdefault("__module__", caller_globals["__name__"])
+    with NoTracing():
+        return (realize(name), deep_realize(bases), namespace)
+
+
 def _type(*a, **kw) -> type:
     with NoTracing():
         if len(a) == 1 and not kw:
             return python_type(a[0])
-    return type(*map(deep_realize, a), **kw)
+    if len(a) == 3:
+        a = _class_args(*a, sys._getframe(1).f_globals)
+    return type(*a, **kw)
+
+
+def _type_new(*args: Any, **kwargs: Any) -> type:
+    if len(args) == 4:
+        metacls, name, bases, namespace = args
+        caller_globals = sys._getframe(1).f_globals
+        args = (metacls, *_class_args(name, bases, namespace, caller_globals))
+    return type.__new__(*args, **kwargs)
+
+
+def _function_type(
+    code: CodeType, globals: dict, *args: Any, **kwargs: Any
+) -> FunctionType:
+    with NoTracing():
+        is_symbolic = isinstance(globals, MapBase)
+    if is_symbolic:
+        globals = to_builtin_dict(globals)
+    return FunctionType(code, globals, *args, **kwargs)
 
 
 #
@@ -2988,6 +3084,7 @@ def make_registrations():
     register_patch(bin, _bin)
     register_patch(callable, _callable)
     register_patch(eval, _eval)
+    register_patch(exec, _exec)
     register_patch(compile, _compile)
     register_patch(filter, _filter)
     register_patch(getattr, _getattr)
@@ -3004,6 +3101,8 @@ def make_registrations():
     register_patch(setattr, _setattr)
     register_patch(sorted, _sorted)
     register_patch(type, _type)
+    register_patch(type.__new__, _type_new)
+    register_patch(FunctionType, _function_type)
 
     # Patches on constructors
     register_patch(float, _float)
@@ -3064,6 +3163,7 @@ from crosshair.libimpl.builtinslib import (
     strings,
 )
 from crosshair.libimpl.builtinslib.byteslike import SymbolicBytes
+from crosshair.libimpl.builtinslib.mappings import MapBase, to_builtin_dict
 from crosshair.libimpl.builtinslib.objects import SymbolicObject, SymbolicType
 from crosshair.libimpl.builtinslib.sequences import (
     SymbolicBoundedIntTuple as SymbolicBoundedIntTuple,  # used by hypothesis-crosshair

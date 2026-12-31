@@ -618,7 +618,7 @@ def make_dictionary(creator: SymbolicFactory, key_type=Any, value_type=Any):
     return ShellMutableMap(SymbolicDict(varname, creator.pytype))
 
 
-def _dict(arg=_MISSING, **kwargs) -> ShellMutableMap:
+def _dict(arg=_MISSING, /, **kwargs) -> ShellMutableMap:
     if isinstance(arg, Mapping):
         newdict = ShellMutableMap(SimpleDict(list(arg.items())))
     elif arg is _MISSING:
@@ -630,7 +630,7 @@ def _dict(arg=_MISSING, **kwargs) -> ShellMutableMap:
         for pair in arg:  # NOTE: `arg` can be an iterator; scan only once
             if len(pair) != 2:
                 raise ValueError
-            key, val = pair
+            key, val = pair = tuple(pair)
             check_hashable(key)
             all_items.append(pair)
             key_compares.extend(key is k or key == k for k in keys)
@@ -646,6 +646,18 @@ def _dict(arg=_MISSING, **kwargs) -> ShellMutableMap:
         raise TypeError
     newdict.update(kwargs)
     return newdict
+
+
+def to_builtin_dict(mapping: Mapping) -> dict:
+    """Return a new builtin dict with the items of `mapping`, realizing its keys."""
+    with NoTracing():
+        is_dict = isinstance(mapping, dict)
+        if is_dict:
+            items: List[Tuple[Any, Any]] = list(dict.items(mapping))  # type: ignore
+    if not is_dict:
+        items = list(mapping.items())
+    with NoTracing():
+        return {realize(key): value for key, value in items}
 
 
 @recursive_repr("{...}")

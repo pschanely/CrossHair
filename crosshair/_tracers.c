@@ -1766,6 +1766,13 @@ crosshair_tracers_normalize_call_target_impl(
             if (target_name == NULL) {
                 goto error;
             }
+            // A builtin bound to a type that defines the name itself is a class or
+            // static method (like __new__), not a method of the metaclass.
+            if (PyType_Check(bound_self) && PyUnicode_Check(target_name) &&
+                _PyType_Lookup((PyTypeObject *)bound_self, target_name) != NULL) {
+                Py_DECREF(target_name);
+                goto done;
+            }
             // A method-wrapper's __objclass__ is the class that defines the slot,
             // which differs from the type of __self__ when bound via super().
             PyObject *lookup_type = NULL;
@@ -1804,6 +1811,7 @@ crosshair_tracers_normalize_call_target_impl(
         }
     }
 
+done:
     *target_out = target_obj;
     *binding_target_out = binding_target;
     Py_DECREF(bound_self);
