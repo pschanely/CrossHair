@@ -529,3 +529,24 @@ def test_defaultdict_or_rejects_non_mappings(space, operation):
     with ResumedTracing():
         with pytest.raises(TypeError):
             operation(PureDefaultDict(int, {}))
+
+
+def test_deque_plus_non_deque_matches_cpython(space):
+    class AddsDeques:
+        def __radd__(self, other):
+            return "reflected"
+
+    d = ListBasedDeque([1])
+    with ResumedTracing():
+        assert d + AddsDeques() == "reflected"
+        with pytest.raises(
+            TypeError, match='can only concatenate deque \\(not "int"\\)'
+        ):
+            d + 1
+
+
+def test_rotating_a_single_item_deque_while_iterating(space):
+    d = ListBasedDeque([1])
+    with ResumedTracing():
+        for _ in d:
+            d.rotate(1)
