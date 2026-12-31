@@ -475,6 +475,84 @@ def test_frozenset___or__(space):
         assert len(s1 | s2) == 2
 
 
+@pytest.mark.parametrize("typ", [Set[int], FrozenSet[int]])
+@pytest.mark.parametrize("method", ["union", "intersection", "difference"])
+def test_set_methods_without_arguments_return_new_object(space, method, typ):
+    s = proxy_for_type(typ, "s")
+    with ResumedTracing():
+        space.add(s == {1, 2})
+        result = getattr(s, method)()
+        assert result is not s
+        assert result == {1, 2}
+
+
+@pytest.mark.parametrize(
+    "operation",
+    [
+        frozenset,
+        lambda s: s - {9},
+        lambda s: s.union(),
+        lambda s: s.intersection(),
+        lambda s: s.difference(),
+    ],
+    ids=["frozenset", "sub", "union", "intersection", "difference"],
+)
+def test_set_result_ignores_later_changes(space, operation):
+    s = proxy_for_type(Set[int], "s")
+    with ResumedTracing():
+        space.add(s == {1, 2})
+        result = operation(s)
+        s.add(3)
+        s.discard(1)
+        assert result == {1, 2}
+        assert s == {2, 3}
+
+
+def test_frozenset_of_real_set_ignores_later_changes(space):
+    s = {1, 2}
+    with ResumedTracing():
+        result = frozenset(s)
+        s.add(3)
+        assert result == {1, 2}
+
+
+def test_set_union_without_arguments_is_a_copy(space):
+    s = proxy_for_type(Set[int], "s")
+    with ResumedTracing():
+        space.add(s == {1, 2})
+        s.union().add(3)
+        assert s == {1, 2}
+
+
+@pytest.mark.parametrize("make_other", [set, lambda s: s], ids=["symbolic", "real"])
+def test_set_difference_ignores_later_operand_changes(space, make_other):
+    s = proxy_for_type(Set[int], "s")
+    real = {2, 3}
+    with ResumedTracing():
+        space.add(s == {1, 2})
+        other = make_other(real)
+        left_result = s - other
+        right_result = other - s
+        other.discard(2)
+        other.add(4)
+        s.add(3)
+        assert left_result == {1}
+        assert right_result == {3}
+
+
+def test_set_difference_before_operand_update():
+    def f(old: Set[int], new: Set[int]) -> bool:
+        """
+        pre: 5 in new and 5 not in old
+        post: _
+        """
+        added = new - old
+        old |= new
+        return 5 not in added
+
+    check_states(f, POST_FAIL)
+
+
 def test_set_nan_membership_uses_identity(space):
     nan = float("nan")
     other_nan = float("nan")
