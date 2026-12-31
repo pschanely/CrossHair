@@ -981,16 +981,23 @@ def _finditer(
     pos, endpos = realize(pos), realize(endpos)
     strlen = len(string)
     with NoTracing():
-        if isinstance(string, (AnySymbolicStr, BytesLike)):
+        is_symbolic = isinstance(string, (AnySymbolicStr, BytesLike))
+        if is_symbolic:
             pos, endpos = _clamp_bounds(pos, endpos, realize(strlen))
-            with ResumedTracing():
-                try:
-                    yield from _finditer_symbolic(
-                        self, string, pos, endpos, chr=chr, ord=ord
-                    )
-                    return
-                except ReUnhandled as e:
-                    debug("Unsupported symbolic regex", self.pattern, e)
+    if is_symbolic:
+        try:
+            yield from _finditer_symbolic(
+                self,
+                string,  # type: ignore[arg-type]
+                pos,
+                endpos,
+                chr=chr,
+                ord=ord,
+            )
+            return
+        except ReUnhandled as e:
+            with NoTracing():
+                debug("Unsupported symbolic regex", self.pattern, e)
     if endpos is None:
         yield from re.Pattern.finditer(self, realize(string), pos)
     else:

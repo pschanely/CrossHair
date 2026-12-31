@@ -439,6 +439,38 @@ def test_dict_get_with_defaults_ok(space: StateSpace) -> None:
     assert realize(ok) is True
 
 
+def test_dict_methods_via_type(space):
+    d = proxy_for_type(Dict[int, int], "d")
+    k = proxy_for_type(int, "k")
+    with ResumedTracing():
+        space.add(len(d) == 0)
+        space.add(k == 4)
+        assert dict.get(d, 1, 7) == 7
+        dict.update(d, {1: 5})
+        dict.setdefault(d, k, 8)
+        assert dict.get(d, 1) == 5
+        assert dict.get(d, k) == 8
+        assert dict.pop(d, 1) == 5
+        assert deep_realize(dict.popitem(d)) == (4, 8)
+        dict.clear(d)
+        assert len(d) == 0
+        assert dict.get({2: 3, 4: 5, 6: 7}, k, 9) == 5
+        concrete = {1: 2}
+        dict.update(concrete, {3: 4})
+        assert dict.pop(concrete, 1) == 2
+        dict.clear(concrete)
+        assert concrete == {}
+
+
+def test_plain_dict_get_via_type(space):
+    d = proxy_for_type(dict, "plain")
+    with ResumedTracing():
+        space.add(len(d) == 0)
+        dict.update(d, {1: 5})
+        assert dict.get(d, 1) == 5
+        assert dict.get(d, 2, 7) == 7
+
+
 def test_dict_items_ok(space: StateSpace) -> None:
     a = proxy_for_type(Dict[int, str], "a")
     with ResumedTracing():
@@ -729,3 +761,27 @@ def test_TypedDict_in_container_fail() -> None:
         return tdlist
 
     check_states(f, POST_FAIL)
+
+
+def test_dict_nan_equality_uses_identity(space):
+    nan = float("nan")
+    other_nan = float("nan")
+    sym_nan = proxy_for_type(float, "sym_nan")
+    with ResumedTracing():
+        d_val = dict([(1, nan)])
+        assert d_val == {1: nan}
+        assert d_val != {1: other_nan}
+
+        d_mod = dict([(1, nan)])
+        d_mod[2] = 3
+        assert d_mod == {1: nan, 2: 3}
+        assert d_mod != {1: other_nan, 2: 3}
+
+        d_key = dict([(nan, 1), (nan, 2)])
+        assert len(d_key) == 1
+        assert d_key == {nan: 2}
+        assert d_key != {other_nan: 2}
+
+        d_sym_val = dict([(1, sym_nan)])
+        assert d_sym_val == {1: sym_nan}
+        assert realize(d_sym_val == {1: other_nan}) is False

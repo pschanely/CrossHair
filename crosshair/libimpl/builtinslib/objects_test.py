@@ -1,5 +1,7 @@
+import collections.abc
 import copy
 import dataclasses
+import numbers
 import re
 from typing import Callable, List, Tuple, Type, TypeVar, get_type_hints
 
@@ -22,7 +24,7 @@ from crosshair.statespace import (
 )
 from crosshair.test_util import check_messages, check_states
 from crosshair.tracers import NoTracing, ResumedTracing
-from crosshair.util import CrossHairValue
+from crosshair.util import CrossHairValue, EmulatesTypeAttributes
 
 
 class Cat:
@@ -122,6 +124,18 @@ def test_type_instance_creation(space: StateSpace) -> None:
         assert inst.size() > 0
 
 
+def test_type_passes_keywords_to_init_subclass(space) -> None:
+    tags = []
+
+    class Base:
+        def __init_subclass__(cls, tag):
+            tags.append(tag)
+
+    with ResumedTracing():
+        type("Child", (Base,), {}, tag="x")
+    assert tags == ["x"]
+
+
 def test_type_annotations_delegate_to_realized_type(space) -> None:
     t = proxy_for_type(Type[Annotated2d], "t")
     with ResumedTracing():
@@ -170,6 +184,43 @@ def test_object_get_type_hints(space: StateSpace) -> None:
     typ = proxy_for_type(type, "typ")
     with ResumedTracing():
         get_type_hints(typ)
+
+
+@pytest.mark.parametrize(
+    "typ",
+    [int, float, bool, str, bytes, list, dict, set, tuple, range],
+)
+def test_builtin_symbolics_reject_get_type_hints(space: StateSpace, typ) -> None:
+    # Touching ABC __annotations__ populates __annotations__ = {} on the ABCs in
+    # Python 3.10+; symbolic instances must still mirror the emulated type.
+    _ = numbers.Integral.__annotations__
+    _ = collections.abc.MutableMapping.__annotations__
+    _ = collections.abc.MutableSequence.__annotations__
+    _ = collections.abc.MutableSet.__annotations__
+    val = proxy_for_type(typ, "val")
+    with ResumedTracing():
+        assert not hasattr(val, "__annotations__")
+        with pytest.raises(TypeError):
+            get_type_hints(val)
+
+
+def test_annotated_instance_emulates_class_annotations(space: StateSpace) -> None:
+    class ExplicitAnnotations:
+        __annotations__ = {"x": int, "y": int}
+
+    class EmulatedExplicit(EmulatesTypeAttributes):
+        def __ch_pytype__(self):
+            return ExplicitAnnotations
+
+    val = proxy_for_type(Annotated2d, "val")
+    emulated = EmulatedExplicit()
+    with ResumedTracing():
+        assert get_type_hints(emulated) == {"x": int, "y": int}
+        if hasattr(Annotated2d(), "__annotations__"):
+            assert get_type_hints(val) == {"x": int, "y": int}
+        else:
+            with pytest.raises(TypeError):
+                get_type_hints(val)
 
 
 def test_object_with_comparison():

@@ -3,6 +3,7 @@ import collections
 import collections.abc
 import contextlib
 import functools
+import gc
 import importlib.util
 import math
 import os
@@ -18,6 +19,7 @@ from enum import Enum
 from inspect import (
     BoundArguments,
     Parameter,
+    getattr_static,
     getmodulename,
     getsourcefile,
     getsourcelines,
@@ -112,6 +114,17 @@ _SMTLIB_TRANSLATION = str.maketrans("[],", "<>.", " ")
 
 def smtlib_typename(typ: Type) -> str:
     return name_of_type(typ).translate(_SMTLIB_TRANSLATION)
+
+
+def wrapped_mapping(proxy: types.MappingProxyType) -> Any:
+    """Get the mapping object that a mappingproxy is a view of."""
+    with NoTracing():
+        referents = gc.get_referents(proxy)
+    if len(referents) != 1:
+        raise CrossHairInternal(
+            f"Expected 1 referent of a mappingproxy, found {len(referents)}"
+        )
+    return referents[0]
 
 
 def name_of_type(typ: Type) -> str:
@@ -512,6 +525,7 @@ class EvalFriendlyReprContext:
     In particular:
     * object instances repr as "object()" rather than "<object object at ...>"
     * non-finite floats like inf repr as 'float("inf")' rather than just 'inf'
+    * complex numbers repr like "complex(1.0, 2.0)" rather than "(1+2j)"
     * functions repr as their fully qualified names
     * enums repr like "Color.RED" instead of "<Color.RED: 0>"
     * uses the walrus (:=) operator to faithfully represent aliased values
@@ -552,6 +566,7 @@ class EvalFriendlyReprContext:
                 f"[{', '.join(map(repr, o))}]"
             ),  # (de-optimize C-level repr)
             memoryview: lambda o: f"memoryview({repr(o.obj)})",
+            complex: lambda o: f"complex({repr(o.real)}, {repr(o.imag)})",
             FunctionType: callable_identifier,
             BuiltinFunctionType: callable_identifier,
             MethodDescriptorType: method_identifier,
@@ -765,21 +780,53 @@ class _EmulatedTypeClass:
         object.__dict__["__class__"].__set__(obj, value)
 
 
+class _EmulatedTypeAnnotations(dict):
+    """
+    An ``__annotations__`` descriptor that mirrors instances of the emulated type.
+
+    Class-level access, including a direct read of the class ``__dict__``, sees an
+    empty dictionary.
+    """
+
+    def __get__(self, obj: object, objtype: Optional[type] = None) -> object:
+        if obj is None:
+            return {}
+        with NoTracing():
+            pytype = python_type(obj)
+        for base in pytype.__mro__:
+            ann = base.__dict__.get("__annotations__")
+            if ann is not None and not isinstance(ann, types.GetSetDescriptorType):
+                return ann
+        raise AttributeError(
+            f"{pytype.__name__!r} object has no attribute '__annotations__'"
+        )
+
+
 class EmulatesTypeAttributes:
     """
     Base class that makes instances report their emulated type's attributes.
 
-    Covers ``__doc__``, ``__class__``, and (while tracing) ``dir()``.
-    Subclasses can define ``__doc__`` as a descriptor to override this.
+    Covers ``__doc__``, ``__class__``, ``__annotations__``, and (while tracing) ``dir()``.
+    Subclasses can define ``__doc__`` or ``__annotations__`` as a descriptor to override this.
     """
 
     __class__ = _EmulatedTypeClass()  # type: ignore
+    __annotations__ = _EmulatedTypeAnnotations()  # type: ignore
 
     def __init_subclass__(cls, **kwargs):
         super().__init_subclass__(**kwargs)
         class_doc = cls.__dict__.get("__doc__")
         if class_doc is None or isinstance(class_doc, str):
             cls.__doc__ = _EmulatedTypeDoc(class_doc)  # type: ignore
+        has_own_annotations = (
+            bool(cls.__dict__.get("__annotations__"))
+            or cls.__dict__.get("__annotate_func__") is not None
+            or "__annotate__" in cls.__dict__
+        )
+        if not has_own_annotations and not isinstance(
+            getattr_static(cls, "__annotations__", None), property
+        ):
+            cls.__annotations__ = _EmulatedTypeAnnotations()  # type: ignore
 
     def __dir__(self) -> Iterable[str]:
         if not is_tracing():

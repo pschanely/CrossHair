@@ -1,0 +1,4 @@
+* ``crosshair cover`` and counterexample messages now write complex numbers
+  like ``complex(1.0, 2.0)`` instead of ``(1+2j)``, so that infinities, NaNs,
+  and signed zeros evaluate back to the same value.
+  (`see #777 <https://github.com/pschanely/CrossHair/issues/777>`__)

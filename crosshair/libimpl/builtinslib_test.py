@@ -7,6 +7,7 @@ import dataclasses
 import enum
 import functools
 import inspect
+import io
 import math
 import operator
 import sys
@@ -24,6 +25,7 @@ from typing import (
     List,
     Literal,
     Optional,
+    Protocol,
     Set,
     SupportsAbs,
     SupportsBytes,
@@ -34,8 +36,9 @@ from typing import (
     Type,
     TypeVar,
     Union,
+    runtime_checkable,
 )
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 import typing_extensions
@@ -113,6 +116,31 @@ def test_isinstance():
             f = RealBasedSymbolicFloat("f")
         assert isinstance(f, float)
         assert not isinstance(f, int)
+
+
+def test_isinstance_uses_custom_instance_checks(space):
+    class Meta(type):
+        def __instancecheck__(cls, instance):
+            return instance == 42
+
+    class Answer(metaclass=Meta):
+        pass
+
+    @runtime_checkable
+    class HasName(Protocol):
+        name: str
+
+    class Named:
+        def __init__(self):
+            self.name = "x"
+
+    with ResumedTracing():
+        assert isinstance(Mock(spec=Color), Color)
+        assert isinstance(42, Answer)
+        assert not isinstance(41, Answer)
+        assert isinstance(42, (str, Answer))
+        assert isinstance(Named(), HasName)
+        assert not isinstance(object(), HasName)
 
 
 def test_smtfloat_like_a_float():
@@ -829,6 +857,14 @@ def test_int_from_str():
     check_states(f, POST_FAIL)
 
 
+def test_int_from_signed_str_with_base(space):
+    s = proxy_for_type(str, "s")
+    with ResumedTracing():
+        space.add(s == "-11")
+        assert int(s, 2) == -3
+        assert int(s) == -11
+
+
 def test_int_from_str_with_bases(space):
     i = proxy_for_type(int, "i")
     s_11 = proxy_for_type(str, "s_11")
@@ -883,6 +919,33 @@ def test_float_from_three_digit_str():
         assert not space.is_possible(asfloat == 500.5)
 
 
+@pytest.mark.parametrize("literal", ["6.81", "0.12345678901234567", "-0.0", "5."])
+def test_ieee_float_from_str(space, literal):
+    space.extra(ModelingDirector).global_representations[float] = (
+        PreciseIeeeSymbolicFloat
+    )
+    s = proxy_for_type(str, "s")
+    with ResumedTracing():
+        space.add(s == literal)
+        ret = realize(float(s))
+    assert repr(ret) == repr(float(literal))
+
+
+@pytest.mark.parametrize(
+    "float_type", [RealBasedSymbolicFloat, PreciseIeeeSymbolicFloat]
+)
+def test_float_from_decimal_str_stays_symbolic(space, float_type):
+    space.extra(ModelingDirector).global_representations[float] = float_type
+    digit = proxy_for_type(int, "digit")
+    s = LazyIntSymbolicStr([ord("6"), ord("."), ord("8"), digit])
+    with ResumedTracing():
+        space.add(digit >= ord("0"))
+        space.add(digit <= ord("9"))
+        ret = float(s)
+        assert space.is_possible(ret == 6.81)
+        assert space.is_possible(ret != 6.81)
+
+
 def test_compile_realizes_symbolic_source():
     # compile() (hence ast.parse) rejected a symbolic source with a TypeError
     # instead of realizing it.
@@ -920,6 +983,87 @@ def test_int_bitwise_find_negative_input(space):
     with ResumedTracing():
         space.add(x < 0)
         assert space.is_possible((x & 255) == 7)
+
+
+@pytest.mark.parametrize("shift", [operator.lshift, operator.rshift])
+@pytest.mark.parametrize("value", [0, 1, 12, -1, -12, -16])
+@pytest.mark.parametrize("count", [0, 1, 4, 5, 20_000])
+def test_int_shift_matches_concrete(space, shift, value, count):
+    x = proxy_for_type(int, "x")
+    n = proxy_for_type(int, "n")
+    with ResumedTracing():
+        space.add(x == value)
+        space.add(n == count)
+        expected = shift(value, count)
+        assert shift(x, count) == expected
+        assert shift(value, n) == expected
+        assert shift(x, n) == expected
+
+
+@pytest.mark.parametrize("shift", [operator.lshift, operator.rshift])
+def test_int_shift_by_negative_count(space, shift):
+    x = proxy_for_type(int, "x")
+    n = proxy_for_type(int, "n")
+    with ResumedTracing():
+        space.add(n < 0)
+        with pytest.raises(ValueError, match="^negative shift count$"):
+            shift(x, n)
+
+
+@pytest.mark.parametrize("negative", [False, True])
+def test_int___rshift___by_huge_count(space, negative):
+    x = proxy_for_type(int, "x")
+    n = proxy_for_type(int, "n")
+    with ResumedTracing():
+        space.add((x < 0) == negative)
+        space.add(n > 2**40)
+        expected = -1 if negative else 0
+        assert (-5 if negative else 5) >> n == expected
+        assert x >> n == expected
+
+
+def test_int___rshift___by_huge_count_keeps_value_symbolic(space):
+    x = proxy_for_type(int, "x")
+    with ResumedTracing():
+        x >> 2**40
+        assert space.is_possible(x == 3)
+        assert space.is_possible(x == -3)
+
+
+def test_int___rshift___of_wide_int(space):
+    x = proxy_for_type(int, "x")
+    with ResumedTracing():
+        space.add(x >= 1 << 20_000)
+        assert space.is_possible(x >> 10_000 == 1 << 10_001)
+        assert x >> 2**40 == 0
+
+
+def test_int___rshift___by_large_count_finds_wide_input():
+    def f(x: int) -> bool:
+        """
+        post: _
+        """
+        return x >> 20_000 != 3
+
+    check_states(f, POST_FAIL)
+
+
+def test_int___lshift___by_large_count_keeps_value_symbolic(space):
+    x = proxy_for_type(int, "x")
+    with ResumedTracing():
+        assert space.is_possible(x << 20_000 > 0)
+        assert space.is_possible(x << 20_000 < 0)
+
+
+def test_int___lshift___by_huge_count(space):
+    x = proxy_for_type(int, "x")
+    y = proxy_for_type(int, "y")
+    with ResumedTracing():
+        space.add(x == 0)
+        assert x << 2**70 == 0
+        space.add(y > 0)
+        with pytest.raises(OverflowError):
+            y << 2**70
 
 
 @pytest.mark.parametrize("val", [-256, 2**16] + list(range(-4, 9, 2)))
@@ -1173,6 +1317,24 @@ def test_bool_rounding_returns_int(space, fn):
 
 
 @pytest.mark.parametrize(
+    "fn",
+    [
+        operator.pos,
+        operator.attrgetter("real"),
+        operator.attrgetter("numerator"),
+        operator.methodcaller("conjugate"),
+    ],
+)
+def test_bool_identity_operations_return_int(space, fn):
+    b = SymbolicBool("b")
+    with ResumedTracing():
+        result = fn(b)
+        assert type(result) is int
+        assert space.is_possible(result == 1)
+        assert space.is_possible(result == 0)
+
+
+@pytest.mark.parametrize(
     "float_type", [RealBasedSymbolicFloat, PreciseIeeeSymbolicFloat]
 )
 @pytest.mark.parametrize("fn", [math.floor, math.ceil, math.trunc])
@@ -1343,6 +1505,55 @@ def test_sorted() -> None:
         return list(sorted(lst, key=abs))
 
     check_states(f, POST_FAIL)
+
+
+def test_sorted_accepts_same_arguments_as_native(space):
+    class OnlyGetItem:
+        def __getitem__(self, index):
+            return [3, 1, 2][index]
+
+    with ResumedTracing():
+        assert sorted(OnlyGetItem()) == [1, 2, 3]
+        assert sorted(OnlyGetItem(), key=lambda x: -x, reverse=True) == [1, 2, 3]
+        with pytest.raises(TypeError):
+            sorted(3)  # type: ignore
+        with pytest.raises(TypeError):
+            sorted([1], abs)  # type: ignore
+        with pytest.raises(TypeError):
+            sorted(ls=[1])  # type: ignore
+
+
+def test_len_looks_up_method_on_type(space):
+    class StrColor(str, enum.Enum):
+        RED = "red"
+        BLUE = "blue"
+
+    class InstanceLen:
+        pass
+
+    obj = InstanceLen()
+    obj.__len__ = lambda: 3  # type: ignore
+    with ResumedTracing():
+        assert len(StrColor) == 2
+        assert len(StrColor.RED) == 3
+        with pytest.raises(TypeError, match="'InstanceLen' has no len"):
+            len(obj)  # type: ignore
+
+
+def test_len_of_symbolic_type(space):
+    color_type = proxy_for_type(Type[Color], "color_type")
+    with ResumedTracing():
+        assert len(color_type) == len(Color)
+
+
+def test_len_stays_symbolic(space):
+    ls = proxy_for_type(List[int], "ls")
+    with ResumedTracing():
+        length = len(ls)
+        is_two = length == 2
+        is_not_two = length != 2
+    assert space.is_possible(is_two)
+    assert space.is_possible(is_not_two)
 
 
 def test_special_methods_bind_like_native(space):
@@ -1912,7 +2123,7 @@ _IntHolder = collections.namedtuple("_IntHolder", ["x"])
         ascii,
         lambda v: f"{v!s}{v!r}{v!a}",
         lambda v: "{!s}{!r}{!a}".format(v, v, v),
-        lambda v, template="%s%r%a": template % (v, v, v),
+        lambda v, template="%s%r%a": template % (v, v, v),  # type: ignore[misc]
     ],
 )
 def test_text_conversion_of_containers_with_symbolics(space, wrap, convert):
@@ -2306,6 +2517,60 @@ def TODO_test_print_ok() -> None:
     check_states(f, CONFIRMED)
 
 
+def test_print_writes_to_given_file(space):
+    class ListWriter:
+        def __init__(self):
+            self.written = []
+            self.flushes = 0
+
+        def write(self, text):
+            self.written.append(text)
+
+        def flush(self):
+            self.flushes += 1
+
+    outer = io.StringIO()
+    writer = ListWriter()
+    with ResumedTracing():
+        inner = io.StringIO()
+        print("a", 1, file=inner)
+        assert inner.getvalue() == "a 1\n"
+        print("b", file=outer, flush=True)
+        print("c", file=writer, flush=True)
+    assert outer.getvalue() == "b\n"
+    assert writer.written == ["c", "\n"]
+    assert writer.flushes == 1
+
+
+def test_print_symbolic_arguments(space):
+    x = proxy_for_type(int, "x")
+    sep = proxy_for_type(str, "sep")
+    end = proxy_for_type(str, "end")
+    out = io.StringIO()
+    with ResumedTracing():
+        space.add(x == 4)
+        space.add(sep == "-")
+        space.add(end == "!")
+        print(x, [x], sep=sep, end=end, file=out)
+    assert out.getvalue() == "4-[4]!"
+
+
+def test_print_calls_str_on_original_object(space):
+    class Counter:
+        count = 0
+
+        def __str__(self):
+            self.count += 1
+            return str(self.count)
+
+    counter = Counter()
+    out = io.StringIO()
+    with ResumedTracing():
+        print(counter, counter, file=out)
+    assert out.getvalue() == "1 2\n"
+    assert counter.count == 2
+
+
 def test_repr_ok(space):
     x = proxy_for_type(int, "x")
     with ResumedTracing():
@@ -2535,6 +2800,47 @@ def test_eval_namespaces() -> None:
     check_states(f, CONFIRMED)
 
 
+def test_eval_with_only_globals(space):
+    def f(q, namespace):
+        return eval("q", namespace)
+
+    namespace = {"q": 1}
+    with ResumedTracing():
+        assert f(2, namespace) == 1
+        with pytest.raises(NameError):
+            f(2, {})
+        assert eval("(z := 5)", namespace, None) == 5
+    assert namespace["z"] == 5
+
+
+def test_eval_with_only_locals(space):
+    q = 2
+    with ResumedTracing():
+        assert eval("(q, Color.__name__)", None, {"q": 1}) == (1, "Color")
+        assert eval("q", None, None) == 2
+
+
+def test_eval_namespace_keywords(space):
+    with ResumedTracing():
+        if sys.version_info >= (3, 13):
+            assert eval("q", globals={"q": 1}) == 1
+            assert eval("(q, r)", {"q": 1}, locals={"r": 2}) == (1, 2)
+        else:
+            with pytest.raises(TypeError):
+                eval("q", globals={"q": 1})  # type: ignore
+
+
+def test_eval_of_contract_ignores_evaluator_locals() -> None:
+    def f(compiled: int) -> int:
+        """
+        pre: compiled > 0
+        post: _ > 0
+        """
+        return compiled
+
+    check_states(f, CONFIRMED)
+
+
 @pytest.mark.parametrize("concrete_x", (25, 15, 6, -4, -15, -25))
 def test_int_round(concrete_x, space):
     concrete_ret = round(concrete_x, -1)
@@ -2644,20 +2950,24 @@ def test_float_neg_zero_is_falsey(space):
         assert bool(negzero) is False
 
 
-@pytest.mark.xfail(
-    reason="PreciseIeeeSymbolicFloat.is_integer() raises on non-finite values",
-    raises=(OverflowError, ValueError),
-    strict=True,
+@pytest.mark.parametrize(
+    "val,expected",
+    [
+        (math.inf, False),
+        (-math.inf, False),
+        (math.nan, False),
+        (3.0, True),
+        (2.5, False),
+    ],
 )
-@pytest.mark.parametrize("val", [math.inf, -math.inf, math.nan])
-def test_float_is_integer_nonfinite(space, val):
+def test_float_is_integer(space, val, expected):
     space.extra(ModelingDirector).global_representations[float] = (
         PreciseIeeeSymbolicFloat
     )
     x = PreciseIeeeSymbolicFloat("x")
     space.add(smt.eq(x.var, smt.fp_val(val, smt.sort_of(x.var))))
     with ResumedTracing():
-        assert not x.is_integer()
+        assert realize(x.is_integer()) == expected
 
 
 def TODO_test_int_mod_float():

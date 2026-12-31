@@ -319,6 +319,17 @@ def test_symbolic_bounded_int_tuple_empty_prefix_keeps_length_symbolic(space) ->
         assert space.is_possible(len(t) == 5)
 
 
+def test_symbolic_bounded_int_tuple_index_error_after_longer_comparison(space):
+    t = SymbolicBoundedIntTuple([(0, 100)], "t")
+    with ResumedTracing():
+        space.add(len(t) == 2)
+        t[1]
+        t == (1, 2, 3, 4)
+        t[0]
+        with pytest.raises(IndexError):
+            t[2]
+
+
 @pytest.mark.demo
 def test_tuple___len___method():
     def f(a: Tuple[int, ...]):
@@ -439,6 +450,102 @@ def test_range___len___method() -> None:
                 ln = len(r)
                 post = (ln == sym_a) or (sym_a < 0)
             assert realize(post) is True
+
+
+def test_symbolic_range_bool_is_real_bool(space):
+    empty = proxy_for_type(int, "empty")
+    negative = proxy_for_type(int, "negative")
+    full = proxy_for_type(int, "full")
+    with ResumedTracing():
+        space.add(empty == 0)
+        space.add(negative == -2)
+        space.add(full == 3)
+        assert type(bool(range(empty))) is bool
+        assert type(range(full).__bool__()) is bool
+        assert bool(range(empty)) is False
+        assert bool(range(negative)) is False
+        assert bool(range(full)) is True
+        assert (not range(empty)) is True
+        assert (not range(negative)) is True
+        assert (not range(full)) is False
+        taken = []
+        if range(empty):
+            taken.append("empty")
+        if range(negative):
+            taken.append("negative")
+        if range(full):
+            taken.append("full")
+        assert taken == ["full"]
+
+
+class _Indexed:
+    def __init__(self, value):
+        self.value = value
+
+    def __index__(self):
+        return self.value
+
+
+class _BadIndex:
+    def __index__(self):
+        return 1.5
+
+
+class _NoIndex:
+    pass
+
+
+def test_range_accepts_symbolic_bool(space):
+    n = proxy_for_type(int, "n")
+    m = proxy_for_type(int, "m")
+    with ResumedTracing():
+        space.add(n == 8)
+        assert deep_realize(list(range(n > 5))) == [0]
+        assert deep_realize(list(range(n > 5, 4))) == [1, 2, 3]
+        assert deep_realize(list(range(0, 4, n > 0))) == [0, 1, 2, 3]
+        space.add(m == 1)
+        assert deep_realize(list(range(m > 5))) == []
+        with pytest.raises(ValueError):
+            range(0, 3, m > 5)
+
+
+def test_range_accepts___index__(space):
+    n = proxy_for_type(int, "n")
+    with ResumedTracing():
+        space.add(n >= 0)
+        space.add(n < 4)
+        rng = range(_Indexed(n))
+        assert space.is_possible(n == 0)
+        assert space.is_possible(n == 3)
+        space.add(n == 2)
+        assert deep_realize(list(rng)) == [0, 1]
+        assert deep_realize(list(range(_Indexed(4)))) == [0, 1, 2, 3]
+        assert deep_realize(list(range(_Indexed(n)))) == [0, 1]
+        assert deep_realize(list(range(_Indexed(n), _Indexed(5), _Indexed(1)))) == [
+            2,
+            3,
+            4,
+        ]
+        assert deep_realize(list(range(1, 6, _Indexed(n)))) == [1, 3, 5]
+        assert list(range(_Indexed(True))) == [0]
+
+
+def test_range_rejects_invalid_arguments(space):
+    n = proxy_for_type(int, "n")
+    with ResumedTracing():
+        space.add(n == 3)
+        for bad in (1.5, "3", _NoIndex(), _BadIndex()):
+            with pytest.raises(TypeError):
+                range(bad)
+        with pytest.raises(TypeError):
+            range(0, _BadIndex())
+        with pytest.raises(TypeError):
+            range(0, 5, "x")
+        assert deep_realize(list(range(_Indexed(n > 1)))) == [0]
+        with pytest.raises(ValueError):
+            range(0, 5, 0)
+        assert list(range(True)) == [0]
+        assert list(range(False)) == []
 
 
 @pytest.mark.demo
@@ -1083,6 +1190,31 @@ def test_list_copy(space):
         assert copy.copy(lst) is not lst
 
 
+@pytest.mark.parametrize("typ", [List[int], array])
+@pytest.mark.parametrize(
+    "multiply",
+    [lambda seq: seq * 1, lambda seq: 1 * seq, lambda seq: seq * True],
+    ids=["mul", "rmul", "mul_true"],
+)
+def test_mutable_sequence_times_one_is_a_copy(space, multiply, typ):
+    seq = proxy_for_type(typ, "seq")
+    with ResumedTracing():
+        space.add(len(seq) == 1)
+        product = multiply(seq)
+        product.append(1)
+        assert len(seq) == 1
+        seq.pop()
+        assert len(product) == 2
+
+
+def test_tuple_times_one_is_the_original(space):
+    tup = proxy_for_type(Tuple[int, ...], "tup")
+    with ResumedTracing():
+        assert tup * 1 is tup
+        assert 1 * tup is tup
+        assert tup * True is tup
+
+
 def test_list_copy_compare_without_forking(space):
     lst = proxy_for_type(List[int], "lst")
     with ResumedTracing():
@@ -1183,3 +1315,45 @@ def test_list_index_keeps_bounds_symbolic(space) -> None:
         assert ls.index(7, start, 3) <= 2
         assert space.is_possible(start == 0)
         assert space.is_possible(start == 1)
+
+
+@pytest.mark.parametrize("items", ["abc", b"abc"])
+@pytest.mark.parametrize("mutate", ["extend", "iadd", "slice", "slice_all"])
+def test_ShellMutableSequence_stores_items_of_str_and_bytes(items, mutate) -> None:
+    shell = ShellMutableSequence(["x", "y"])
+    if mutate == "extend":
+        shell.extend(items)
+        expected = ["x", "y", *items]
+    elif mutate == "iadd":
+        shell += items
+        expected = ["x", "y", *items]
+    elif mutate == "slice":
+        shell[1:1] = items
+        expected = ["x", *items, "y"]
+    else:
+        shell[:] = items
+        expected = [*items]
+    assert list(shell[1:]) == expected[1:]
+    assert items[:2] not in shell
+
+
+def test_list_extend_with_symbolic_str_stores_items(space) -> None:
+    string = proxy_for_type(str, "string")
+    shell = ShellMutableSequence(["x"])
+    with ResumedTracing():
+        space.add(string == "ab")
+        shell.extend(string)
+        assert deep_realize(shell[1:]) == ["a", "b"]
+        assert "ab" not in shell
+
+
+def test_list_extend_with_str_then_slice() -> None:
+    def f(xs: List[str]) -> List[str]:
+        """
+        pre: not xs
+        post: _ != ["c"]
+        """
+        xs.extend("abc")
+        return xs[2:]
+
+    check_states(f, POST_FAIL)

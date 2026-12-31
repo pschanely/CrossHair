@@ -163,6 +163,8 @@ def test_eval_friendly_repr(repr_tracing):
     assert eval_friendly_repr(object()) == "object()"
     # Special float values:
     assert eval_friendly_repr(float("nan")) == 'float("nan")'
+    # Complex:
+    assert eval_friendly_repr(1 + 2j) == "complex(1.0, 2.0)"
     # MethodDescriptorType
     assert isinstance(str.join, types.MethodDescriptorType)
     assert eval_friendly_repr(str.join) == "str.join"
@@ -181,6 +183,16 @@ def test_eval_friendly_repr(repr_tracing):
     assert repr(Color.RED) == "<Color.RED: 0>"
 
 
+_COMPLEX_PARTS = [float("nan"), float("inf"), float("-inf"), 0.0, -0.0, 1.0]
+
+
+@pytest.mark.parametrize("real", _COMPLEX_PARTS)
+@pytest.mark.parametrize("imag", _COMPLEX_PARTS)
+def test_eval_friendly_repr_of_complex(repr_tracing, real, imag):
+    value = complex(real, imag)
+    assert repr(eval(eval_friendly_repr(value))) == repr(value)
+
+
 class Wrapper:
     def __init__(self, items, transform):
         self.items = items
@@ -193,7 +205,7 @@ class Wrapper:
 @pytest.mark.parametrize(
     "transform,item_repr",
     [
-        (str, "[1, 2]"),
+        (str, "[1, 2]"),  # type: ignore[list-item]
         (repr, "'[1, 2]'"),
         (ascii, "'[1, 2]'"),
         (str.strip, "[1, 2]"),

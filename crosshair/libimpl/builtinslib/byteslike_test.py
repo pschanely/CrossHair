@@ -27,6 +27,34 @@ def test_bytes_fromhex_uppercase(space: StateSpace) -> None:
         assert realize(v == b"\xa0\xff")
 
 
+def test_bytearray_fromhex() -> None:
+    with standalone_statespace:
+        ret = bytearray.fromhex("a0 Ff")
+        assert type(ret) is bytearray
+        assert ret == bytearray(b"\xa0\xff")
+
+
+@pytest.mark.parametrize("typ", [bytes, bytearray])
+def test_encoding_constructor_arguments(typ, space) -> None:
+    with ResumedTracing():
+        assert typ("é", encoding="latin-1") == b"\xe9"
+        assert typ("é", "ascii", errors="ignore") == b""
+        assert typ(source=b"a") == b"a"
+        with pytest.raises(TypeError):
+            typ(b"a", encoding="utf-8")
+
+
+@pytest.mark.parametrize("typ", [bytes, bytearray])
+def test_encoding_constructor_preserves_symbolic_str(typ, space) -> None:
+    s = proxy_for_type(str, "s")
+    with ResumedTracing():
+        space.add(len(s) == 1)
+        space.add(ord(s[0]) < 128)
+        encoded = typ(s, "utf-8")
+        assert space.is_possible(encoded[0] == 97)
+        assert space.is_possible(encoded[0] == 98)
+
+
 def test_int_from_bytes(space) -> None:
     byts = proxy_for_type(bytes, "byts")
     with ResumedTracing():
@@ -140,6 +168,17 @@ def test_symbolic_bytearray_count_inverts():
         return a.count(b"a")
 
     check_states(f, POST_FAIL)
+
+
+@pytest.mark.parametrize("typ", [bytes, bytearray])
+def test_count_empty_substring_start_bounds(space, typ):
+    s = proxy_for_type(typ, "s")
+    start = proxy_for_type(int, "start")
+    with ResumedTracing():
+        space.add(len(s) == 3)
+        space.add(start == 4)
+        assert s.count(b"", start) == 0
+        assert s.count(b"", 3) == 1
 
 
 def test_symbolic_bytes_lower_inverts():
@@ -551,3 +590,39 @@ def test_proxied_memoryview_can_be_writable():
         return mv.readonly
 
     check_states(f, POST_FAIL)
+
+
+@pytest.mark.parametrize("value", [b"", b"ab"])
+@pytest.mark.parametrize(
+    "operation",
+    [
+        lambda b: b.replace(b"zz", b""),
+        lambda b: b.replace(b"a", b"", 0),
+        lambda b: b.removeprefix(b"zz"),
+        lambda b: b.removesuffix(b"zz"),
+        lambda b: b.removesuffix(b""),
+        lambda b: b.partition(b"zz")[0],
+        lambda b: b.rpartition(b"zz")[2],
+    ],
+    ids=[
+        "replace",
+        "replace_count_0",
+        "removeprefix",
+        "removesuffix",
+        "removesuffix_empty",
+        "partition",
+        "rpartition",
+    ],
+)
+def test_unchanged_result_is_copied_only_for_bytearray(space, operation, value):
+    immutable = proxy_for_type(bytes, "immutable")
+    mutable = proxy_for_type(bytearray, "mutable")
+    with ResumedTracing():
+        space.add(immutable == value)
+        assert operation(immutable) is immutable
+        space.add(mutable == value)
+        result = operation(mutable)
+        result.append(1)
+        assert mutable == value
+        mutable.append(2)
+        assert result == value + b"\x01"

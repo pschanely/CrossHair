@@ -1,8 +1,10 @@
 import collections
 import itertools
 import operator as ops
+import sys
 from numbers import Integral
 from typing import (
+    TYPE_CHECKING,
     Any,
     Iterable,
     List,
@@ -45,6 +47,7 @@ from crosshair.libimpl.builtinslib import (
     symbolic_python_eq,
 )
 from crosshair.libimpl.builtinslib.mappings import _MISSING
+from crosshair.libimpl.builtinslib.text import AbcString
 from crosshair.statespace import HeapRef, context_statespace
 from crosshair.tracers import NoTracing, ResumedTracing, is_tracing, tracing_iter
 from crosshair.util import (
@@ -52,6 +55,7 @@ from crosshair.util import (
     CrossHairValue,
     EmulatesTypeAttributes,
     assert_tracing,
+    fully_qualified_name,
     is_hashable,
     is_iterable,
     name_of_type,
@@ -62,20 +66,39 @@ _LIST_INDEX_START_DEFAULT = 0
 _LIST_INDEX_STOP_DEFAULT = 9223372036854775807
 
 
-def as_index(value: object) -> int:
+def as_index(value: object, not_indexable_message: Optional[str] = None) -> int:
     with NoTracing():
         if isinstance(value, (int, SymbolicIntable)):
             return value  # type: ignore
         index_method = getattr(type(value), "__index__", None)
+        if index_method is None and not_indexable_message is None:
+            rejected = name_of_type(python_type(value))
+            not_indexable_message = (
+                f"'{rejected}' object cannot be interpreted as an integer"
+            )
     if index_method is None:
-        raise TypeError("slice indices must be integers or have an __index__ method")
-    return index_method(value)
+        raise TypeError(not_indexable_message)
+    with ResumedTracing():
+        indexed = index_method(value)
+    with NoTracing():
+        if isinstance(indexed, (int, SymbolicIntable)):
+            return indexed  # type: ignore
+        returned_type = python_type(indexed)
+        if sys.version_info >= (3, 15):
+            message = (
+                f"{fully_qualified_name(python_type(value))}.__index__() must return"
+                f" an int, not {fully_qualified_name(returned_type)}"
+            )
+        else:
+            message = f"__index__ returned non-int (type {name_of_type(returned_type)})"
+    raise TypeError(message)
 
 
 @assert_tracing(True)
 def sequence_index(seq: Sequence, value: object, start: object, stop: object) -> int:
     """Implement ``list.index`` for any sequence, without realizing the bounds."""
-    start, stop = as_index(start), as_index(stop)
+    message = "slice indices must be integers or have an __index__ method"
+    start, stop = as_index(start, message), as_index(stop, message)
     mylen = len(seq)
     if start < 0:
         start = max(start + mylen, 0)
@@ -457,7 +480,11 @@ def sequence_evaluation(seq: Iterable):
     with NoTracing():
         if isinstance(seq, ShellSequence):
             return seq.inner
-        elif isinstance(seq, collections.abc.Sequence) and is_hashable(seq):
+        elif (
+            isinstance(seq, collections.abc.Sequence)
+            and is_hashable(seq)
+            and not isinstance(seq, (str, bytes, AbcString))
+        ):
             return seq  # immutable datastructures are fine
         return list(tracing_iter(seq))
 
@@ -632,14 +659,14 @@ class ShellMutableSequence(ShellSequence, collections.abc.MutableSequence):
     def __delitem__(self, k):
         if isinstance(k, slice):
             if k.step in (None, 1):
-                self.__setitem__(k, [])
+                self.__setitem__(k, self._spawn([]))
             else:
                 self.inner = list(self.inner)
                 self.inner.__delitem__(k)
         else:
             mylen = self.inner.__len__()
             idx = check_idx(k, mylen)
-            self.__setitem__(slice(idx, idx + 1, 1), [])
+            self.__setitem__(slice(idx, idx + 1, 1), self._spawn([]))
 
     def pop(self, index=-1):
         try:
@@ -649,6 +676,10 @@ class ShellMutableSequence(ShellSequence, collections.abc.MutableSequence):
             raise IndexError(message) from None
         del self[index]
         return item
+
+    def __mul__(self, other):
+        product = super().__mul__(other)
+        return self._spawn(self.inner) if product is self else product
 
     def __imul__(self, other):
         self.inner = (self * other).inner
@@ -670,7 +701,7 @@ class ShellMutableSequence(ShellSequence, collections.abc.MutableSequence):
         return self[:]
 
     def insert(self, index, item):
-        self.__setitem__(slice(index, index, 1), [item])
+        self.__setitem__(slice(index, index, 1), self._spawn([item]))
 
     def __repr__(self):
         contents = ", ".join(map(repr, self))
@@ -801,6 +832,11 @@ class SymbolicArrayBasedUniformTuple(SymbolicSequence):
             smt.const(varname + "_len" + space.uniq(), smt.int_sort),
         )
 
+    def __deepcopy__(self, memo):
+        if self.val_pytype in (str, bytes):
+            return self
+        return super().__deepcopy__(memo)
+
     def _arr(self):
         return self.var[0]
 
@@ -911,17 +947,17 @@ class SymbolicArrayBasedUniformTuple(SymbolicSequence):
             space = context_statespace()
             arr_var, _ = self.var
             len_int = self._len_int
-            idx = 0
-            while idx < len_int:
+        idx = 0
+        while idx < len_int:
+            with NoTracing():
                 val = smt_to_ch_value(
                     space,
                     self.heap,
                     smt.select(arr_var, smt.int_val(idx)),
                     self.val_pytype,
                 )
-                with ResumedTracing():
-                    yield val
-                idx += 1
+            yield val
+            idx += 1
 
     def __add__(self, other: object):
         if isinstance(other, collections.abc.Sequence):
@@ -988,33 +1024,31 @@ class SymbolicArrayBasedUniformTuple(SymbolicSequence):
 
 
 class SymbolicRange(EmulatesTypeAttributes):
-    start: Union[int, SymbolicInt]
-    stop: Union[int, SymbolicInt]
-    step: Union[int, SymbolicInt]
+    if TYPE_CHECKING:
+        start: Union[int, SymbolicIntable]
+        stop: Union[int, SymbolicIntable]
+        step: Union[int, SymbolicIntable]
 
     def __init__(
         self,
-        a: Union[int, SymbolicInt],
-        b: Union[int, SymbolicInt, _Missing] = _MISSING,
-        c: Union[int, SymbolicInt, _Missing] = _MISSING,
-    ):
+        a: object,
+        b: object = _MISSING,
+        c: object = _MISSING,
+    ) -> None:
         with NoTracing():
-            if not isinstance(a, (int, SymbolicInt)):
-                raise TypeError
+            start = as_index(a)
             if b is _MISSING:
-                self.start, self.stop, self.step = 0, a, 1
+                self.start, self.stop, self.step = 0, start, 1
+                return
+            stop = as_index(b)
+            if c is _MISSING:
+                step: Union[int, SymbolicIntable] = 1
             else:
-                if not isinstance(b, (int, SymbolicInt)):
-                    raise TypeError
-                if c is _MISSING:
-                    c = 1
-                else:
-                    if not isinstance(c, (int, SymbolicInt)):
-                        raise TypeError
-                    with ResumedTracing():
-                        if c == 0:
-                            raise ValueError
-                self.start, self.stop, self.step = a, b, c
+                step = as_index(c)
+                with ResumedTracing():
+                    if step == 0:
+                        raise ValueError
+            self.start, self.stop, self.step = start, stop, step
 
     @classmethod
     def _ch_create_from_literal(cls, val: object) -> Optional["SymbolicRange"]:
@@ -1108,8 +1142,8 @@ class SymbolicRange(EmulatesTypeAttributes):
                 return False
         return True
 
-    def __bool__(self):
-        return self.__len__() > 0
+    def __bool__(self) -> bool:
+        return bool(self.__len__() > 0)
 
     def __len__(self):
         start, stop, step = self.start, self.stop, self.step
@@ -1212,6 +1246,8 @@ class SymbolicBoundedIntTuple(collections.abc.Sequence):
     def _create_up_to(self, size: int) -> None:
         new_var_queue = self._new_var_queue
         num_to_add = size - len(self._created_vars)
+        if num_to_add <= 0:
+            return
         if len(new_var_queue) < num_to_add:
             self._queue_up_to(size)
         self._new_var_queue = new_var_queue[num_to_add:]
@@ -1286,16 +1322,15 @@ class SymbolicBoundedIntTuple(collections.abc.Sequence):
         with NoTracing():
             my_len = self._len
             created_vars = self._created_vars
-            idx = 0
-            while True:
-                needed_size = idx + 1
-                with ResumedTracing():
-                    if not (idx < my_len):
-                        return
-                self._create_up_to(needed_size)
-                with ResumedTracing():
-                    yield created_vars[idx]
-                idx += 1
+        idx = 0
+        while True:
+            if not (idx < my_len):
+                return
+            with NoTracing():
+                self._create_up_to(idx + 1)
+                val = created_vars[idx]
+            yield val
+            idx += 1
 
     def __add__(self, other: object):
         if isinstance(other, collections.abc.Sequence):

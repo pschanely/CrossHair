@@ -1,0 +1,4 @@
+* Fixed symbolic ``str.count()`` (and the ``bytes``/``bytearray`` versions)
+  with an empty substring returning 1 instead of 0 when the start index is past
+  the end.
+  (`see #764 <https://github.com/pschanely/CrossHair/issues/764>`__)

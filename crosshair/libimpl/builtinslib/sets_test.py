@@ -1,4 +1,5 @@
 import copy
+import functools
 import operator
 from abc import ABC, abstractmethod
 from typing import Dict, FrozenSet, Set, Union
@@ -76,6 +77,47 @@ def test_ShellMutableSet_members() -> None:
     assert list(shell) == [4, 8, 2, 0]
     shell.clear()
     assert list(shell) == []
+
+
+def test_ShellMutableSet_many_adds():
+    shell = ShellMutableSet([0])
+    snapshot = shell.copy()
+    for i in range(1, 1201):
+        shell.add(i)
+    shell.add(300)
+    assert 1200 in shell
+    assert -1 not in shell
+    assert len(shell) == 1201
+    assert list(shell) == list(range(1201))
+    assert list(snapshot) == [0]
+
+
+def test_ShellMutableSet_union_snapshots():
+    shell = ShellMutableSet([1, 2])
+    shell.add(3)
+    snapshot = shell.copy()
+    shell.update([2, 4], [4, 5])
+    combined = shell | snapshot
+    shell.add(6)
+    assert list(snapshot) == [1, 2, 3]
+    assert list(combined) == [1, 2, 3, 4, 5]
+    assert list(shell) == [1, 2, 3, 4, 5, 6]
+    for _ in range(30):
+        shell |= shell
+    assert list(shell) == [1, 2, 3, 4, 5, 6]
+
+
+def test_set_adds_symbolic_membership(space):
+    x = proxy_for_type(int, "x")
+    y = proxy_for_type(int, "y")
+    shell = ShellMutableSet([0])
+    with ResumedTracing():
+        shell.add(x)
+        shell.add(y)
+        assert space.is_possible(x == y)
+        assert space.is_possible(x != y)
+        assert not space.is_possible(smt_not(shell.__contains__(x)))
+        assert not space.is_possible(smt_not(shell.__contains__(y)))
 
 
 def test_ShellMutableSet_comparisons() -> None:
@@ -167,6 +209,49 @@ def test_set_union_ok() -> None:
         return a | b
 
     check_states(f, CANNOT_CONFIRM)
+
+
+def test_set_methods_via_type(space):
+    a = proxy_for_type(Set[int], "a")
+    b = proxy_for_type(Set[int], "b")
+    c = proxy_for_type(Set[int], "c")
+    with ResumedTracing():
+        space.add(len(a) == 0)
+        space.add(len(b) == 0)
+        space.add(len(c) == 0)
+        set.add(a, 1)
+        set.update(a, {4})
+        b.add(2)
+        c.add(3)
+        assert realize(set.union(a, b)) == {1, 2, 4}
+        assert realize(functools.reduce(set.union, [a, b, c])) == {1, 2, 3, 4}
+        assert realize(set.difference(a, {1})) == {4}
+        assert realize(set.issubset(b, {2, 9})) is True
+        set.discard(a, 4)
+        set.remove(a, 1)
+        assert realize(a) == set()
+        set.add(a, 5)
+        set.clear(a)
+        assert realize(a) == set()
+        assert set.union({1}, b) == {1, 2}
+        assert functools.reduce(set.union, [{1}, {2}, {3}]) == {1, 2, 3}
+
+
+def test_frozenset_union_via_type(space):
+    x = proxy_for_type(int, "x")
+    y = proxy_for_type(int, "y")
+    a = proxy_for_type(FrozenSet[int], "a")
+    with ResumedTracing():
+        space.add(x == 1)
+        space.add(y == 2)
+        space.add(len(a) == 0)
+        left = frozenset([x])
+        right = frozenset([y])
+        assert realize(frozenset.union(left, right)) == frozenset({1, 2})
+        assert realize(frozenset.intersection(left, right)) == frozenset()
+        assert realize(frozenset.union(a, left)) == frozenset({1})
+        assert realize(frozenset.difference(left, right)) == frozenset({1})
+        assert frozenset.union(frozenset({1}), frozenset({2})) == frozenset({1, 2})
 
 
 def test_set_contains_different_but_equivalent() -> None:
@@ -427,3 +512,109 @@ def test_frozenset___or__(space):
         s1 = frozenset([x])
         s2 = frozenset([y])
         assert len(s1 | s2) == 2
+
+
+@pytest.mark.parametrize("typ", [Set[int], FrozenSet[int]])
+@pytest.mark.parametrize("method", ["union", "intersection", "difference"])
+def test_set_methods_without_arguments_return_new_object(space, method, typ):
+    s = proxy_for_type(typ, "s")
+    with ResumedTracing():
+        space.add(s == {1, 2})
+        result = getattr(s, method)()
+        assert result is not s
+        assert result == {1, 2}
+
+
+@pytest.mark.parametrize(
+    "operation",
+    [
+        frozenset,
+        lambda s: s - {9},
+        lambda s: s.union(),
+        lambda s: s.intersection(),
+        lambda s: s.difference(),
+    ],
+    ids=["frozenset", "sub", "union", "intersection", "difference"],
+)
+def test_set_result_ignores_later_changes(space, operation):
+    s = proxy_for_type(Set[int], "s")
+    with ResumedTracing():
+        space.add(s == {1, 2})
+        result = operation(s)
+        s.add(3)
+        s.discard(1)
+        assert result == {1, 2}
+        assert s == {2, 3}
+
+
+def test_frozenset_of_real_set_ignores_later_changes(space):
+    s = {1, 2}
+    with ResumedTracing():
+        result = frozenset(s)
+        s.add(3)
+        assert result == {1, 2}
+
+
+def test_set_union_without_arguments_is_a_copy(space):
+    s = proxy_for_type(Set[int], "s")
+    with ResumedTracing():
+        space.add(s == {1, 2})
+        s.union().add(3)
+        assert s == {1, 2}
+
+
+@pytest.mark.parametrize("make_other", [set, lambda s: s], ids=["symbolic", "real"])
+def test_set_difference_ignores_later_operand_changes(space, make_other):
+    s = proxy_for_type(Set[int], "s")
+    real = {2, 3}
+    with ResumedTracing():
+        space.add(s == {1, 2})
+        other = make_other(real)
+        left_result = s - other
+        right_result = other - s
+        other.discard(2)
+        other.add(4)
+        s.add(3)
+        assert left_result == {1}
+        assert right_result == {3}
+
+
+def test_set_difference_before_operand_update():
+    def f(old: Set[int], new: Set[int]) -> bool:
+        """
+        pre: 5 in new and 5 not in old
+        post: _
+        """
+        added = new - old
+        old |= new
+        return 5 not in added
+
+    check_states(f, POST_FAIL)
+
+
+def test_set_nan_membership_uses_identity(space):
+    nan = float("nan")
+    other_nan = float("nan")
+    sym_nan = proxy_for_type(float, "sym_nan")
+    with ResumedTracing():
+        s_added = set()
+        s_added.add(nan)
+        assert nan in s_added
+        assert other_nan not in s_added
+        s_added.remove(nan)
+        assert nan not in s_added
+
+        s_from_iter = set([nan])
+        assert nan in s_from_iter
+        assert other_nan not in s_from_iter
+        assert s_from_iter == {nan}
+        assert s_from_iter != {other_nan}
+
+        fs = frozenset([nan])
+        assert nan in fs
+        assert other_nan not in fs
+
+        s_sym = set()
+        s_sym.add(sym_nan)
+        assert realize(sym_nan in s_sym) is True
+        assert realize(other_nan in s_sym) is False
