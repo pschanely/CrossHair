@@ -14,6 +14,8 @@ from crosshair.tracers import NoTracing
 _PURE_FUNCS = (
     "htonl",
     "htons",
+    "if_indextoname",
+    "if_nametoindex",
     "inet_aton",
     "inet_ntoa",
     "inet_ntop",
