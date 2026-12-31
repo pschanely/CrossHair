@@ -7,6 +7,7 @@ import os
 import re
 import struct
 import sys
+import types
 import typing
 import warnings
 from dataclasses import dataclass
@@ -2684,10 +2685,21 @@ def _issubclass(subclass, superclass):
     with NoTracing():
         if not isinstance(subclass, (type, SymbolicType)):
             raise TypeError
-        if isinstance(subclass, SymbolicType) and typing_inspect.is_union_type(
-            superclass
-        ):
-            superclass = superclass.__args__
+        if isinstance(subclass, SymbolicType):
+            if typing.get_origin(superclass) in (Union, types.UnionType):
+                if (
+                    sys.version_info < (3, 11)
+                    and isinstance(superclass, types.UnionType)
+                    and any(
+                        isinstance(a, types.GenericAlias) for a in superclass.__args__
+                    )
+                ):
+                    raise TypeError(
+                        "issubclass() argument 2 cannot contain a parameterized generic"
+                    )
+                superclass = superclass.__args__
+            elif not isinstance(superclass, (type, tuple, SymbolicType)):
+                subclass = realize(subclass)
         if type(superclass) is tuple:
             for cur_super in superclass:
                 if _issubclass(subclass, cur_super):

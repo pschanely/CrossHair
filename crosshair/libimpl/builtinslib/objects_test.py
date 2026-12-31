@@ -3,6 +3,8 @@ import copy
 import dataclasses
 import numbers
 import re
+import sys
+import typing
 from typing import (
     Callable,
     List,
@@ -27,6 +29,7 @@ from crosshair.core_and_libs import run_checkables
 from crosshair.libimpl.builtinslib.objects import SymbolicObject
 from crosshair.statespace import (
     CANNOT_CONFIRM,
+    EXEC_ERR,
     POST_FAIL,
     MessageType,
     StateSpace,
@@ -115,7 +118,7 @@ def test_type_issubclass_fail() -> None:
 
 
 @pytest.mark.parametrize("types", [int | str, Union[int, str], Optional[str]])
-def test_isinstance_of_union_on_unknown_type(types) -> None:
+def test_isinstance_of_union_on_unknown_type(types):
     def f(o: object) -> bool:
         """post: _"""
         return not isinstance(o, types) or o != "ab"
@@ -123,7 +126,29 @@ def test_isinstance_of_union_on_unknown_type(types) -> None:
     check_states(f, POST_FAIL)
 
 
-def test_issubclass_of_union_on_symbolic_type() -> None:
+@pytest.mark.parametrize(
+    "types",
+    [
+        Union[int, List[int]],
+        int | list[int],
+        (int, List[int]),
+        pytest.param(
+            typing.Union,
+            marks=pytest.mark.skipif(
+                sys.version_info >= (3, 14), reason="typing.Union is a class"
+            ),
+        ),
+    ],
+)
+def test_isinstance_of_unusable_classinfo_on_unknown_type(types):
+    def f(o: object) -> bool:
+        """post: True"""
+        return isinstance(o, types)
+
+    check_states(f, EXEC_ERR)
+
+
+def test_issubclass_of_union_on_symbolic_type():
     def f(t: Type[Cat]) -> bool:
         """post: _"""
         return not issubclass(t, BiggerCat | int)
