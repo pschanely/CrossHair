@@ -53,8 +53,13 @@ class ListBasedDeque(collections.abc.MutableSequence, CrossHairValue, Generic[T]
     def __add__(self, other):
         if not isinstance(other, collections.deque):
             with NoTracing():
-                if not isinstance(other, CrossHairValue) and hasattr(other, "__radd__"):
-                    return NotImplemented
+                reflected = None
+                if not isinstance(other, CrossHairValue):
+                    reflected = getattr(type(other), "__radd__", None)
+            if reflected is not None:
+                result = reflected(other, self)
+                if result is not NotImplemented:
+                    return result
             raise TypeError(
                 f'can only concatenate deque (not "{name_of_type(type(other))}")'
                 " to deque"
@@ -257,7 +262,7 @@ class ListBasedDeque(collections.abc.MutableSequence, CrossHairValue, Generic[T]
         self._contents.reverse()
 
     def rotate(self, n: int = 1) -> None:
-        if not self._contents:
+        if len(self._contents) <= 1:
             return
         self._resize_count += 1
         if n % len(self._contents) == 0:
