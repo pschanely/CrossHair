@@ -7,6 +7,7 @@ import dataclasses
 import enum
 import functools
 import inspect
+import io
 import math
 import operator
 import sys
@@ -24,6 +25,7 @@ from typing import (
     List,
     Literal,
     Optional,
+    Protocol,
     Set,
     SupportsAbs,
     SupportsBytes,
@@ -34,8 +36,9 @@ from typing import (
     Type,
     TypeVar,
     Union,
+    runtime_checkable,
 )
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 import typing_extensions
@@ -113,6 +116,31 @@ def test_isinstance():
             f = RealBasedSymbolicFloat("f")
         assert isinstance(f, float)
         assert not isinstance(f, int)
+
+
+def test_isinstance_uses_custom_instance_checks(space):
+    class Meta(type):
+        def __instancecheck__(cls, instance):
+            return instance == 42
+
+    class Answer(metaclass=Meta):
+        pass
+
+    @runtime_checkable
+    class HasName(Protocol):
+        name: str
+
+    class Named:
+        def __init__(self):
+            self.name = "x"
+
+    with ResumedTracing():
+        assert isinstance(Mock(spec=Color), Color)
+        assert isinstance(42, Answer)
+        assert not isinstance(41, Answer)
+        assert isinstance(42, (str, Answer))
+        assert isinstance(Named(), HasName)
+        assert not isinstance(object(), HasName)
 
 
 def test_smtfloat_like_a_float():
@@ -1447,6 +1475,55 @@ def test_sorted() -> None:
     check_states(f, POST_FAIL)
 
 
+def test_sorted_accepts_same_arguments_as_native(space):
+    class OnlyGetItem:
+        def __getitem__(self, index):
+            return [3, 1, 2][index]
+
+    with ResumedTracing():
+        assert sorted(OnlyGetItem()) == [1, 2, 3]
+        assert sorted(OnlyGetItem(), key=lambda x: -x, reverse=True) == [1, 2, 3]
+        with pytest.raises(TypeError):
+            sorted(3)  # type: ignore
+        with pytest.raises(TypeError):
+            sorted([1], abs)  # type: ignore
+        with pytest.raises(TypeError):
+            sorted(ls=[1])  # type: ignore
+
+
+def test_len_looks_up_method_on_type(space):
+    class StrColor(str, enum.Enum):
+        RED = "red"
+        BLUE = "blue"
+
+    class InstanceLen:
+        pass
+
+    obj = InstanceLen()
+    obj.__len__ = lambda: 3  # type: ignore
+    with ResumedTracing():
+        assert len(StrColor) == 2
+        assert len(StrColor.RED) == 3
+        with pytest.raises(TypeError, match="'InstanceLen' has no len"):
+            len(obj)  # type: ignore
+
+
+def test_len_of_symbolic_type(space):
+    color_type = proxy_for_type(Type[Color], "color_type")
+    with ResumedTracing():
+        assert len(color_type) == len(Color)
+
+
+def test_len_stays_symbolic(space):
+    ls = proxy_for_type(List[int], "ls")
+    with ResumedTracing():
+        length = len(ls)
+        is_two = length == 2
+        is_not_two = length != 2
+    assert space.is_possible(is_two)
+    assert space.is_possible(is_not_two)
+
+
 def test_special_methods_bind_like_native(space):
     class NonDescriptorCallable:
         def __call__(self, format_spec):
@@ -2408,6 +2485,60 @@ def TODO_test_print_ok() -> None:
     check_states(f, CONFIRMED)
 
 
+def test_print_writes_to_given_file(space):
+    class ListWriter:
+        def __init__(self):
+            self.written = []
+            self.flushes = 0
+
+        def write(self, text):
+            self.written.append(text)
+
+        def flush(self):
+            self.flushes += 1
+
+    outer = io.StringIO()
+    writer = ListWriter()
+    with ResumedTracing():
+        inner = io.StringIO()
+        print("a", 1, file=inner)
+        assert inner.getvalue() == "a 1\n"
+        print("b", file=outer, flush=True)
+        print("c", file=writer, flush=True)
+    assert outer.getvalue() == "b\n"
+    assert writer.written == ["c", "\n"]
+    assert writer.flushes == 1
+
+
+def test_print_symbolic_arguments(space):
+    x = proxy_for_type(int, "x")
+    sep = proxy_for_type(str, "sep")
+    end = proxy_for_type(str, "end")
+    out = io.StringIO()
+    with ResumedTracing():
+        space.add(x == 4)
+        space.add(sep == "-")
+        space.add(end == "!")
+        print(x, [x], sep=sep, end=end, file=out)
+    assert out.getvalue() == "4-[4]!"
+
+
+def test_print_calls_str_on_original_object(space):
+    class Counter:
+        count = 0
+
+        def __str__(self):
+            self.count += 1
+            return str(self.count)
+
+    counter = Counter()
+    out = io.StringIO()
+    with ResumedTracing():
+        print(counter, counter, file=out)
+    assert out.getvalue() == "1 2\n"
+    assert counter.count == 2
+
+
 def test_repr_ok(space):
     x = proxy_for_type(int, "x")
     with ResumedTracing():
@@ -2633,6 +2764,47 @@ def test_eval_namespaces() -> None:
     def f(i: int) -> int:
         """post: _ == i + 1"""
         return eval("i + Color.BLUE.value")
+
+    check_states(f, CONFIRMED)
+
+
+def test_eval_with_only_globals(space):
+    def f(q, namespace):
+        return eval("q", namespace)
+
+    namespace = {"q": 1}
+    with ResumedTracing():
+        assert f(2, namespace) == 1
+        with pytest.raises(NameError):
+            f(2, {})
+        assert eval("(z := 5)", namespace, None) == 5
+    assert namespace["z"] == 5
+
+
+def test_eval_with_only_locals(space):
+    q = 2
+    with ResumedTracing():
+        assert eval("(q, Color.__name__)", None, {"q": 1}) == (1, "Color")
+        assert eval("q", None, None) == 2
+
+
+def test_eval_namespace_keywords(space):
+    with ResumedTracing():
+        if sys.version_info >= (3, 13):
+            assert eval("q", globals={"q": 1}) == 1
+            assert eval("(q, r)", {"q": 1}, locals={"r": 2}) == (1, 2)
+        else:
+            with pytest.raises(TypeError):
+                eval("q", globals={"q": 1})  # type: ignore
+
+
+def test_eval_of_contract_ignores_evaluator_locals() -> None:
+    def f(compiled: int) -> int:
+        """
+        pre: compiled > 0
+        post: _ > 0
+        """
+        return compiled
 
     check_states(f, CONFIRMED)
 
