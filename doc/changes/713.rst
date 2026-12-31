@@ -6,7 +6,6 @@
   arguments and return symbolic results instead of looking up this machine's
   network interfaces. The results are consistent with each other within an
   execution path: a name always maps to the same index, and the index maps back
-  to that name.
-* ``register_contract()`` now registers contracts whose signature renames a
-  positional-only parameter, such as the ``object`` parameter of
-  ``socket.if_indextoname()``. Previously, such contracts were silently ignored.
+  to that name. A call with an argument that cannot name or index an
+  interface, such as an empty or overlong name, is reported as an error in the
+  caller instead of raising the exception CPython raises.

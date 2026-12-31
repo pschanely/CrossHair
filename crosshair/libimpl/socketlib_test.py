@@ -4,7 +4,7 @@ import pytest
 
 import crosshair
 from crosshair.core import analyze_function, proxy_for_type, run_checkables
-from crosshair.statespace import CONFIRMED, POST_FAIL
+from crosshair.statespace import CONFIRMED, EXEC_ERR, POST_FAIL
 from crosshair.test_util import check_states
 from crosshair.tracers import ResumedTracing
 
@@ -73,50 +73,40 @@ def test_pure_function_result_can_be_confirmed():
     check_states(f, CONFIRMED)
 
 
-@needs_interface_functions
-@pytest.mark.parametrize("name", [1, None, bytearray(b"lo")])
-def test_if_nametoindex_rejects_non_path_types(space, name):
-    with ResumedTracing():
-        with pytest.raises(TypeError):
-            socket.if_nametoindex(name)
+def _reports_precondition_failure(fn) -> bool:
+    messages = list(run_checkables(analyze_function(fn)))
+    return [m.state for m in messages] == [EXEC_ERR] and (
+        "PreconditionFailed" in messages[0].message
+    )
 
 
 @needs_interface_functions
-@pytest.mark.parametrize(
-    "value, error",
-    [("", OSError), ("a\0", ValueError), ("x" * 300, OSError)],
-)
-def test_if_nametoindex_rejects_impossible_names(space, value, error):
-    name = proxy_for_type(str, "name")
-    with ResumedTracing():
-        space.add(name == value)
-        with pytest.raises(error):
-            socket.if_nametoindex(name)
+@pytest.mark.parametrize("name", [1, None, bytearray(b"lo"), "", "a\0", "x" * 300])
+def test_if_nametoindex_flags_impossible_names(name):
+    def f() -> int:
+        """post: True"""
+        return socket.if_nametoindex(name)
+
+    assert _reports_precondition_failure(f)
 
 
 @needs_interface_functions
-@pytest.mark.parametrize(
-    "value, error",
-    [
-        (0, OSError),
-        (-1, (OverflowError, ValueError)),
-        (2**32, OverflowError),
-    ],
-)
-def test_if_indextoname_rejects_impossible_indices(space, value, error):
-    index = proxy_for_type(int, "index")
-    with ResumedTracing():
-        space.add(index == value)
-        with pytest.raises(error):
-            socket.if_indextoname(index)
+def test_if_nametoindex_flags_unconstrained_names():
+    def f(name: str) -> int:
+        """post: True"""
+        return socket.if_nametoindex(name)
+
+    assert _reports_precondition_failure(f)
 
 
 @needs_interface_functions
-@pytest.mark.parametrize("index", [1.0, "1", None])
-def test_if_indextoname_rejects_non_integers(space, index):
-    with ResumedTracing():
-        with pytest.raises(TypeError):
-            socket.if_indextoname(index)
+@pytest.mark.parametrize("index", [0, -1, 2**32, 1.0, "1", None])
+def test_if_indextoname_flags_impossible_indices(index):
+    def f() -> str:
+        """post: True"""
+        return socket.if_indextoname(index)
+
+    assert _reports_precondition_failure(f)
 
 
 @needs_interface_functions
