@@ -1,0 +1,7 @@
+* Fixed ``hashlib.pbkdf2_hmac()`` raising ``TypeError`` when given a symbolic
+  hash name.
+* Fixed ``hmac`` and ``hashlib.pbkdf2_hmac()`` raising ``TypeError`` on Python
+  3.10 and 3.11 when given symbolic bytes.
+* Fixed an import error on Python 3.10 and 3.11 when OpenSSL lists a hash
+  algorithm that it cannot load.
+  (`see #698 <https://github.com/pschanely/CrossHair/issues/698>`__)

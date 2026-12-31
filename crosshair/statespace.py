@@ -246,6 +246,8 @@ class StateSpaceCounter(Counter):
 
 
 class AbstractPathingOracle:
+    iters_since_discovery: int = 0
+
     def pre_path_hook(self, space: "StateSpace") -> None:
         pass
 

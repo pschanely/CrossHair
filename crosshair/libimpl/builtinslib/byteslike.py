@@ -27,7 +27,7 @@ from crosshair.libimpl.builtinslib.sequences import (
     SymbolicBoundedIntTuple,
     compose_slices,
 )
-from crosshair.libimpl.builtinslib.strings import LazyIntSymbolicStr
+from crosshair.libimpl.builtinslib.strings import AnySymbolicStr, LazyIntSymbolicStr
 from crosshair.libimpl.builtinslib.text import (
     AbcString,
     _join,
@@ -708,7 +708,7 @@ class SymbolicByteArray(BytesLike, ShellMutableSequence):  # type: ignore
 
     @classmethod
     def fromhex(cls, hexstr):
-        return SymbolicByteArray(bytes.fromhex(hexstr))
+        return bytearray(bytes.fromhex(hexstr))
 
 
 class SymbolicMemoryView(BytesLike):
@@ -835,24 +835,29 @@ def make_memoryview(creator: SymbolicFactory) -> SymbolicMemoryView:
     return SymbolicMemoryView(creator(bytearray))
 
 
-def _bytearray(*a):
-    if len(a) <= 1:
-        with NoTracing():
-            if len(a) == 0:
-                return SymbolicByteArray([])
-            (source,) = a
-            byte_seq = buffer_to_byte_seq(source)
-            if byte_seq is not None:
-                # We make all bytearrays symbolic when possible.
-                # (concrete bytearrays are impossible to mutate symbolically)
-                return SymbolicByteArray(byte_seq)
-    return bytearray(*map(realize, a))
-
-
-def _bytes(*a):
+def _bytearray(*a, **kw):
+    if len(a) > 1 or kw:
+        a = (bytes(*a, **kw),)
     with NoTracing():
-        if len(a) != 1:
-            return bytes(*a)  # type: ignore
+        if len(a) == 0:
+            return SymbolicByteArray([])
+        (source,) = a
+        byte_seq = buffer_to_byte_seq(source)
+        if byte_seq is not None:
+            # We make all bytearrays symbolic when possible.
+            # (concrete bytearrays are impossible to mutate symbolically)
+            return SymbolicByteArray(byte_seq)
+    return bytearray(realize(source))
+
+
+def _bytes(*a, **kw):
+    if len(a) != 1 or kw:
+        with NoTracing():
+            symbolic_text = a and isinstance(a[0], AnySymbolicStr)
+        if symbolic_text:
+            return a[0].encode(*a[1:], **kw)
+        return bytes(*map(realize, a), **deep_realize(kw))
+    with NoTracing():
         (source,) = a
         if isinstance(source, SymbolicByteArray):
             return SymbolicBytes(source.inner)

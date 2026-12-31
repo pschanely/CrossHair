@@ -1,0 +1,5 @@
+* Fixed ``read()`` and ``readline()`` on symbolic ``io.StringIO`` objects.
+  ``readline()`` now counts its limit from the current position, a negative size
+  means "no limit" for both, and ``readline()`` no longer moves the position
+  backwards.
+  (`see #704 <https://github.com/pschanely/CrossHair/issues/704>`__)

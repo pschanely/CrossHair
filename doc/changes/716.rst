@@ -1,0 +1,5 @@
+* Fixed ``unicodedata.decimal()``, ``digit()``, and ``numeric()`` to accept
+  the optional ``default`` argument and raise CPython's ``ValueError``
+  messages; patched ``unicodedata.UCD`` methods so ``unicodedata.ucd_3_2_0``
+  realizes symbolic arguments.
+  (`see #716 <https://github.com/pschanely/CrossHair/issues/716>`__)
