@@ -8,7 +8,6 @@
 # TODO: mutating symbolic Callables?
 # TODO: contracts on the contracts of function and object inputs/outputs?
 
-import ctypes
 import enum
 import functools
 import inspect
@@ -219,14 +218,6 @@ standalone_statespace = _StandaloneStatespace()
 RESOURCE_EXHAUSTION_EXCEPTIONS = (RecursionError, MemoryError)
 
 
-def is_resource_exhaustion(exc_value: object) -> bool:
-    # ctypes reports errors in argument conversion as an ArgumentError.
-    return isinstance(exc_value, RESOURCE_EXHAUSTION_EXCEPTIONS) or (
-        isinstance(exc_value, ctypes.ArgumentError)
-        and "RecursionError" in str(exc_value)
-    )
-
-
 def suspected_proxy_intolerance_exception(exc_value: Exception) -> bool:
     # NOTE: this is an intentionally very hacky function that is used to
     # skip iterations where a symbolic is used in some function that can't
@@ -313,7 +304,7 @@ class ExceptionFilter:
                 # See https://github.com/pschanely/CrossHair/issues/8
                 debug("Proxy intolerace:", exc_value, "at", format_exc())
                 raise CrosshairUnsupported("Detected proxy intolerance")
-            if is_resource_exhaustion(exc_value):
+            if isinstance(exc_value, RESOURCE_EXHAUSTION_EXCEPTIONS):
                 space = optional_context_statespace()
                 if space is not None:
                     space.mark_approximate()
