@@ -922,7 +922,7 @@ def _bytes_join(self, itr) -> bytes:
     return _join(self, itr, self_type=bytes, item_type=Buffer)
 
 
-def _bytearray_join(self, itr) -> bytes:
+def _bytearray_join(self, itr) -> bytearray:
     return _join(self, itr, self_type=bytearray, item_type=Buffer)
 
 

@@ -8,6 +8,7 @@ from typing import Union, overload
 import pytest
 
 import crosshair.register_contract
+from crosshair.core import proxy_for_type, standalone_statespace
 from crosshair.register_contract import (
     get_contract,
     register_contract,
@@ -100,6 +101,15 @@ def test_registered_contract_replaces_builtin_patch():
 
     register_contract(math.gcd, post=lambda __return__: __return__ >= 0)
     check_states(f, POST_FAIL)
+
+
+def test_builtin_patch_applies_when_contracts_are_not_short_circuiting():
+    register_contract(math.gcd, post=lambda __return__: __return__ >= 0)
+    with standalone_statespace as space:
+        x = proxy_for_type(int, "x")
+        result = math.gcd(x, 0)
+        assert space.is_possible(result == 1)
+        assert space.is_possible(result == 2)
 
 
 def test_register_numpy_randint():
