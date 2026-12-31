@@ -15,6 +15,7 @@ from typing import (
     SupportsComplex,
     TextIO,
     Union,
+    get_type_hints,
 )
 
 import pytest  # type: ignore
@@ -29,7 +30,6 @@ from crosshair.util import (
     CrossHairValue,
     EmulatesTypeAttributes,
     IgnoreAttempt,
-    _EmulatedTypeAnnotations,
     debug,
     name_of_type,
 )
@@ -114,13 +114,18 @@ def _all_subclasses(cls: type) -> Set[type]:
 
 
 def _class_annotations(cls: type) -> dict:
-    ann = cls.__dict__.get("__annotations__")
-    if isinstance(ann, _EmulatedTypeAnnotations):
-        return ann.class_annotations or {}
     try:
         return inspect.get_annotations(cls)
     except ValueError:  # e.g. a property that proxies to a wrapped object
         return {}
+
+
+def test_annotated_subclasses_keep_their_annotations():
+    class Annotated(EmulatesTypeAttributes):
+        x: int
+
+    assert _class_annotations(Annotated) == {"x": int}
+    assert get_type_hints(Annotated) == {"x": int}
 
 
 def test_crosshair_values_have_no_class_annotations():

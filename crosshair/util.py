@@ -780,19 +780,17 @@ class _EmulatedTypeClass:
         object.__dict__["__class__"].__set__(obj, value)
 
 
-class _EmulatedTypeAnnotations:
+class _EmulatedTypeAnnotations(dict):
     """
     An ``__annotations__`` descriptor that mirrors instances of the emulated type.
 
-    Class-level access returns the class's own annotations dictionary, if any.
+    Class-level access, including a direct read of the class ``__dict__``, sees an
+    empty dictionary.
     """
-
-    def __init__(self, class_annotations: Optional[dict]):
-        self.class_annotations = class_annotations
 
     def __get__(self, obj: object, objtype: Optional[type] = None) -> object:
         if obj is None:
-            return {} if self.class_annotations is None else self.class_annotations
+            return {}
         with NoTracing():
             pytype = python_type(obj)
         for base in pytype.__mro__:
@@ -813,18 +811,22 @@ class EmulatesTypeAttributes:
     """
 
     __class__ = _EmulatedTypeClass()  # type: ignore
-    __annotations__ = _EmulatedTypeAnnotations(None)  # type: ignore
+    __annotations__ = _EmulatedTypeAnnotations()  # type: ignore
 
     def __init_subclass__(cls, **kwargs):
         super().__init_subclass__(**kwargs)
         class_doc = cls.__dict__.get("__doc__")
         if class_doc is None or isinstance(class_doc, str):
             cls.__doc__ = _EmulatedTypeDoc(class_doc)  # type: ignore
-        class_annotations = cls.__dict__.get("__annotations__")
-        if (
-            class_annotations is None or isinstance(class_annotations, dict)
-        ) and not isinstance(getattr_static(cls, "__annotations__", None), property):
-            cls.__annotations__ = _EmulatedTypeAnnotations(class_annotations)  # type: ignore
+        has_own_annotations = (
+            bool(cls.__dict__.get("__annotations__"))
+            or cls.__dict__.get("__annotate_func__") is not None
+            or "__annotate__" in cls.__dict__
+        )
+        if not has_own_annotations and not isinstance(
+            getattr_static(cls, "__annotations__", None), property
+        ):
+            cls.__annotations__ = _EmulatedTypeAnnotations()  # type: ignore
 
     def __dir__(self) -> Iterable[str]:
         if not is_tracing():
