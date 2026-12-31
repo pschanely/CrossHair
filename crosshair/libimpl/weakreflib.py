@@ -1,14 +1,14 @@
-from gc import collect
 from weakref import ref
 
 from crosshair.core import register_patch
+from crosshair.gc_isolation import collect_garbage
 
 
 def _ref_call(r):
     # Attempt to make weak references deterministic by aggressively clearing them
     if not isinstance(r, ref):
         raise TypeError
-    collect()
+    collect_garbage()
     return r()
 
 

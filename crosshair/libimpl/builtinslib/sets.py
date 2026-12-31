@@ -18,6 +18,7 @@ from typing import (
 from crosshair import smt
 from crosshair.core import (
     SymbolicFactory,
+    check_hashable,
     deep_realize,
     python_type,
     realize,
@@ -46,7 +47,6 @@ from crosshair.util import (
     CrossHairValue,
     IgnoreAttempt,
     assert_tracing,
-    is_hashable,
     is_iterable,
     name_of_type,
 )
@@ -189,8 +189,7 @@ class SingletonSet(FrozenSetBase):
 
 class EmptySet(FrozenSetBase):
     def __contains__(self, x):
-        if not is_hashable(x):
-            raise TypeError
+        check_hashable(x)
         return False
 
     def __iter__(self):
@@ -214,15 +213,13 @@ class LinearSet(FrozenSetBase):
         # duplicate detection:
         # (alternatively, we could defer using LazySetCombination)
         for item in seq:
-            if not is_hashable(item):
-                raise TypeError
+            check_hashable(item)
             if item not in accepted:
                 accepted.append(item)
         return LinearSet(accepted)
 
     def __contains__(self, x):
-        if not is_hashable(x):
-            raise TypeError
+        check_hashable(x)
         for item in self._items:
             if x == item:
                 return True
@@ -358,8 +355,7 @@ class ShellMutableSet(SetBase, AbcMutableSet):
 
     # mutation operations
     def add(self, x):
-        if not is_hashable(x):
-            raise TypeError(f"unhashable type: '{name_of_type(type(x))}'")
+        check_hashable(x)
         self.__ior__(SingletonSet(x))
 
     def clear(self):
@@ -369,8 +365,7 @@ class ShellMutableSet(SetBase, AbcMutableSet):
         self._inner = self._inner.difference(x)
 
     def discard(self, x):
-        if not is_hashable(x):
-            raise TypeError(f"unhashable type: '{name_of_type(type(x))}'")
+        check_hashable(x)
         self.__isub__(SingletonSet(x))
 
     def intersection_update(self, x):
@@ -595,9 +590,8 @@ class SymbolicFrozenSet(SymbolicDictOrSet, FrozenSetBase):
         )
 
     def __contains__(self, key):
+        check_hashable(key)
         with NoTracing():
-            if getattr(key, "__hash__", None) is None:
-                raise TypeError("unhashable type")
             if self.ch_key_type:
                 k = self.ch_key_type._coerce_to_smt_sort(key)
             else:
@@ -777,6 +771,32 @@ def make_registrations() -> None:
     register_patch(set.copy, with_checked_self(set, "copy"))
     register_patch(frozenset.copy, with_checked_self(frozenset, "copy"))
     register_patch(set.pop, with_checked_self(set, "pop"))
+    shared_method_names = (
+        "difference",
+        "intersection",
+        "issubset",
+        "issuperset",
+        "symmetric_difference",
+        "union",
+    )
+    set_method_names = (
+        "add",
+        "clear",
+        "difference_update",
+        "discard",
+        "intersection_update",
+        "remove",
+        "symmetric_difference_update",
+        "update",
+    )
+    for method_name in shared_method_names:
+        register_patch(
+            getattr(frozenset, method_name),
+            with_checked_self(frozenset, method_name),
+        )
+        register_patch(getattr(set, method_name), with_checked_self(set, method_name))
+    for method_name in set_method_names:
+        register_patch(getattr(set, method_name), with_checked_self(set, method_name))
     set_like_type: Any
     for set_like_type in (set, frozenset, type({}.keys()), type({}.items())):
         register_patch(

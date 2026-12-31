@@ -1,0 +1,4 @@
+* Fixed ``lzma.LZMACompressor``, ``LZMADecompressor``, ``LZMAFile``, and
+  ``lzma.open()`` raising ``TypeError`` when given symbolic integer options.
+  Symbolic values inside ``filters`` now work too.
+  (`see #706 <https://github.com/pschanely/CrossHair/issues/706>`__)

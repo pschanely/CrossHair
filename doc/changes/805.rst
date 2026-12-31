@@ -1,0 +1,6 @@
+* Fixed sets, dicts, and ``functools.lru_cache`` accepting unhashable values
+  nested inside tuples or objects with a custom ``__hash__`` (for example,
+  ``symbolic_set.add((1, []))``), without realizing symbolic contents.
+  ``dict()`` given an unhashable key in a sequence of pairs now raises
+  ``TypeError`` instead of ``ValueError``.
+  (`see #805 <https://github.com/pschanely/CrossHair/issues/805>`__)

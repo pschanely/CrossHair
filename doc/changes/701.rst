@@ -1,0 +1,6 @@
+* ``itertools.accumulate()``, ``filterfalse()``, and ``groupby()`` now accept
+  ``None`` as the function, as CPython does, instead of raising ``TypeError``.
+  (`see #701 <https://github.com/pschanely/CrossHair/issues/701>`__)
+* ``itertools.dropwhile()``, ``filterfalse()``, ``starmap()``, and
+  ``takewhile()`` now reject keyword arguments, as CPython does.
+  (`see #701 <https://github.com/pschanely/CrossHair/issues/701>`__)
