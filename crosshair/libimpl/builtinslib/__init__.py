@@ -52,6 +52,7 @@ from crosshair.copyext import CopyMode, deepcopyext, memoize_copy
 from crosshair.core import (
     HashProbing,
     SymbolicFactory,
+    _argument_is_symbolic,
     deep_realize,
     normalize_pytype,
     proxy_for_one_of,
@@ -2635,6 +2636,10 @@ def _issubclass(subclass, superclass):
 
 
 def _isinstance(obj, types):
+    with NoTracing():
+        is_concrete = type(obj) is python_type(obj) and not _argument_is_symbolic(types)
+    if is_concrete:
+        return isinstance(obj, types)
     return _issubclass(type(obj), types)
 
 
