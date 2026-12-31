@@ -1,0 +1,11 @@
+* ``socket.inet_aton()`` and ``inet_pton()`` now accept symbolic strings.
+  ``inet_ntoa()`` and ``inet_ntop()`` now accept symbolic bytes before
+  Python 3.12.
+  (`see #713 <https://github.com/pschanely/CrossHair/issues/713>`__)
+* ``socket.if_nametoindex()`` and ``if_indextoname()`` now accept symbolic
+  arguments and return symbolic results instead of looking up this machine's
+  network interfaces. The results are consistent with each other within an
+  execution path: a name always maps to the same index, and the index maps back
+  to that name. A call with an argument that cannot name or index an
+  interface, such as an empty or overlong name, is reported as an error in the
+  caller instead of raising the exception CPython raises.

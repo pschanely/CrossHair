@@ -761,3 +761,27 @@ def test_TypedDict_in_container_fail() -> None:
         return tdlist
 
     check_states(f, POST_FAIL)
+
+
+def test_dict_nan_equality_uses_identity(space):
+    nan = float("nan")
+    other_nan = float("nan")
+    sym_nan = proxy_for_type(float, "sym_nan")
+    with ResumedTracing():
+        d_val = dict([(1, nan)])
+        assert d_val == {1: nan}
+        assert d_val != {1: other_nan}
+
+        d_mod = dict([(1, nan)])
+        d_mod[2] = 3
+        assert d_mod == {1: nan, 2: 3}
+        assert d_mod != {1: other_nan, 2: 3}
+
+        d_key = dict([(nan, 1), (nan, 2)])
+        assert len(d_key) == 1
+        assert d_key == {nan: 2}
+        assert d_key != {other_nan: 2}
+
+        d_sym_val = dict([(1, sym_nan)])
+        assert d_sym_val == {1: sym_nan}
+        assert realize(d_sym_val == {1: other_nan}) is False

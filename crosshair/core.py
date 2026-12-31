@@ -157,6 +157,7 @@ _PATCH_LOCK = threading.RLock()
 _PATCHED_DEPTH = 0
 _ACTIVE_PATCHES: Dict[Callable, Callable] = {}
 _ACTIVE_OPCODE_MODULES: List[TracingModule] = []
+_PATCHES_SUSPENDED_FOR_CONTRACTS: Optional[Dict[Callable, Callable]] = None
 
 
 class Patched:
@@ -167,11 +168,7 @@ class Patched:
                 raise CrossHairInternal("Opcode patches haven't been loaded yet.")
             if _PATCHED_DEPTH == 0:
                 _ACTIVE_PATCHES.clear()
-                _ACTIVE_PATCHES.update(
-                    (fn, patch)
-                    for fn, patch in _PATCH_REGISTRATIONS.items()
-                    if get_contract(fn) is None
-                )
+                _ACTIVE_PATCHES.update(_PATCH_REGISTRATIONS)
                 COMPOSITE_TRACER.patching_module.add(_ACTIVE_PATCHES)
                 _ACTIVE_OPCODE_MODULES.clear()
                 try:
@@ -690,15 +687,46 @@ def register_patch(entity: Callable, patch_value: Callable):
     Intercept a call to `entity` when tracing is enabled; `patch_value` will be called
     instead.
     `patch_value` will be called with tracing enabled.
-    The patch is skipped if `entity` has a registered contract.
+    While registered contracts are short-circuiting calls, the patch is skipped if
+    `entity` has a registered contract.
     """
     with _PATCH_LOCK:
         if entity in _PATCH_REGISTRATIONS:
             raise CrossHairInternal(f"Doubly registered patch: {entity}")
         _PATCH_REGISTRATIONS[entity] = patch_value
-        if _PATCHED_DEPTH > 0 and get_contract(entity) is None:
+        if _PATCHED_DEPTH == 0:
+            return
+        suspended = _PATCHES_SUSPENDED_FOR_CONTRACTS
+        if suspended is not None and get_contract(entity) is not None:
+            suspended[entity] = patch_value
+        else:
             COMPOSITE_TRACER.patching_module.add({entity: patch_value})
             _ACTIVE_PATCHES[entity] = patch_value
+
+
+def _suspend_patches_with_contracts() -> None:
+    global _PATCHES_SUSPENDED_FOR_CONTRACTS
+    with _PATCH_LOCK:
+        suspended = {
+            fn: patch
+            for fn, patch in _ACTIVE_PATCHES.items()
+            if get_contract(fn) is not None
+        }
+        COMPOSITE_TRACER.patching_module.pop(suspended)
+        for fn in suspended:
+            del _ACTIVE_PATCHES[fn]
+        _PATCHES_SUSPENDED_FOR_CONTRACTS = suspended
+
+
+def _resume_patches_with_contracts() -> None:
+    global _PATCHES_SUSPENDED_FOR_CONTRACTS
+    with _PATCH_LOCK:
+        suspended = _PATCHES_SUSPENDED_FOR_CONTRACTS
+        assert suspended is not None
+        _PATCHES_SUSPENDED_FOR_CONTRACTS = None
+        if _PATCHED_DEPTH > 0:
+            COMPOSITE_TRACER.patching_module.add(suspended)
+            _ACTIVE_PATCHES.update(suspended)
 
 
 def _reset_all_registrations():
@@ -1344,10 +1372,12 @@ class ShortCircuitingContext:
     def __enter__(self):
         assert not self.engaged
         self.engaged = True
+        _suspend_patches_with_contracts()
 
     def __exit__(self, exc_type, exc_value, tb):
         assert self.engaged
         self.engaged = False
+        _resume_patches_with_contracts()
         return False
 
     def make_interceptor(self, original: Callable) -> Callable:
