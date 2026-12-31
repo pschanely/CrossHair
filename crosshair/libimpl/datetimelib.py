@@ -2197,12 +2197,12 @@ class datetime(date):
             self.__class__.__qualname__,
             ", ".join(map(str, L)),
         )
-        if self._tzinfo is not None:
-            assert s[-1:] == ")"
-            s = s[:-1] + ", tzinfo=%r" % self._tzinfo + ")"
         if self._fold:
             assert s[-1:] == ")"
             s = s[:-1] + ", fold=1)"
+        if self._tzinfo is not None:
+            assert s[-1:] == ")"
+            s = s[:-1] + ", tzinfo=%r" % self._tzinfo + ")"
         return s
 
     def __str__(self):
@@ -2688,7 +2688,7 @@ def _datetime_skip_construct(
     return dt
 
 
-def _datetime_from_ordinal(ordinal, hour, minute, second, microsecond, tzinfo):
+def _datetime_from_ordinal(ordinal, hour, minute, second, microsecond, tzinfo, fold=0):
     """Build an ordinal-backed datetime; the date part decomposes lazily."""
     dt = datetime(2020, 1, 1)
     dt._ymd = None
@@ -2698,6 +2698,7 @@ def _datetime_from_ordinal(ordinal, hour, minute, second, microsecond, tzinfo):
     dt._second = second
     dt._microsecond = microsecond
     dt._tzinfo = tzinfo
+    dt._fold = fold
     return dt
 
 
@@ -2770,7 +2771,7 @@ def make_registrations():
         ordinal = _symbolic_date_ordinal(p.varname)
         hour, minute, sec, usec, fold = _symbolic_time_fields(p.varname)
         tzinfo = p(Optional[timezone], "_tzinfo")
-        return _datetime_from_ordinal(ordinal, hour, minute, sec, usec, tzinfo)
+        return _datetime_from_ordinal(ordinal, hour, minute, sec, usec, tzinfo, fold)
 
     register_type(real_datetime, make_datetime)
     register_patch(real_datetime, lambda *a, **kw: datetime(*a, **kw))

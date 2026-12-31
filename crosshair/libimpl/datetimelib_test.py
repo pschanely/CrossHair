@@ -235,6 +235,36 @@ def test_utcoffset_keeps_aware_datetime_symbolic(space, tz):
         assert space.is_possible(d.year != 2000)
 
 
+def test_symbolic_datetime_fold(space):
+    dt = proxy_for_type(datetime.datetime, "dt")
+    with ResumedTracing():
+        assert space.is_possible(dt.fold == 0)
+        assert space.is_possible(dt.fold == 1)
+        space.add(dt.fold == 1)
+        assert dt.time().fold == 1
+        assert dt.replace(minute=5).fold == 1
+    assert deep_realize(dt).fold == 1
+
+
+def test_symbolic_datetime_arithmetic_resets_fold(space):
+    dt = proxy_for_type(datetime.datetime, "dt")
+    with ResumedTracing():
+        space.add(dt.fold == 1)
+        space.add(dt.toordinal() == datetime.date(2020, 1, 1).toordinal())
+        hour = datetime.timedelta(hours=1)
+        assert (dt + hour).fold == 0
+        assert (hour + dt).fold == 0
+        assert (dt - hour).fold == 0
+
+
+@pytest.mark.parametrize("tzinfo", [None, datetime.timezone.utc])
+def test_datetime_repr_with_fold(space, tzinfo):
+    expected = repr(datetime.datetime(2020, 1, 1, 5, tzinfo=tzinfo, fold=1))
+    with ResumedTracing():
+        dt = datetime.datetime(2020, 1, 1, 5, tzinfo=tzinfo, fold=1)
+        assert repr(dt) == expected
+
+
 def test_deepcopy_timezone(space):
     tz = proxy_for_type(datetime.timezone, "tz")
     memo = {}
