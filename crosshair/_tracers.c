@@ -1765,9 +1765,10 @@ crosshair_tracers_normalize_call_target_impl(
             if (target_name == NULL) {
                 goto error;
             }
-            // __new__ is a static method, even though its __self__ is a type.
+            // A builtin bound to a type that defines the name itself is a class or
+            // static method (like __new__), not a method of the metaclass.
             if (PyType_Check(bound_self) && PyUnicode_Check(target_name) &&
-                PyUnicode_CompareWithASCIIString(target_name, "__new__") == 0) {
+                _PyType_Lookup((PyTypeObject *)bound_self, target_name) != NULL) {
                 Py_DECREF(target_name);
                 goto done;
             }

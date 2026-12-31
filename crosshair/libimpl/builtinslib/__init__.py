@@ -15,7 +15,12 @@ from inspect import CO_OPTIMIZED
 from math import inf, isfinite, isinf, isnan, nan, nextafter
 from numbers import Integral, Number, Real
 from sys import version_info
-from types import FunctionType, MethodDescriptorType, WrapperDescriptorType
+from types import (
+    CodeType,
+    FunctionType,
+    MethodDescriptorType,
+    WrapperDescriptorType,
+)
 from typing import (
     Any,
     BinaryIO,
@@ -2504,10 +2509,8 @@ def _exec(source: Any, /, *args: Any, **kwargs: Any) -> None:
     if not needs_real_globals:
         exec(source, globals, locals, **closure)
         return
-    items = list(globals.items())
-    with NoTracing():
-        before = {realize(key): value for key, value in items}
-        real_globals = before.copy()
+    before = to_builtin_dict(globals)
+    real_globals = before.copy()
     try:
         exec(
             source,
@@ -2851,24 +2854,56 @@ def _sorted(ls, key=None, reverse=False):
 #    return sum(i)
 
 
+def _class_args(
+    name: str, bases: tuple, namespace: Any, caller_globals: dict
+) -> Tuple[str, tuple, Any]:
+    """
+    Return the arguments for `type.__new__` (after the metaclass) from code with
+    `caller_globals`.
+
+    A mapping namespace becomes a builtin dict, with its keys and the values that
+    `type.__new__` checks realized. `__module__` defaults to the `__name__` of
+    `caller_globals`.
+    """
+    with NoTracing():
+        is_mapping = isinstance(namespace, (dict, MapBase))
+    if is_mapping:
+        namespace = to_builtin_dict(namespace)
+        with NoTracing():
+            for key in ("__qualname__", "__slots__"):
+                if key in namespace:
+                    namespace[key] = deep_realize(namespace[key])
+            if "__name__" in caller_globals:
+                namespace.setdefault("__module__", caller_globals["__name__"])
+    with NoTracing():
+        return (realize(name), deep_realize(bases), namespace)
+
+
 def _type(*a, **kw) -> type:
     with NoTracing():
         if len(a) == 1 and not kw:
             return python_type(a[0])
-    return type(*map(deep_realize, a), **kw)
+    if len(a) == 3:
+        a = _class_args(*a, sys._getframe(1).f_globals)
+    return type(*a, **kw)
 
 
 def _type_new(*args: Any, **kwargs: Any) -> type:
-    if len(args) == 4 and isinstance(args[3], dict):
+    if len(args) == 4:
         metacls, name, bases, namespace = args
-        items = list(namespace.items())
-        with NoTracing():
-            namespace = {realize(key): value for key, value in items}
-            caller_globals = sys._getframe(1).f_globals
-            if "__name__" in caller_globals:
-                namespace.setdefault("__module__", caller_globals["__name__"])
-            args = (metacls, realize(name), realize(bases), namespace)
+        caller_globals = sys._getframe(1).f_globals
+        args = (metacls, *_class_args(name, bases, namespace, caller_globals))
     return type.__new__(*args, **kwargs)
+
+
+def _function_type(
+    code: CodeType, globals: dict, *args: Any, **kwargs: Any
+) -> FunctionType:
+    with NoTracing():
+        is_symbolic = isinstance(globals, MapBase)
+    if is_symbolic:
+        globals = to_builtin_dict(globals)
+    return FunctionType(code, globals, *args, **kwargs)
 
 
 #
@@ -2970,6 +3005,7 @@ def make_registrations():
     register_patch(sorted, _sorted)
     register_patch(type, _type)
     register_patch(type.__new__, _type_new)
+    register_patch(FunctionType, _function_type)
 
     # Patches on constructors
     register_patch(float, _float)
@@ -3030,7 +3066,7 @@ from crosshair.libimpl.builtinslib import (
     strings,
 )
 from crosshair.libimpl.builtinslib.byteslike import SymbolicBytes
-from crosshair.libimpl.builtinslib.mappings import MapBase
+from crosshair.libimpl.builtinslib.mappings import MapBase, to_builtin_dict
 from crosshair.libimpl.builtinslib.objects import SymbolicObject, SymbolicType
 from crosshair.libimpl.builtinslib.sequences import (
     SymbolicBoundedIntTuple as SymbolicBoundedIntTuple,  # used by hypothesis-crosshair

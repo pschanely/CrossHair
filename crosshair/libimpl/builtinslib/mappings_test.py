@@ -1,4 +1,5 @@
 import collections.abc
+from types import FunctionType
 from typing import (
     Dict,
     Hashable,
@@ -576,6 +577,13 @@ def test_exec_uses_namespaces_of_caller(space):
         exec("found.append((local, __name__)); local = 2")
         assert found == [(1, __name__)]
         assert local == 1
+
+
+def test_function_with_dict_call_as_globals(space):
+    code = (lambda: a).__code__  # noqa: F821
+    with ResumedTracing():
+        function = FunctionType(code, dict(a=4))
+        assert function() == 4
 
 
 def test_dict_construction_with_duplicate_keys(space):

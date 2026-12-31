@@ -123,7 +123,7 @@ def test_type_instance_creation(space: StateSpace) -> None:
         assert inst.size() > 0
 
 
-def test_enum_defined_in_analyzed_code() -> None:
+def test_enum_defined_in_analyzed_code():
     def f(x: int) -> bool:
         """post: _"""
 
@@ -136,7 +136,7 @@ def test_enum_defined_in_analyzed_code() -> None:
     check_states(f, POST_FAIL)
 
 
-def test_class_from_dict_call(space: StateSpace) -> None:
+def test_class_from_dict_call(space):
     class Base:
         def __init_subclass__(cls, **kwargs):
             cls.kwargs = kwargs
@@ -146,6 +146,22 @@ def test_class_from_dict_call(space: StateSpace) -> None:
         assert vars(cls)["x"] == 1
         assert vars(cls)["kwargs"] == {"y": 2}
     assert cls.__module__ == __name__
+
+
+def test_type_call_with_dict_call(space):
+    x = proxy_for_type(int, "x")
+    with ResumedTracing():
+        cls = type("A", (), dict(x=x))
+    assert cls.__module__ == __name__
+    assert vars(cls)["x"] is x
+
+
+def test_class_with_symbolic_qualname(space):
+    qualname = proxy_for_type(str, "qualname")
+    with ResumedTracing():
+        space.add(qualname == "B")
+        cls = type.__new__(type, "A", (), dict(__qualname__=qualname))
+    assert cls.__qualname__ == "B"
 
 
 def test_type_passes_keywords_to_init_subclass(space) -> None:

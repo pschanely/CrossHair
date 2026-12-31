@@ -179,12 +179,29 @@ def test_normalize_super_bound_c_method_target():
     assert binding_target is example
 
 
-@pytest.mark.parametrize("cls", [type, object, tuple])
-def test_normalize_call_target_leaves_new_unbound(cls):
-    target, binding_target = _normalize_call_target(cls.__new__)
+@pytest.mark.parametrize(
+    "target",
+    [
+        type.__new__,
+        object.__new__,
+        tuple.__new__,
+        object.__init_subclass__,
+        object.__subclasshook__,
+        dict.fromkeys,
+    ],
+)
+def test_normalize_call_target_leaves_class_methods_of_builtins_unbound(target):
+    normalized, binding_target = _normalize_call_target(target)
 
-    assert target == cls.__new__
+    assert normalized == target
     assert binding_target is None
+
+
+def test_normalize_call_target_binds_metaclass_methods_of_types():
+    target, binding_target = _normalize_call_target(int.mro)
+
+    assert target is type.__dict__["mro"]
+    assert binding_target is int
 
 
 def test_normalize_call_target_propagates_type_lookup_errors():

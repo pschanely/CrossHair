@@ -644,6 +644,18 @@ def _dict(arg=_MISSING, /, **kwargs) -> ShellMutableMap:
     return newdict
 
 
+def to_builtin_dict(mapping: Mapping) -> dict:
+    """Return a new builtin dict with the items of `mapping`, realizing its keys."""
+    with NoTracing():
+        is_dict = isinstance(mapping, dict)
+        if is_dict:
+            items: List[Tuple[Any, Any]] = list(dict.items(mapping))  # type: ignore
+    if not is_dict:
+        items = list(mapping.items())
+    with NoTracing():
+        return {realize(key): value for key, value in items}
+
+
 @recursive_repr("{...}")
 def _dict_repr(self):  # de-optimize
     if not isinstance(self, dict):
