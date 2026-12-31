@@ -2,12 +2,13 @@ from types import MappingProxyType
 from typing import Any, Dict
 
 from crosshair.core import register_patch, register_type
+from crosshair.util import wrapped_mapping
 
 
 def _repr(map: MappingProxyType):
     if not isinstance(map, MappingProxyType):
         raise TypeError
-    return f"mappingproxy({repr(dict(map))})"
+    return f"mappingproxy({repr(wrapped_mapping(map))})"
 
 
 def make_registrations():

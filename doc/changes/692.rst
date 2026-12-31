@@ -1,0 +1,10 @@
+* Symbolic ``array.array`` values now follow CPython more closely.
+  (`see #692 <https://github.com/pschanely/CrossHair/issues/692>`__)
+
+  * Items are converted to ``int``, and non-integers raise ``TypeError``.
+  * ``bytes`` and ``bytearray`` initializers are decoded, and ``str`` initializers
+    are rejected.
+  * Slice assignment requires an array with the same typecode.
+  * ``frombytes()`` accepts any buffer of single-byte items.
+  * ``sort()`` and ``copy()`` no longer exist, nor does ``clear()`` before Python
+    3.13.

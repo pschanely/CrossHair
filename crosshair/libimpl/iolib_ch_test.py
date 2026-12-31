@@ -95,6 +95,26 @@ def check_stringio_seek_write(s: StringIO, o1: int, w1: int, ws: str):
     return compare_returns(seek_write, s, o1, w1, ws)
 
 
+def check_stringio_seek_read(s: StringIO, pos: int, size: Optional[int]):
+    """post: _"""
+
+    def seek_read(s, pos: int, size: Optional[int]) -> Tuple[str, int]:
+        s.seek(pos)
+        return (s.read(size), s.tell())
+
+    return compare_returns(seek_read, s, pos, size)
+
+
+def check_stringio_seek_readline(s: StringIO, pos: int, limit: Optional[int]):
+    """post: _"""
+
+    def seek_readline(s, pos: int, limit: Optional[int]) -> Tuple[str, int]:
+        s.seek(pos)
+        return (s.readline(limit), s.tell())
+
+    return compare_returns(seek_readline, s, pos, limit)
+
+
 def check_stringio_write_newlines(newline_mode: str, ws: str):
     """post: _"""
 

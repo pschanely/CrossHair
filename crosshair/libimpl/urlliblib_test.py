@@ -1,3 +1,4 @@
+import urllib.parse
 from urllib.parse import urlparse
 
 from crosshair.options import AnalysisOptionSet
@@ -17,3 +18,8 @@ def test_urllib_parse():
         return urlparse(urlstring)
 
     check_states(f, POST_FAIL)
+
+
+def test_urllib_clear_cache():
+    urlparse("http://example.com")
+    urllib.parse.clear_cache()  # type: ignore[attr-defined]

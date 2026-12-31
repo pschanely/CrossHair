@@ -9,6 +9,15 @@ jobs:
   test_hypothesis_integration:
     runs-on: ubuntu-latest
     continue-on-error: true  # advisory for now; do not fail the workflow
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: cover
+            paths: tests/cover/ tests/pytest/
+          - suite: nocover
+            paths: tests/nocover/
+    name: test_hypothesis_integration (${{ matrix.suite }})
 
     steps:
       - name: Checkout CrossHair
@@ -42,16 +51,44 @@ jobs:
           pip3 install hypothesis-crosshair
           pip3 install -e .
 
-      - name: Run cover tests
+      - name: Run ${{ matrix.suite }} tests
         working-directory: hypothesis/hypothesis
         env:
           HYPOTHESIS_PROFILE: "crosshair"
         run: |
-          python3 -bb -X dev -m pytest -n auto tests/cover/ tests/pytest/
+          python3 -bb -X dev -m pytest -n auto ${{ matrix.paths }}
 
-      - name: Run nocover tests
-        working-directory: hypothesis/hypothesis
-        env:
-          HYPOTHESIS_PROFILE: "crosshair"
+  test_version_compatibility:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: oldest supported Hypothesis
+            package: hypothesis==6.137.0
+            tests: crosshair.hypothesis_provider_test crosshair.hypothesis_provider_end_to_end_test
+          - name: last plugin release with its own provider
+            package: hypothesis-crosshair==0.0.34
+            tests: hypothesis_crosshair_provider
+    name: test_version_compatibility (${{ matrix.name }})
+
+    steps:
+      - name: Checkout CrossHair
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install dependencies
         run: |
-          python3 -bb -X dev -m pytest -n auto tests/nocover/
+          python3 -m pip install --upgrade pip setuptools
+          pip3 install -e .[dev]
+          pip3 install ${{ matrix.package }}
+
+      - name: Run tests
+        env:
+          PYTHONHASHSEED: "0"
+        run: |
+          python3 -m pytest -n auto -o addopts="-p no:hypothesispytest" --pyargs ${{ matrix.tests }}

@@ -106,6 +106,15 @@ def _halve(x: int) -> Fraction:
     return Fraction(x, 2)
 
 
+def _infinite_complex(x: int) -> complex:
+    return complex(float("inf"), 1.0)
+
+
+def _nested_infinite_complex(x: int) -> list:
+    value = complex(float("inf"), 1.0)
+    return [value, (value,), {"k": value}, {value}]
+
+
 class Error(Exception):
     pass
 
@@ -232,7 +241,10 @@ def _run_pytest_output(fn):
     return imports, tests
 
 
-@pytest.mark.parametrize("fn", [_next_day, _halve, _withdraw])
+@pytest.mark.parametrize(
+    "fn",
+    [_next_day, _halve, _withdraw, _infinite_complex, _nested_infinite_complex],
+)
 def test_path_cover_pytest_output_is_runnable(fn):
     _imports, tests = _run_pytest_output(fn)
     for test in tests:

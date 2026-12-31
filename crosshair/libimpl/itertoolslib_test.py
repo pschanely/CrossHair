@@ -6,7 +6,7 @@ import pytest
 from crosshair.core import proxy_for_type, standalone_statespace
 from crosshair.statespace import POST_FAIL, MessageType
 from crosshair.test_util import check_states
-from crosshair.tracers import NoTracing
+from crosshair.tracers import NoTracing, ResumedTracing
 
 
 def test_keyfn_is_intercepted():
@@ -24,6 +24,32 @@ def test_permutations_accepts_a_symbolic_length():
             r = proxy_for_type(int, "r")
         space.add(r == 2)
         assert list(itertools.permutations([1, 2], r)) == [(1, 2), (2, 1)]
+
+
+def test_none_selects_the_default_function(space):
+    x = proxy_for_type(int, "x")
+    with ResumedTracing():
+        space.add(x == 2)
+        assert list(itertools.accumulate([1, x], None)) == [1, 3]
+        assert list(itertools.accumulate([1, x], None, initial=5)) == [5, 6, 8]
+        assert list(itertools.filterfalse(None, [0, x, 0])) == [0, 0]
+        groups = [(k, list(g)) for k, g in itertools.groupby([2, x, 3], None)]
+        assert groups == [(2, [2, 2]), (3, [3])]
+
+
+@pytest.mark.parametrize(
+    "fn,kwargs",
+    [
+        (itertools.dropwhile, {"predicate": bool, "iterable": [0, 1]}),
+        (itertools.filterfalse, {"predicate": bool, "iterable": [0, 1]}),
+        (itertools.starmap, {"function": pow, "iterable": [(2, 3)]}),
+        (itertools.takewhile, {"predicate": bool, "iterable": [0, 1]}),
+    ],
+)
+def test_positional_only_arguments_reject_keywords(space, fn, kwargs):
+    with ResumedTracing():
+        with pytest.raises(TypeError):
+            fn(**kwargs)
 
 
 @pytest.mark.demo

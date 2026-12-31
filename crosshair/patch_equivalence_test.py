@@ -5,7 +5,7 @@ import os
 import re
 import sys
 import time
-from typing import Callable, Sequence
+from typing import Callable, Dict, Sequence
 
 import pytest  # type: ignore
 
@@ -42,6 +42,7 @@ edge_args = [
     (42, int),  # isinstance
     (re.compile("(ab|a|b)"), r"\n", ""),  # re methods
     (bool, [1, 1, 0]),  # itertools.takewhile and friends
+    (None, [1, 1, 0]),  # itertools.filterfalse
     ([(1, 2), (3, 4)]),  # key-value pairs
     ([(1, 2), ([], 4)]),  # key-value pairs w/ unhashable key
 ]
@@ -87,6 +88,11 @@ if sys.platform == "win32":
         os.waitpid,
     }
 
+# Inputs on which a patch diverges from the native function: test id -> reason.
+# xfail'd non-strict; run `pytest -rX crosshair/patch_equivalence_test.py` to spot
+# fixes (XPASS) and prune this.
+known_failures: Dict[str, str] = {}
+
 
 def _fn_sortkey(kv):
     fn = kv[0]
@@ -116,8 +122,14 @@ def _params():
             argid = re.sub(
                 r"[\W_]+", "_", re.sub(r" at 0x[0-9a-fA-F]+", "", str(args))
             )[:40]
+            test_id = f"{name}-{argid}"
+            marks = []
+            if test_id in known_failures:
+                marks.append(
+                    pytest.mark.xfail(reason=known_failures[test_id], strict=False)
+                )
             params.append(
-                pytest.param(native_fn, patched_fn, args, id=f"{name}-{argid}")
+                pytest.param(native_fn, patched_fn, args, id=test_id, marks=marks)
             )
     return params
 
