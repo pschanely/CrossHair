@@ -22,8 +22,6 @@ from crosshair.libimpl.builtinslib import (
     _ORD_OF_ZERO,
     SymbolicIntable,
     _Missing,
-    combine_all,
-    combine_any,
 )
 from crosshair.libimpl.builtinslib.mappings import _MISSING
 from crosshair.libimpl.builtinslib.sequences import (
@@ -159,7 +157,7 @@ class BytesLike(Buffer, AbcString, CrossHairValue):
         if other_points is None:
             if len(self) != len(other):
                 return False
-            return combine_all(map(ops.eq, self, other))
+            return all([a == b for a, b in zip(self, other)])
         return my_points == other_points
 
     def _ch_operand_points(self, operand):
@@ -304,7 +302,7 @@ class BytesLike(Buffer, AbcString, CrossHairValue):
     def _ch_is_stripped(self, byte, targets):
         if targets is None:
             return is_ascii_space_ord(byte)
-        return combine_any(byte == t for t in targets)
+        return any([byte == t for t in targets])
 
     def lstrip(self, chars=None):
         targets = self._ch_strip_targets(chars)
@@ -587,9 +585,9 @@ def _validated_byte_values(seq):
     values = list(seq)
     if any(not isinstance(x, Integral) for x in values):
         raise TypeError("an integer is required")
-    # Nesting combine_any() over the per-element checks collapses the whole sequence's
+    # Nesting any() over the per-element checks collapses the whole sequence's
     # range test into a single path fork instead of one per element.
-    if combine_any(_out_of_byte_range(x) for x in values):
+    if any([_out_of_byte_range(x) for x in values]):
         raise ValueError("byte must be in range(0, 256)")
     return values
 

@@ -2479,20 +2479,6 @@ def _any(items: Iterable) -> Union[SymbolicBool, bool]:
     return _fold_any(items, may_read_ahead=_is_list_or_tuple(items))
 
 
-def combine_all(items: Iterable) -> bool:
-    """Like all(), but may read past the deciding item to avoid branching."""
-    if not is_tracing():
-        return all(items)
-    return _fold_all(items, may_read_ahead=True)  # type: ignore
-
-
-def combine_any(items: Iterable) -> bool:
-    """Like any(), but may read past the deciding item to avoid branching."""
-    if not is_tracing():
-        return any(items)
-    return _fold_any(items, may_read_ahead=True)  # type: ignore
-
-
 _bin = with_realized_args(bin)
 
 
