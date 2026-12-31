@@ -987,7 +987,12 @@ def _finditer(
     if is_symbolic:
         try:
             yield from _finditer_symbolic(
-                self, string, pos, endpos, chr=chr, ord=ord
+                self,
+                string,  # type: ignore[arg-type]
+                pos,
+                endpos,
+                chr=chr,
+                ord=ord,
             )
             return
         except ReUnhandled as e:
