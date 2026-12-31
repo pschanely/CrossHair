@@ -1,0 +1,5 @@
+* ``functools.partial`` now accepts a keyword named ``func``, and flattens nested
+  partials on Python 3.12 and earlier.
+* Functions decorated with ``functools.lru_cache`` or ``functools.cache`` now
+  raise ``TypeError`` for arguments with an unhashable type.
+  (`see #697 <https://github.com/pschanely/CrossHair/issues/697>`__)

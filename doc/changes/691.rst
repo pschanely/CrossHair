@@ -1,0 +1,9 @@
+* Fixed ``copy.copy()`` of a symbolic ``deque`` or ``defaultdict`` sharing its contents
+  with the original.
+  (`see #691 <https://github.com/pschanely/CrossHair/issues/691>`__)
+* Symbolic ``defaultdict`` values now support ``copy()``, ``fromkeys()``, ``|``,
+  ``|=``, and ``reversed()``.
+* Symbolic ``deque`` values now support ``n * d`` and in-place ``*=``.
+* Resizing a symbolic ``deque`` while iterating over it now raises ``RuntimeError``.
+* Comparing or adding a symbolic ``deque`` to another type now tries the reflected
+  method of the other operand.

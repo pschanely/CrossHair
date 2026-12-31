@@ -1,17 +1,21 @@
+import copy
 import re
 import sys
 from collections import Counter, defaultdict, deque, namedtuple
 from copy import deepcopy
 from inspect import Parameter, Signature
 from typing import Callable, Counter, DefaultDict, Deque, Dict, NamedTuple, Tuple
+from unittest.mock import ANY
 
 import pytest
 
 from crosshair.core import (
+    analyze_function,
     deep_realize,
     get_constructor_signature,
     proxy_for_type,
     realize,
+    run_checkables,
     standalone_statespace,
 )
 from crosshair.libimpl.collectionslib import ListBasedDeque, PureDefaultDict
@@ -337,3 +341,212 @@ def test_deque_ordering(space):
         assert ListBasedDeque([1, 2]) <= deque([1, 2])
         with pytest.raises(TypeError):
             d < [1, 2]
+
+
+def _outcome(operation, *args):
+    try:
+        return operation(*args)
+    except Exception as exc:
+        return (type(exc), str(exc))
+
+
+def test_copy_of_deque_does_not_share_contents():
+    def f(d: Deque[int]) -> int:
+        """post: _ == len(d)"""
+        original_length = len(d)
+        copied = copy.copy(d)
+        copied.extend([1])
+        return original_length
+
+    check_states(f, CONFIRMED)
+
+
+def test_copy_keeps_maxlen(space):
+    d = ListBasedDeque([1, 2], maxlen=2)
+    with ResumedTracing():
+        assert copy.copy(d).maxlen == 2
+
+
+def test_copy_of_defaultdict_does_not_share_contents(space):
+    d = PureDefaultDict(int, proxy_for_type(Dict[int, int], "internal"))
+    with ResumedTracing():
+        space.add(len(d) == 0)
+        copied = copy.copy(d)
+        copied[1] = 5
+        assert len(d) == 0
+        assert copied[2] == 0
+
+
+def _imul(d, count):
+    alias = d
+    d *= count
+    return (d, alias)
+
+
+@pytest.mark.parametrize(
+    "operation",
+    [
+        lambda d: 2 * d,
+        lambda d: d * 0,
+        lambda d: _imul(d, 2),
+        lambda d: _imul(d, -1),
+        lambda d: _imul(d, True),
+        lambda d: d * 1.5,
+        lambda d: 1.5 * d,
+        lambda d: _imul(d, 1.5),
+        lambda d: d + [1],
+        lambda d: d + None,
+        lambda d: d == [1, 2],
+        lambda d: d != [1, 2],
+        lambda d: (d == ANY, ANY == d, d != ANY),
+    ],
+)
+def test_deque_operators_match_cpython(space, operation):
+    expected = _outcome(operation, deque([1, 2]))
+    symbolic = ListBasedDeque([1, 2])
+    with ResumedTracing():
+        actual = _outcome(operation, symbolic)
+    assert deep_realize(actual) == expected
+
+
+def test_deque_add_defers_to_right_operand(space):
+    class Addable:
+        def __radd__(self, other):
+            return "reflected"
+
+    with ResumedTracing():
+        assert ListBasedDeque([1]) + Addable() == "reflected"
+
+
+@pytest.mark.parametrize("operand_type", [float, str])
+@pytest.mark.parametrize("operation", [lambda d, x: d + x, lambda d, x: d * x])
+def test_deque_operator_errors_are_reported(operand_type, operation):
+    def f(d: Deque[int], x: operand_type) -> None:  # type: ignore[valid-type]
+        """post: True"""
+        operation(d, x)
+
+    check_states(f, MessageType.EXEC_ERR)
+
+
+_MUTATIONS = {
+    "nothing": lambda d: None,
+    "append": lambda d: d.append(9),
+    "appendleft": lambda d: d.appendleft(9),
+    "clear": lambda d: d.clear(),
+    "extend": lambda d: d.extend([9]),
+    "extend-empty": lambda d: d.extend([]),
+    "extendleft": lambda d: d.extendleft([9]),
+    "extendleft-empty": lambda d: d.extendleft([]),
+    "iadd": lambda d: d.__iadd__([9]),
+    "imul-0": lambda d: d.__imul__(0),
+    "imul-1": lambda d: d.__imul__(1),
+    "imul-2": lambda d: d.__imul__(2),
+    "insert": lambda d: d.insert(1, 9),
+    "delitem": lambda d: d.__delitem__(0),
+    "pop": lambda d: d.pop(),
+    "popleft": lambda d: d.popleft(),
+    "remove": lambda d: d.remove(1),
+    "remove-missing": lambda d: d.remove(42),
+    "reverse": lambda d: d.reverse(),
+    "rotate": lambda d: d.rotate(1),
+    "rotate-0": lambda d: d.rotate(0),
+    "setitem": lambda d: d.__setitem__(1, 9),
+}
+
+
+@pytest.mark.parametrize("make_iterator", [iter, reversed], ids=["iter", "reversed"])
+@pytest.mark.parametrize(
+    "contents, num_consumed",
+    [([], 0), ([1, 2, 3], 0), ([1, 2, 3], 1), ([1, 2, 3], 3)],
+    ids=["empty", "unstarted", "started", "exhausted"],
+)
+@pytest.mark.parametrize("mutate", _MUTATIONS.values(), ids=_MUTATIONS)
+def test_deque_mutation_during_iteration(
+    space, mutate, contents, num_consumed, make_iterator
+):
+    def consume_and_mutate(d):
+        iterator = make_iterator(d)
+        consumed = [next(iterator, None) for _ in range(num_consumed)]
+        _outcome(mutate, d)
+        return (consumed, _outcome(list, iterator))
+
+    expected = consume_and_mutate(deque(contents))
+    symbolic = ListBasedDeque(contents[:])
+    with ResumedTracing():
+        actual = consume_and_mutate(symbolic)
+    assert actual == expected
+
+
+def test_deque_append_during_iteration_terminates():
+    def f(d: Deque[int]) -> None:
+        """
+        pre: len(d) > 0
+        post: True
+        """
+        for item in d:
+            d.append(item)
+
+    messages = run_checkables(analyze_function(f))
+    assert [m.state for m in messages] == [MessageType.EXEC_ERR]
+    assert "deque mutated during iteration" in messages[0].message
+
+
+def _ior(d, other):
+    alias = d
+    d |= other
+    return (d, alias)
+
+
+@pytest.mark.parametrize(
+    "operation",
+    [
+        lambda d: d.copy(),
+        lambda d: d | {1: 9, 3: 4},
+        lambda d: {1: 9, 3: 4} | d,
+        lambda d: defaultdict(list, {3: 4}) | d,  # type: ignore[arg-type]
+        lambda d: _ior(d, {1: 9, 3: 4}),
+        lambda d: _ior(d, [(1, 9)]),
+        lambda d: _ior(d, None),
+        lambda d: list(reversed(d)),
+        lambda d: d.fromkeys([3, 4], 5),
+        lambda d: d.fromkeys([3, 4]),
+    ],
+)
+def test_defaultdict_operations_match_cpython(space, operation):
+    contents = {1: 2, 5: 6}
+    expected = _outcome(operation, defaultdict(int, contents))
+    symbolic = PureDefaultDict(int, contents.copy())
+    with ResumedTracing():
+        actual = _outcome(operation, symbolic)
+    actual = deep_realize(actual)
+    assert actual == expected
+    # Compares default factories, too:
+    assert repr(actual) == repr(expected)
+
+
+@pytest.mark.parametrize("operation", [lambda d: d | [], lambda d: [] | d])
+def test_defaultdict_or_rejects_non_mappings(space, operation):
+    with ResumedTracing():
+        with pytest.raises(TypeError):
+            operation(PureDefaultDict(int, {}))
+
+
+def test_deque_plus_non_deque_matches_cpython(space):
+    class AddsDeques:
+        def __radd__(self, other):
+            return "reflected"
+
+    d = ListBasedDeque([1])
+    with ResumedTracing():
+        assert d + AddsDeques() == "reflected"
+        with pytest.raises(
+            TypeError, match='can only concatenate deque \\(not "int"\\)'
+        ):
+            d + 1
+
+
+def test_rotating_a_single_item_deque_while_iterating(space):
+    d = ListBasedDeque([1])
+    with ResumedTracing():
+        for _ in d:
+            d.rotate(1)

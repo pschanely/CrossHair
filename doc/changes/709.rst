@@ -1,0 +1,4 @@
+* ``os.path.splitroot()`` accepts its keyword argument again on Python 3.13 and
+  3.14, and returns an exact ``str`` or ``bytes`` when given an instance of a
+  subclass, as CPython does.
+  (`see #709 <https://github.com/pschanely/CrossHair/issues/709>`__)

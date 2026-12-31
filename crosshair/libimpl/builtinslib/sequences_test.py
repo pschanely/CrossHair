@@ -319,6 +319,17 @@ def test_symbolic_bounded_int_tuple_empty_prefix_keeps_length_symbolic(space) ->
         assert space.is_possible(len(t) == 5)
 
 
+def test_symbolic_bounded_int_tuple_index_error_after_longer_comparison(space):
+    t = SymbolicBoundedIntTuple([(0, 100)], "t")
+    with ResumedTracing():
+        space.add(len(t) == 2)
+        t[1]
+        t == (1, 2, 3, 4)
+        t[0]
+        with pytest.raises(IndexError):
+            t[2]
+
+
 @pytest.mark.demo
 def test_tuple___len___method():
     def f(a: Tuple[int, ...]):
@@ -1177,6 +1188,31 @@ def test_list_copy(space):
         assert lst.copy() is not lst
         assert copy.deepcopy(lst) is not lst
         assert copy.copy(lst) is not lst
+
+
+@pytest.mark.parametrize("typ", [List[int], array])
+@pytest.mark.parametrize(
+    "multiply",
+    [lambda seq: seq * 1, lambda seq: 1 * seq, lambda seq: seq * True],
+    ids=["mul", "rmul", "mul_true"],
+)
+def test_mutable_sequence_times_one_is_a_copy(space, multiply, typ):
+    seq = proxy_for_type(typ, "seq")
+    with ResumedTracing():
+        space.add(len(seq) == 1)
+        product = multiply(seq)
+        product.append(1)
+        assert len(seq) == 1
+        seq.pop()
+        assert len(product) == 2
+
+
+def test_tuple_times_one_is_the_original(space):
+    tup = proxy_for_type(Tuple[int, ...], "tup")
+    with ResumedTracing():
+        assert tup * 1 is tup
+        assert 1 * tup is tup
+        assert tup * True is tup
 
 
 def test_list_copy_compare_without_forking(space):
