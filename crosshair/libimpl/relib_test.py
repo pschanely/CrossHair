@@ -549,6 +549,70 @@ def test_match_span_with_offsets(pattern, text, pos, endpos, expected_span):
 
 
 @pytest.mark.parametrize(
+    "pattern",
+    [r"\b", r"\B", r" \b", r" \B", r"a\b", r"\ba", r"(\b|\B) ", "(?<!a)", "(?<=a)"],
+)
+@pytest.mark.parametrize("text", ["", " ", "a", "a ", " a", "  "])
+def test_zero_width_assertions_at_string_edges(pattern, text):
+    compiled = re.compile(pattern)
+    for pos in range(len(text) + 1):
+        for endpos in range(pos, len(text) + 1):
+            expected = compiled.match(text, pos, endpos)
+            match = eval_regex(pattern, 0, text, pos, endpos)
+            assert (match and match.span()) == (expected and expected.span())
+
+
+@pytest.mark.parametrize("pattern", [r"\bb", r"\Bb", r"(?<=a)b", r"(?<!a)b"])
+@pytest.mark.parametrize("method", ["match", "fullmatch", "search"])
+def test_symbolic_pos(space, pattern, method):
+    compiled = re.compile(pattern)
+    expected = getattr(compiled, method)("ab", 1)
+    string = proxy_for_type(str, "string")
+    pos = proxy_for_type(int, "pos")
+    with ResumedTracing():
+        space.add(string == "ab")
+        space.add(pos == 1)
+        match = getattr(compiled, method)(string, pos)
+        actual = match and deep_realize(match.span())
+    assert actual == (expected and expected.span())
+
+
+def test_pos_past_the_end_of_symbolic_string(space):
+    string = proxy_for_type(str, "string")
+    with ResumedTracing():
+        space.add(len(string) == 0)
+        assert re.compile(r"\b").match(string, 1) is None
+
+
+@pytest.mark.parametrize("method", ["match", "fullmatch", "search"])
+def test_pos_must_be_an_index(space, method):
+    class One:
+        def __index__(self):
+            return 1
+
+    string = proxy_for_type(str, "string")
+    with ResumedTracing():
+        space.add(string == "ab")
+        regex_method = getattr(re.compile("b"), method)
+        assert deep_realize(regex_method(string, One()).span()) == (1, 2)
+        with pytest.raises(TypeError):
+            regex_method(string, 1.0)
+        with pytest.raises(TypeError):
+            regex_method(string, 0, "2")
+
+
+def test_finditer_with_symbolic_bounds(space):
+    string = proxy_for_type(str, "string")
+    pos, endpos = proxy_for_type(int, "pos"), proxy_for_type(int, "endpos")
+    with ResumedTracing():
+        space.add(string == " a b")
+        space.add(pos == 1)
+        space.add(endpos == 3)
+        spans = [m.span() for m in re.compile(r"\b").finditer(string, pos, endpos)]
+        assert deep_realize(spans) == [(1, 1), (2, 2)]
+
+
+@pytest.mark.parametrize(
     "text,pos,endpos,expected_pos,expected_endpos",
     [
         ("\x00", -1, None, 0, 1),
