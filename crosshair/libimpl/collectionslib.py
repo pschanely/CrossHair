@@ -195,8 +195,7 @@ class ListBasedDeque(collections.abc.MutableSequence, CrossHairValue, Generic[T]
         return ListBasedDeque(self._contents[:], self._maxlen)
 
     def __copy__(self) -> "ListBasedDeque[T]":
-        with ResumedTracing():
-            return self.copy()
+        return self.copy()
 
     def count(self, item: T) -> int:
         c = 0
@@ -340,8 +339,7 @@ class PureDefaultDict(collections.abc.MutableMapping, CrossHairValue):
         return PureDefaultDict(self.default_factory, self._internal.copy())
 
     def __copy__(self) -> "PureDefaultDict":
-        with ResumedTracing():
-            return self.copy()
+        return self.copy()
 
     @staticmethod
     def fromkeys(iterable: Iterable, value: Any = None, /) -> dict:
