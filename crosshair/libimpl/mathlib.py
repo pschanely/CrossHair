@@ -5,30 +5,61 @@ from typing import Any, Callable
 from crosshair import NoTracing, register_patch, smt
 from crosshair.core import deep_realize, with_realized_args
 from crosshair.libimpl.builtinslib import (
+    _MISSING,
     PreciseIeeeSymbolicFloat,
     RealBasedSymbolicFloat,
     SymbolicBool,
     SymbolicFloat,
     SymbolicIntable,
+    invoke_dunder,
+    lookup_dunder,
     smt_xor,
+    typeable_value,
 )
 from crosshair.libimpl.builtinslib.sequences import as_index
 from crosshair.tracers import ResumedTracing
-from crosshair.util import name_of_type
+from crosshair.util import (
+    assert_tracing,
+    fully_qualified_name,
+    name_of_type,
+    python_type,
+)
 
 
+def _non_float_error(obj: object, result: object) -> TypeError:
+    result_type = python_type(result)
+    if sys.version_info >= (3, 15):
+        return TypeError(
+            f"{fully_qualified_name(type(obj))}.__float__() must return a float, "
+            f"not {fully_qualified_name(result_type)}"
+        )
+    return TypeError(
+        f"{name_of_type(type(obj))}.__float__ returned non-float "
+        f"(type {name_of_type(result_type)})"
+    )
+
+
+@assert_tracing(True)
 def _as_float(x: Any) -> float:
     """Convert to float as C functions do: strings and other non-numbers are errors."""
     with NoTracing():
+        x = typeable_value(x)
         if isinstance(x, SymbolicFloat):
             return x  # type: ignore
-        is_symbolic_int = isinstance(x, SymbolicIntable)
-        if not is_symbolic_int:
-            x = deep_realize(x)
-            typ = type(x)
-            if not (hasattr(typ, "__float__") or hasattr(typ, "__index__")):
-                raise TypeError(f"must be real number, not {name_of_type(typ)}")
-    return x.__float__() if is_symbolic_int else float(x)
+        if isinstance(x, float):
+            return float.__float__(x)
+        has_float = lookup_dunder(type(x), "__float__") is not _MISSING
+        if not has_float and lookup_dunder(type(x), "__index__") is _MISSING:
+            raise TypeError(f"must be real number, not {name_of_type(python_type(x))}")
+    if not has_float:
+        return as_index(x).__float__()
+    converted = invoke_dunder(x, "__float__")
+    with NoTracing():
+        if isinstance(converted, SymbolicFloat):
+            return converted  # type: ignore
+        if isinstance(converted, float):
+            return float.__float__(converted)
+        raise _non_float_error(x, converted)
 
 
 def _is_positive(x):
@@ -92,34 +123,43 @@ def _gcd(*integers: Any) -> int:
 
 def _isfinite(x):
     with NoTracing():
-        if isinstance(x, (SymbolicIntable, RealBasedSymbolicFloat)):
+        if isinstance(x, SymbolicIntable):
+            return True
+    x = _as_float(x)
+    with NoTracing():
+        if isinstance(x, RealBasedSymbolicFloat):
             return True
         elif isinstance(x, PreciseIeeeSymbolicFloat):
             return SymbolicBool(
                 smt.not_(smt.or_(smt.fp_is_nan(x.var), smt.fp_is_infinite(x.var)))
             )
-        x = deep_realize(x)
-    return math.isfinite(x)
+        return math.isfinite(x)
 
 
 def _isnan(x):
     with NoTracing():
-        if isinstance(x, (SymbolicIntable, RealBasedSymbolicFloat)):
+        if isinstance(x, SymbolicIntable):
+            return False
+    x = _as_float(x)
+    with NoTracing():
+        if isinstance(x, RealBasedSymbolicFloat):
             return False
         elif isinstance(x, PreciseIeeeSymbolicFloat):
             return SymbolicBool(smt.fp_is_nan(x.var))
-        x = deep_realize(x)
-    return math.isnan(x)
+        return math.isnan(x)
 
 
 def _isinf(x):
     with NoTracing():
-        if isinstance(x, (SymbolicIntable, RealBasedSymbolicFloat)):
+        if isinstance(x, SymbolicIntable):
+            return False
+    x = _as_float(x)
+    with NoTracing():
+        if isinstance(x, RealBasedSymbolicFloat):
             return False
         elif isinstance(x, PreciseIeeeSymbolicFloat):
             return SymbolicBool(smt.fp_is_infinite(x.var))
-        x = deep_realize(x)
-    return math.isinf(x)
+        return math.isinf(x)
 
 
 _FUNCTIONS_WITH_REALIZATION = [
