@@ -2,6 +2,7 @@ import copy
 import random
 import re
 import sys
+from sys import maxunicode
 from typing import Optional
 
 import pytest
@@ -12,7 +13,7 @@ from crosshair.core_and_libs import NoTracing, standalone_statespace
 from crosshair.libimpl.builtinslib.byteslike import SymbolicBytes
 from crosshair.libimpl.builtinslib.strings import LazyIntSymbolicStr
 from crosshair.libimpl.builtinslib.text import split_parts_lazy
-from crosshair.libimpl.relib import _match_pattern
+from crosshair.libimpl.relib import _match_pattern, parse, single_char_mask
 from crosshair.options import AnalysisOptionSet
 from crosshair.statespace import CANNOT_CONFIRM, CONFIRMED, POST_FAIL, MessageType
 from crosshair.test_util import check_states, summarize_match
@@ -804,6 +805,51 @@ def test_ignorecase_nonmatches(space, patt_char, match_char):
     symbolic_match_char = LazyIntSymbolicStr(list(map(ord, match_char)))
     with ResumedTracing():
         assert not pattern.fullmatch(symbolic_match_char)
+
+
+@pytest.mark.parametrize(
+    "pattern,flags,char",
+    [
+        ("é", re.I | re.A, "é"),
+        ("é", re.I | re.A, "É"),
+        ("[^é]", re.I | re.A, "é"),
+        ("k", re.I | re.A, "\u212a"),
+        ("あ", re.I, "あ"),
+        ("[^あ]", re.I, "あ"),
+        ("[Z-a]", re.I, "_"),
+        ("[Z-a]", re.I, "z"),
+        ("[Z-a]", re.I, "b"),
+        ("[a-z]", re.I, "\u212a"),
+        ("[a-z]", re.I | re.A, "\u212a"),
+        ("[a-ß]", re.I, "ẞ"),
+        (rb"\w", 0, b"\xe9"),
+        (rb"\W", 0, b"\xe9"),
+        (rb"\s", 0, b"\x85"),
+        (rb"\s", 0, b"\x1c"),
+        (b"\xe9", re.I, b"\xe9"),
+        (b"\xe9", re.I, b"\xc9"),
+        (b"[\xe0-\xef]", re.I, b"\xc9"),
+    ],
+)
+def test_char_class_agrees_with_re(space, pattern, flags, char):
+    compiled = re.compile(pattern, flags)
+    if isinstance(char, str):
+        symbolic_char = LazyIntSymbolicStr(list(map(ord, char)))
+    else:
+        symbolic_char = SymbolicBytes(char)
+    with ResumedTracing():
+        matched = compiled.match(symbolic_char) is not None
+    assert matched == (compiled.match(char) is not None)
+
+
+@pytest.mark.parametrize("flags", [re.I, re.I | re.A])
+@pytest.mark.parametrize("pattern", ["k", "[^a-z]", "[W-c]", "[À-ſ]", "[あ-ん]"])
+def test_ignorecase_mask_agrees_with_re_on_all_chars(pattern, flags):
+    compiled = re.compile(pattern, flags)
+    (parsed,) = parse(pattern, flags)
+    mask = single_char_mask(parsed, compiled.flags)
+    expected = [i for i in range(maxunicode + 1) if compiled.match(chr(i))]
+    assert list(mask.codepoints()) == expected
 
 
 def test_bytes_based_pattern(space):

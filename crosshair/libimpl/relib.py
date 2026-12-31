@@ -2,7 +2,7 @@ import operator
 import re
 import sys
 from array import array
-from unicodedata import category
+from functools import lru_cache
 
 if sys.version_info < (3, 11):
     import sre_parse as re_parser
@@ -13,7 +13,6 @@ from sys import maxunicode
 from typing import (
     Any,
     Callable,
-    Dict,
     Iterable,
     List,
     Mapping,
@@ -110,41 +109,22 @@ _UNICODE_WHITESPACE_CHAR = _ASCII_WHITESPACE_CHAR.union(
     )
 )
 
-_CASEABLE_CHARS = None
+
+@lru_cache(maxsize=None)
+def _all_chars() -> str:
+    return "".join(map(chr, range(maxunicode + 1)))
 
 
-def caseable_chars():
-    global _CASEABLE_CHARS
-    if _CASEABLE_CHARS is None:
-        codepoints = []
-        for i in range(sys.maxunicode + 1):
-            ch = chr(i)
-            # Exclude the (large) "Other Letter" group that doesn't caseswap:
-            if category(ch) in ("Lo"):
-                assert ch.casefold() == ch
-            else:
-                codepoints.append(ch)
-
-        _CASEABLE_CHARS = "".join(codepoints)
-    return _CASEABLE_CHARS
+@lru_cache(maxsize=None)
+def ignorecase_mask(lo: int, hi: int, isascii: bool) -> CharMask:
+    """Return the codepoints that match the range `lo` to `hi`, ignoring case."""
+    char_range = f"[{re.escape(chr(lo))}-{re.escape(chr(hi))}]+"
+    flags = re.IGNORECASE | (re.ASCII if isascii else re.UNICODE)
+    matches = re.compile(char_range, flags).finditer(_all_chars())
+    return CharMask.from_boundaries([b for m in matches for b in m.span()])
 
 
-_UNICODE_IGNORECASE_MASKS: Dict[int, CharMask] = {}  # codepoint -> CharMask
-
-
-def unicode_ignorecase_mask(cp: int) -> CharMask:
-    mask = _UNICODE_IGNORECASE_MASKS.get(cp)
-    if mask is None:
-        chars = caseable_chars()
-        matches = re.compile(re.escape(chr(cp)), re.IGNORECASE).findall(chars)
-        mask = CharMask([ord(c) for c in matches])
-        _UNICODE_IGNORECASE_MASKS[cp] = mask
-    return mask
-
-
-def single_char_mask(
-    parsed: Tuple[object, Any], flags: int, ord=ord, chr=chr
-) -> Optional[CharMask]:
+def single_char_mask(parsed: Tuple[object, Any], flags: int) -> Optional[CharMask]:
     """
     Compute a CharMask from a parsed regex.
 
@@ -154,12 +134,11 @@ def single_char_mask(
     ReUnhandled if such an expression cannot be determined.
     """
     op, arg = parsed
-    isascii = re.ASCII & flags
+    # Bytes patterns never set re.UNICODE.
+    isascii = not (re.UNICODE & flags)
     if op in (LITERAL, NOT_LITERAL):
         if re.IGNORECASE & flags:
-            ret = unicode_ignorecase_mask(arg)
-            if isascii:
-                ret = ret.intersect(_ASCII_CHAR)
+            ret = ignorecase_mask(arg, arg, isascii)
         else:
             ret = CharMask([arg])
         if op is NOT_LITERAL:
@@ -167,15 +146,7 @@ def single_char_mask(
     elif op is RANGE:
         lo, hi = arg
         if re.IGNORECASE & flags:
-            ret = CharMask(
-                [
-                    # TODO: among other issues, this doesn't handle multi-codepoint caseswaps:
-                    (ord(chr(lo).lower()), ord(chr(hi).lower()) + 1),
-                    (ord(chr(lo).upper()), ord(chr(hi).upper()) + 1),
-                ]
-            )
-            if isascii:
-                ret = ret.intersect(_ASCII_CHAR)
+            ret = ignorecase_mask(lo, hi, isascii)
         else:
             ret = CharMask([(lo, hi + 1)])
     elif op is IN:
@@ -184,7 +155,7 @@ def single_char_mask(
         if negate:
             arg = arg[1:]
         for term in arg:
-            submask = single_char_mask(term, flags, ord=ord, chr=chr)
+            submask = single_char_mask(term, flags)
             if submask is None:
                 raise ReUnhandled("IN contains non-single-char expression")
             ret = ret.union(submask)
@@ -599,7 +570,7 @@ def _internal_match_patterns(
         smt_char = SymbolicInt._coerce_to_smt_sort(char)
         return get_char_set("word").smt_matches(smt_char)
 
-    mask = single_char_mask(pattern, flags, ord=ord, chr=chr)
+    mask = single_char_mask(pattern, flags)
     if mask is not None:
         with ResumedTracing():
             if any([offset < 0, offset >= len(string)]):
