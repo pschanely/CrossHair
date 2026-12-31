@@ -779,12 +779,34 @@ class _EmulatedTypeClass:
         object.__dict__["__class__"].__set__(obj, value)
 
 
+class _EmulatedTypeAnnotations(dict):
+    """
+    An empty dict that also acts as a non-data descriptor on
+    ``EmulatesTypeAttributes`` subclasses.
+
+    Prevents instances from inheriting ``__annotations__`` lazily materialized
+    on stdlib ABC base classes (e.g., ``numbers.Integral`` or
+    ``collections.abc.*``), while remaining a plain ``dict`` when inspected on
+    the class itself (e.g., by ``typing.get_type_hints(cls)``).
+    """
+
+    def __get__(self, obj: object, objtype: Optional[type] = None) -> Any:
+        if obj is None:
+            return self
+        with NoTracing():
+            pytype = python_type(obj)
+        raise AttributeError(
+            f"'{pytype.__name__}' object has no attribute '__annotations__'"
+        )
+
+
 class EmulatesTypeAttributes:
     """
     Base class that makes instances report their emulated type's attributes.
 
-    Covers ``__doc__``, ``__class__``, and (while tracing) ``dir()``.
-    Subclasses can define ``__doc__`` as a descriptor to override this.
+    Covers ``__doc__``, ``__class__``, ``__annotations__``, and (while tracing)
+    ``dir()``. Subclasses can define ``__doc__`` or ``__annotations__`` as a
+    descriptor to override this.
     """
 
     __class__ = _EmulatedTypeClass()  # type: ignore
@@ -794,6 +816,9 @@ class EmulatesTypeAttributes:
         class_doc = cls.__dict__.get("__doc__")
         if class_doc is None or isinstance(class_doc, str):
             cls.__doc__ = _EmulatedTypeDoc(class_doc)  # type: ignore
+        class_annotations = cls.__dict__.get("__annotations__")
+        if class_annotations is None or type(class_annotations) is dict:
+            cls.__annotations__ = _EmulatedTypeAnnotations(class_annotations or ())  # type: ignore
 
     def __dir__(self) -> Iterable[str]:
         if not is_tracing():

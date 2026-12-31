@@ -184,6 +184,25 @@ def test_object_get_type_hints(space: StateSpace) -> None:
         get_type_hints(typ)
 
 
+def test_get_type_hints_ignores_base_abc_annotations(space: StateSpace) -> None:
+    import collections.abc
+    import numbers
+
+    # Accessing __annotations__ on a stdlib ABC lazily materializes an empty
+    # dict on the class in Python < 3.14, which must not leak onto symbolic
+    # instances via MRO lookup.
+    _ = numbers.Integral.__annotations__
+    _ = collections.abc.MutableMapping.__annotations__
+    _ = collections.abc.MutableSequence.__annotations__
+
+    for typ in (int, dict, list, str):
+        val = proxy_for_type(typ, f"val_{typ.__name__}")
+        with ResumedTracing():
+            with pytest.raises(TypeError):
+                get_type_hints(val)
+    assert get_type_hints(type(proxy_for_type(int, "cls_check"))) == {}
+
+
 def test_object_with_comparison():
     def f(obj):
         """post: _"""
