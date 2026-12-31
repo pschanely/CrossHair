@@ -527,6 +527,37 @@ def _divide_and_round(a, b):
     return q
 
 
+def _split_float(value):
+    """Split a float into an integer and a fraction, each with the sign of the float."""
+    whole = _math.trunc(value)
+    fraction = value % 1 if value >= 0 else -(-value % 1)
+    return whole, fraction
+
+
+def _total_microseconds(components):
+    """
+    Sum ``(value, microseconds_per_unit)`` pairs to the nearest whole microsecond.
+
+    When the sum is exactly half-way between two integers, the even integer is
+    returned.
+    """
+    total = 0
+    leftover = 0.0
+    for value, microseconds_per_unit in components:
+        if isinstance(value, float):
+            whole, fraction = _split_float(value)
+            total += whole * microseconds_per_unit
+            whole, fraction = _split_float(fraction * microseconds_per_unit)
+            total += whole
+            leftover += fraction
+        else:
+            total += value * microseconds_per_unit
+    rounded = round(leftover)
+    if abs(rounded - leftover) == 0.5 and total % 2 == 1:
+        rounded = round(leftover + 1) - 1
+    return total + rounded
+
+
 def _timedelta_to_microseconds(td):
     return (td.days * (24 * 3600) + td.seconds) * 1000000 + td.microseconds
 
@@ -575,35 +606,39 @@ class timedelta:
         # XXX Check that all inputs are ints or floats.
 
         # Normalize everything to days, seconds, microseconds.
-        days += weeks * 7
-        seconds += minutes * 60 + hours * 3600
-        microseconds += milliseconds * 1000
+        d = days + weeks * 7
+        s = seconds + minutes * 60 + hours * 3600
+        us = microseconds + milliseconds * 1000
 
-        # roll fractional values down to lower tiers
-        if isinstance(days, float):
-            days, fractional_days = divmod(days, 1)
-            seconds += fractional_days * (24 * 3600)
-        if isinstance(seconds, float):
-            seconds, fractional_seconds = divmod(seconds, 1)
-            microseconds += fractional_seconds * (1_000_000)
-        if isinstance(microseconds, float):
-            microseconds = round(microseconds)
+        if isinstance(d, float) or isinstance(s, float) or isinstance(us, float):
+            d = s = 0
+            us = _total_microseconds(
+                (
+                    (microseconds, 1),
+                    (milliseconds, 1000),
+                    (seconds, 1_000_000),
+                    (minutes, 60 * 1_000_000),
+                    (hours, 3600 * 1_000_000),
+                    (days, 24 * 3600 * 1_000_000),
+                    (weeks, 7 * 24 * 3600 * 1_000_000),
+                )
+            )
 
         # now everything is an integer; roll overflow back up into higher tiers:
-        if not (0 <= microseconds < 1_000_000):
-            addl_seconds, microseconds = divmod(microseconds, 1_000_000)
-            seconds += addl_seconds
-        if not (0 <= seconds < 24 * 3600):
-            addl_days, seconds = divmod(seconds, 24 * 3600)
-            days += addl_days
+        if not (0 <= us < 1_000_000):
+            addl_seconds, us = divmod(us, 1_000_000)
+            s += addl_seconds
+        if not (0 <= s < 24 * 3600):
+            addl_days, s = divmod(s, 24 * 3600)
+            d += addl_days
 
-        if abs(days) > 999999999:
-            raise OverflowError
+        if abs(d) > 999999999:
+            raise OverflowError(f"days={d}; must have magnitude <= 999999999")
 
         self = object.__new__(cls)
-        self._days = days
-        self._seconds = seconds
-        self._microseconds = microseconds
+        self._days = d
+        self._seconds = s
+        self._microseconds = us
         self._hashcode = -1
         return self
 
@@ -683,15 +718,15 @@ class timedelta:
                 self._seconds - other.seconds,
                 self._microseconds - other.microseconds,
             )
-        elif isinstance(other, any_date):
-            return date.fromdate(other).__add__(self)
-        elif isinstance(other, any_datetime):
-            return datetime.fromdatetime(other).__add__(self)
         return NotImplemented
 
     def __rsub__(self, other):
         if isinstance(other, any_timedelta):
             return -self + other
+        elif isinstance(other, any_datetime):
+            return datetime.fromdatetime(other) - self
+        elif isinstance(other, any_date):
+            return date.fromdate(other) - self
         return NotImplemented
 
     def __neg__(self):

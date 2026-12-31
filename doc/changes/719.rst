@@ -1,0 +1,9 @@
+* ``time.perf_counter()``, ``time.thread_time()`` and their ``_ns`` versions no
+  longer read the real clock, which could confirm conditions that do not always
+  hold or stop the analysis as nondeterministic. They now return symbolic values
+  that never go backwards, like ``time.monotonic()`` and ``time.process_time()``.
+  (`see #719 <https://github.com/pschanely/CrossHair/issues/719>`__)
+* ``time.sleep()`` now raises an exception for negative, NaN, infinite and
+  non-numeric durations, as CPython does.
+* ``time.time()`` and ``time.time_ns()`` no longer return unrealistically large
+  values.
