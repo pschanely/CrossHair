@@ -1,0 +1,6 @@
+* ``codecs.encode()``, ``codecs.decode()`` and ``codecs.lookup()`` reject invalid
+  ``encoding`` and ``errors`` arguments with the same exceptions as CPython.
+  (`see #694 <https://github.com/pschanely/CrossHair/issues/694>`__)
+* Repeated lookups of the same codec return the same reader, writer, encoder and
+  decoder classes.
+  (`see #694 <https://github.com/pschanely/CrossHair/issues/694>`__)
