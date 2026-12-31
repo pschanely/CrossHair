@@ -3605,13 +3605,15 @@ class Decimal(CrossHairValue):
         return (self.__class__, (str(self),))
 
     def __copy__(self):
-        if type(self) is Decimal:
-            return self  # I'm immutable; therefore I am my own clone
+        with NoTracing():
+            if type(self) is Decimal:
+                return self  # I'm immutable; therefore I am my own clone
         return self.__class__(str(self))
 
     def __deepcopy__(self, memo):
-        if type(self) is Decimal:
-            return self  # My components are also immutable
+        with NoTracing():
+            if type(self) is Decimal:
+                return self  # My components are also immutable
         return self.__class__(str(self))
 
     # PEP 3101 support.  the _localeconv keyword argument should be

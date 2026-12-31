@@ -1,9 +1,10 @@
 import re
 from io import SEEK_CUR, SEEK_END, SEEK_SET, StringIO, TextIOBase
-from typing import Optional, Tuple, Union
+from typing import Dict, Optional, Tuple, Union
 
 from crosshair import ResumedTracing, SymbolicFactory, register_type
-from crosshair.core import realize, register_patch
+from crosshair.core import deep_realize, realize, register_patch
+from crosshair.libimpl.builtinslib.sequences import as_index
 from crosshair.tracers import NoTracing
 from crosshair.util import CrossHairValue, IgnoreAttempt, assert_tracing
 
@@ -53,16 +54,40 @@ class BackedStringIO(TextIOBase, CrossHairValue):
         contents = realize(self._contents)
         newline_mode = realize(self._newline_mode)
         pos = realize(self._pos)
+        discovered = deep_realize(self._discovered_newlines)
         with NoTracing():
-            # Avoid constructor newline translation; set exact underlying state instead.
-            sio = StringIO("", newline_mode)
-            sio.__setstate__((contents, newline_mode, pos, None))
+            if discovered:
+                # `newlines` can only be set by writing each kind of newline.
+                if newline_mode is None:
+                    contents = contents.replace("\n", min(discovered))
+                sio = StringIO(contents, newline_mode)
+                size = sio.seek(0, SEEK_END)
+                for newline in discovered:
+                    sio.write(newline)
+                sio.truncate(size)
+                sio.seek(pos)
+            else:
+                # Avoid newline translation; set exact underlying state instead.
+                sio = StringIO("", newline_mode)
+                sio.__setstate__((contents, newline_mode, pos, None))
         if self.closed:
             sio.close()
         return sio
 
+    def __ch_deep_realize__(self, memo: Dict) -> StringIO:
+        # Copying a real StringIO would lose its `newlines`.
+        return self.__ch_realize__()
+
+    @property
+    def line_buffering(self) -> bool:
+        if self.closed:
+            raise ValueError
+        return False
+
     @property
     def newlines(self) -> Union[None, str, Tuple[str, ...]]:  # type: ignore
+        if self.closed:
+            raise ValueError
         discovered = self._discovered_newlines
         # Fiddly! Trying to preserve the static tuple ordering that CPython has:
         ret = tuple(nl for nl in ("\r", "\n", "\r\n") if nl in discovered)
@@ -93,6 +118,8 @@ class BackedStringIO(TextIOBase, CrossHairValue):
         return
 
     def getvalue(self) -> str:
+        if self.closed:
+            raise ValueError
         return self._contents
 
     def _end_of_read(self, size: Optional[int]) -> int:
@@ -102,16 +129,16 @@ class BackedStringIO(TextIOBase, CrossHairValue):
         A `size` that is None or negative means that there is no limit. The result
         may be past the end of the contents, or before the current position.
         """
-        if size is not None and not hasattr(size, "__index__"):
-            raise TypeError
-        if size is None or size < 0:
+        if size is None:
             return len(self._contents)
-        return self._pos + size
+        size = as_index(size)
+        return len(self._contents) if size < 0 else self._pos + size
 
     def read(self, amount: Optional[int] = None) -> str:
+        end = self._end_of_read(amount)
         if self.closed:
             raise ValueError
-        ret = self._contents[self._pos : self._end_of_read(amount)]
+        ret = self._contents[self._pos : end]
         self._pos += len(ret)
         return ret
 
@@ -121,10 +148,10 @@ class BackedStringIO(TextIOBase, CrossHairValue):
         return True
 
     def readline(self, limit: Optional[int] = None) -> str:  # type: ignore
+        end = self._end_of_read(limit)
         if self.closed:
             raise ValueError
         contents, pos = self._contents, self._pos
-        end = self._end_of_read(limit)
         if self._newline_mode == "":
             # All other modes would have normalized the contents to \n already.
             match = _UNIVERSAL_NEWLINE_RE.search(contents, pos, end)
@@ -140,6 +167,8 @@ class BackedStringIO(TextIOBase, CrossHairValue):
         return ret
 
     def write(self, string: str) -> int:
+        if not isinstance(string, str):
+            raise TypeError
         if self.closed:
             raise ValueError
         contents, pos = self._contents, self._pos
@@ -160,6 +189,7 @@ class BackedStringIO(TextIOBase, CrossHairValue):
         return len(string)
 
     def seek(self, amount: int, whence: int = SEEK_SET) -> int:
+        amount, whence = as_index(amount), as_index(whence)
         if self.closed:
             raise ValueError
         if whence == SEEK_CUR:
@@ -190,10 +220,9 @@ class BackedStringIO(TextIOBase, CrossHairValue):
         return self._pos
 
     def truncate(self, size: Optional[int] = None) -> int:
-        if self.closed:
+        size = self._pos if size is None else as_index(size)
+        if self.closed or size < 0:
             raise ValueError
-        if size is None:
-            size = self._pos
         self._contents = self._contents[:size]
         return size
 

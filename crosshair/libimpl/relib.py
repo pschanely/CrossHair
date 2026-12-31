@@ -34,6 +34,7 @@ from crosshair.core import (
 )
 from crosshair.libimpl.builtinslib import SymbolicInt
 from crosshair.libimpl.builtinslib.byteslike import BytesLike
+from crosshair.libimpl.builtinslib.sequences import as_index
 from crosshair.libimpl.builtinslib.strings import AnySymbolicStr
 from crosshair.libimpl.builtinslib.text import split_parts_lazy
 from crosshair.statespace import IgnoreAttempt, context_statespace
@@ -592,6 +593,12 @@ def _internal_match_patterns(
         else:
             return None
 
+    def is_word_char(index):
+        with ResumedTracing():
+            char = ord(string[index])
+        smt_char = SymbolicInt._coerce_to_smt_sort(char)
+        return get_char_set("word").smt_matches(smt_char)
+
     mask = single_char_mask(pattern, flags, ord=ord, chr=chr)
     if mask is not None:
         with ResumedTracing():
@@ -754,18 +761,13 @@ def _internal_match_patterns(
                 at_end = smt.and_(smt.eq(smt_remaining_len, smt.int_val(1)), at_end)
             return fork_on(at_end, 0)
         elif arg in (AT_BOUNDARY, AT_NON_BOUNDARY):
-            if ends_string or offset == 0:
-                if arg == AT_BOUNDARY:
+            begins_string = offset == 0
+            if begins_string and ends_string:
+                if arg == AT_NON_BOUNDARY and sys.version_info >= (3, 14):
                     return continue_matching(_MatchPart([(offset, offset)]))
-                else:
-                    assert arg == AT_NON_BOUNDARY
-                    return None
-            with ResumedTracing():
-                left = ord(string[offset - 1])
-                right = ord(string[offset])
-            wordmask = get_char_set("word")
-            left_expr = wordmask.smt_matches(SymbolicInt._coerce_to_smt_sort(left))
-            right_expr = wordmask.smt_matches(SymbolicInt._coerce_to_smt_sort(right))
+                return None
+            left_expr = smt.false if begins_string else is_word_char(offset - 1)
+            right_expr = smt.false if ends_string else is_word_char(offset)
             at_boundary_expr = smt.xor(left_expr, right_expr)
             if arg == AT_NON_BOUNDARY:
                 at_boundary_expr = smt.not_(at_boundary_expr)
@@ -784,10 +786,11 @@ def _internal_match_patterns(
                 raise re.error("")
             rewound = offset - minwidth
             if rewound < 0:
-                return None
-            matched = _internal_match_patterns(
-                subpattern, flags, string, rewound, captures, True, ord=ord, chr=chr
-            )
+                matched = None
+            else:
+                matched = _internal_match_patterns(
+                    subpattern, flags, string, rewound, captures, True, ord=ord, chr=chr
+                )
         if bool(matched) != bool(positive_look):
             return None
         if matched is None:
@@ -863,6 +866,7 @@ def _match_pattern(
     with ResumedTracing():
         has_endpos = endpos is not None
         pos, endpos = _clamp_bounds(pos, endpos, len(orig_str))
+        pos = realize(pos)
         trimmed_str = orig_str[:endpos] if has_endpos else orig_str
         if start is None:
             start = pos
@@ -892,6 +896,15 @@ def _match_pattern(
         compiled_regex,
         orig_str,
         matchpart._last_closed,
+    )
+
+
+@assert_tracing(True)
+def _realize_bounds(pos: object, endpos: object) -> Tuple[int, Optional[int]]:
+    """Convert `pos` and `endpos` to concrete integers, keeping an `endpos` of None."""
+    return (
+        realize(as_index(pos)),
+        None if endpos is None else realize(as_index(endpos)),
     )
 
 
@@ -974,23 +987,26 @@ def _finditer(
     endpos: Optional[int] = None,
 ) -> Iterable[Union[re.Match, _Match]]:
     chr, ord = _check_str_or_bytes(self, string)
-    if not isinstance(pos, int):
-        raise TypeError
-    if not (endpos is None or isinstance(endpos, int)):
-        raise TypeError
-    pos, endpos = realize(pos), realize(endpos)
+    pos, endpos = _realize_bounds(pos, endpos)
     strlen = len(string)
     with NoTracing():
-        if isinstance(string, (AnySymbolicStr, BytesLike)):
+        is_symbolic = isinstance(string, (AnySymbolicStr, BytesLike))
+        if is_symbolic:
             pos, endpos = _clamp_bounds(pos, endpos, realize(strlen))
-            with ResumedTracing():
-                try:
-                    yield from _finditer_symbolic(
-                        self, string, pos, endpos, chr=chr, ord=ord
-                    )
-                    return
-                except ReUnhandled as e:
-                    debug("Unsupported symbolic regex", self.pattern, e)
+    if is_symbolic:
+        try:
+            yield from _finditer_symbolic(
+                self,
+                string,  # type: ignore[arg-type]
+                pos,
+                endpos,
+                chr=chr,
+                ord=ord,
+            )
+            return
+        except ReUnhandled as e:
+            with NoTracing():
+                debug("Unsupported symbolic regex", self.pattern, e)
     if endpos is None:
         yield from re.Pattern.finditer(self, realize(string), pos)
     else:
@@ -1000,6 +1016,7 @@ def _finditer(
 def _fullmatch(
     self: re.Pattern, string: Union[str, AnySymbolicStr, bytes], pos=0, endpos=None
 ):
+    pos, endpos = _realize_bounds(pos, endpos)
     with NoTracing():
         if isinstance(string, (AnySymbolicStr, BytesLike)):
             with ResumedTracing():
@@ -1021,6 +1038,7 @@ def _fullmatch(
 def _match(
     self, string: Union[str, AnySymbolicStr], pos=0, endpos=None
 ) -> Union[None, re.Match, _Match]:
+    pos, endpos = _realize_bounds(pos, endpos)
     with NoTracing():
         if isinstance(string, (AnySymbolicStr, BytesLike)):
             with ResumedTracing():
@@ -1058,11 +1076,7 @@ def _search(
     endpos: Optional[int] = None,
 ) -> Union[None, re.Match, _Match]:
     chr, ord = _check_str_or_bytes(self, string)
-    if not isinstance(pos, int):
-        raise TypeError
-    if not (endpos is None or isinstance(endpos, int)):
-        raise TypeError
-    pos, endpos = realize(pos), realize(endpos)
+    pos, endpos = _realize_bounds(pos, endpos)
     mylen = string.__len__()
     with NoTracing():
         if isinstance(string, (AnySymbolicStr, BytesLike)):

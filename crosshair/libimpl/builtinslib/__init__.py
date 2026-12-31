@@ -50,7 +50,9 @@ import typing_inspect  # type: ignore
 from crosshair import smt
 from crosshair.copyext import CopyMode, deepcopyext, memoize_copy
 from crosshair.core import (
+    HashProbing,
     SymbolicFactory,
+    _argument_is_symbolic,
     deep_realize,
     normalize_pytype,
     proxy_for_one_of,
@@ -89,7 +91,6 @@ from crosshair.util import (
     debug,
     fully_qualified_name,
     is_hashable,
-    is_iterable,
     memo,
     name_of_type,
     smtlib_typename,
@@ -286,9 +287,9 @@ class SymbolicValue(CrossHairValue):
         raise CrossHairInternal(f"__init_var__ not implemented in {type(self)}")
 
     def __deepcopy__(self, memo):
-        result = copy.copy(self)
-        if self.heap is not None:
-            with NoTracing():
+        with NoTracing():
+            result = copy.copy(self)
+            if self.heap is not None:
                 memoize_copy(self, result, memo)
                 result.heap = deepcopyext(self.heap, CopyMode.BEST_EFFORT, memo)
         return result
@@ -873,6 +874,13 @@ def setup_binops():
         return op(complex(a), b)  # type: ignore
 
     setup_binop(_, _ALL_OPS)
+
+    def _(op: BinFn, a: complex, b: SymbolicNumberAble):
+        if op not in _VALID_OPS_ON_COMPLEX_TYPES:
+            raise TypeError
+        return op(a, realize(b))
+
+    setup_binop(_, _ARITHMETIC_OPS.union(_BITWISE_OPS))
 
     # float
     def _(op: BinFn, a: SymbolicFloat, b: Union[SymbolicFloat, KindedFloat]):
@@ -2410,7 +2418,7 @@ def _ascii(obj: object, /) -> str:
         return realize(text).encode("ascii", "backslashreplace").decode("ascii")
 
 
-def _all(items: Iterable) -> Union[SymbolicBool, bool]:
+def _fold_all(items: Iterable, may_read_ahead: bool) -> Union[SymbolicBool, bool]:
     with NoTracing():
         # a lazy accumulation of symbolic expressions:
         smt_prefix: List[smt.ExprRef] = []
@@ -2427,7 +2435,10 @@ def _all(items: Iterable) -> Union[SymbolicBool, bool]:
                 with ResumedTracing():
                     item = bool(item)
             if isinstance(item, SymbolicBool):
-                smt_prefix.append(item.var)
+                if may_read_ahead:
+                    smt_prefix.append(item.var)
+                elif not space.smt_fork(item.var):
+                    return False
             elif not item:
                 return False
         if not smt_prefix:
@@ -2435,7 +2446,7 @@ def _all(items: Iterable) -> Union[SymbolicBool, bool]:
         return SymbolicBool(smt.and_(*smt_prefix))
 
 
-def _any(items: Iterable) -> Union[SymbolicBool, bool]:
+def _fold_any(items: Iterable, may_read_ahead: bool) -> Union[SymbolicBool, bool]:
     with NoTracing():
         # a lazy accumulation of symbolic expressions:
         smt_prefix: List[smt.ExprRef] = []
@@ -2452,12 +2463,28 @@ def _any(items: Iterable) -> Union[SymbolicBool, bool]:
                 with ResumedTracing():
                     item = bool(item)
             if isinstance(item, SymbolicBool):
-                smt_prefix.append(item.var)
+                if may_read_ahead:
+                    smt_prefix.append(item.var)
+                elif space.smt_fork(item.var):
+                    return True
             elif item:
                 return True
         if not smt_prefix:
             return False
         return SymbolicBool(smt.or_(*smt_prefix))
+
+
+def _is_list_or_tuple(items: object) -> bool:
+    with NoTracing():
+        return python_type(items) in (list, tuple)
+
+
+def _all(items: Iterable) -> Union[SymbolicBool, bool]:
+    return _fold_all(items, may_read_ahead=_is_list_or_tuple(items))
+
+
+def _any(items: Iterable) -> Union[SymbolicBool, bool]:
+    return _fold_any(items, may_read_ahead=_is_list_or_tuple(items))
 
 
 _bin = with_realized_args(bin)
@@ -2466,12 +2493,26 @@ _bin = with_realized_args(bin)
 _callable = with_realized_args(callable)
 
 
-def _eval(expr: str, _globals=None, _locals=None) -> object:
+def _eval_namespaces(_globals, _locals) -> Tuple[Any, Any]:
     # This is fragile: consider detecting _crosshair_wrapper(s):
-    calling_frame = sys._getframe(1)
-    _globals = calling_frame.f_globals if _globals is None else realize(_globals)
-    _locals = calling_frame.f_locals if _locals is None else realize(_locals)
-    return eval(realize(expr), _globals, _locals)
+    calling_frame = sys._getframe(2)
+    _globals, _locals = realize(_globals), realize(_locals)
+    if _locals is None:
+        _locals = calling_frame.f_locals if _globals is None else _globals
+    if _globals is None:
+        _globals = calling_frame.f_globals
+    return _globals, _locals
+
+
+if sys.version_info >= (3, 13):
+
+    def _eval(expr: str, /, globals=None, locals=None) -> object:
+        return eval(realize(expr), *_eval_namespaces(globals, locals))
+
+else:
+
+    def _eval(expr: str, _globals=None, _locals=None, /) -> object:
+        return eval(realize(expr), *_eval_namespaces(_globals, _locals))
 
 
 def _compile(*args, **kwargs):
@@ -2508,6 +2549,9 @@ def _hash(obj: Hashable) -> int:
     with NoTracing():
         if not is_hashable(obj):
             return hash(obj)  # error in the native way
+        probing = context_statespace().extra(HashProbing).depth > 0
+    if probing:
+        return hashing.probing_hash(obj)
     return invoke_dunder(obj, "__hash__")
 
 
@@ -2631,16 +2675,22 @@ def _issubclass(subclass, superclass):
 
 
 def _isinstance(obj, types):
+    with NoTracing():
+        is_concrete = type(obj) is python_type(obj) and not _argument_is_symbolic(types)
+    if is_concrete:
+        return isinstance(obj, types)
     return _issubclass(type(obj), types)
 
 
 # CPython's len() forces the return value to be a native integer.
 # Avoid that requirement by making it only call __len__().
-def _len(ls):
-    if hasattr(ls, "__len__"):
-        return ls.__len__()
-    else:
-        raise TypeError(f"object of type '{name_of_type(type(ls))}' has no len()")
+def _len(ls, /):
+    length = invoke_dunder(ls, "__len__")
+    if length is not _MISSING:
+        return length
+    if isinstance(ls, type):
+        return len(realize(ls))
+    raise TypeError(f"object of type '{name_of_type(type(ls))}' has no len()")
 
 
 def _map(fn, *iters, **kw):
@@ -2656,7 +2706,9 @@ def _pow(base, exp, mod=None):
 
 
 def _print(*a: object, **kw: Any) -> None:
-    print(*deep_realize(a), **deep_realize(kw))
+    # Realizing `file` may copy it, so pass it through as is.
+    kw = {k: v if k == "file" else realize(v) for k, v in kw.items()}
+    print(*[realize(str(x)) for x in a], **kw)
 
 
 def _repr(obj: object) -> str:
@@ -2783,10 +2835,8 @@ def _syntax_error_str(self: SyntaxError) -> str:
 
 
 # TODO: is this important? Feels like the builtin might do the same?
-def _sorted(ls, key=None, reverse=False):
-    if not is_iterable(ls):
-        raise TypeError("object is not iterable")
-    ret = list(ls.__iter__())
+def _sorted(ls, /, *, key=None, reverse=False):
+    ret = list(iter(ls))
     ret.sort(key=key, reverse=realize(reverse))
     return ret
 
@@ -2955,6 +3005,7 @@ def make_registrations():
 # Submodules import from this module, so they are imported last.
 from crosshair.libimpl.builtinslib import (
     byteslike,
+    hashing,
     mappings,
     objects,
     sequences,

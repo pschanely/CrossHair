@@ -81,6 +81,7 @@ from crosshair.fnutil import (
     get_top_level_classes_and_functions,
     resolve_signature,
 )
+from crosshair.gc_isolation import GcIsolation, collect_garbage
 from crosshair.lazy_registration import (
     clear_lazy_registrations,
     register_lazy_module,
@@ -132,6 +133,7 @@ from crosshair.util import (
     format_boundargs,
     frame_summary_for_fn,
     in_debug,
+    is_hashable,
     method_identifier,
     name_of_type,
     origin_of,
@@ -155,6 +157,7 @@ _PATCH_LOCK = threading.RLock()
 _PATCHED_DEPTH = 0
 _ACTIVE_PATCHES: Dict[Callable, Callable] = {}
 _ACTIVE_OPCODE_MODULES: List[TracingModule] = []
+_PATCHES_SUSPENDED_FOR_CONTRACTS: Optional[Dict[Callable, Callable]] = None
 
 
 class Patched:
@@ -486,14 +489,17 @@ def with_realized_args(fn: Callable, deep=False) -> Callable:
     return realizer
 
 
-def with_checked_self(pytype, method_name):
+def with_checked_self(
+    pytype: Type, method_name: str, fallback: Optional[Callable] = None
+) -> Callable:
     # This is used to patch methods on native python types to handle
     # the (unlikely) possibility of them getting called on a symbolic
     # directly (e.g. `map(dict.pop, ...)`)
     #
     # Generally, we apply this patch when the method takes no arguments
     # and has a meaningful return value.
-    native_method = getattr(pytype, method_name)
+    if fallback is None:
+        fallback = getattr(pytype, method_name)
 
     def with_checked_self(self, *a, **kw):
         with NoTracing():
@@ -502,9 +508,9 @@ def with_checked_self(pytype, method_name):
                     bound_method = getattr(self, method_name)
                     with ResumedTracing():
                         return bound_method(*a, **kw)
-        return native_method(self, *a, **kw)
+        return fallback(self, *a, **kw)
 
-    functools.update_wrapper(with_checked_self, native_method)
+    functools.update_wrapper(with_checked_self, fallback)
     return with_checked_self
 
 
@@ -516,7 +522,12 @@ def _argument_is_symbolic(value: object) -> bool:
     return False
 
 
-def with_symbolic_self(symbolic_cls: Type, fn: Callable):
+def with_symbolic_self(
+    symbolic_cls: Type, fn: Callable, fallback: Optional[Callable] = None
+) -> Callable:
+    if fallback is None:
+        fallback = fn
+
     def call_with_symbolic_self(self, *args, **kwargs):
         with NoTracing():
             symbolic_self = None
@@ -530,12 +541,12 @@ def with_symbolic_self(symbolic_cls: Type, fn: Callable):
             if symbolic_self is None:
                 args = map(realize, args)
                 kwargs = {k: realize(v) for (k, v) in kwargs.items()}
-                target_fn, receiver = fn, self
+                target_fn, receiver = fallback, self
             else:
                 target_fn, receiver = getattr(symbolic_cls, fn.__name__), symbolic_self
         return target_fn(receiver, *args, **kwargs)
 
-    functools.update_wrapper(call_with_symbolic_self, fn)
+    functools.update_wrapper(call_with_symbolic_self, fallback)
     return call_with_symbolic_self
 
 
@@ -684,14 +695,46 @@ def register_patch(entity: Callable, patch_value: Callable):
     Intercept a call to `entity` when tracing is enabled; `patch_value` will be called
     instead.
     `patch_value` will be called with tracing enabled.
+    While registered contracts are short-circuiting calls, the patch is skipped if
+    `entity` has a registered contract.
     """
     with _PATCH_LOCK:
         if entity in _PATCH_REGISTRATIONS:
             raise CrossHairInternal(f"Doubly registered patch: {entity}")
         _PATCH_REGISTRATIONS[entity] = patch_value
-        if _PATCHED_DEPTH > 0:
+        if _PATCHED_DEPTH == 0:
+            return
+        suspended = _PATCHES_SUSPENDED_FOR_CONTRACTS
+        if suspended is not None and get_contract(entity) is not None:
+            suspended[entity] = patch_value
+        else:
             COMPOSITE_TRACER.patching_module.add({entity: patch_value})
             _ACTIVE_PATCHES[entity] = patch_value
+
+
+def _suspend_patches_with_contracts() -> None:
+    global _PATCHES_SUSPENDED_FOR_CONTRACTS
+    with _PATCH_LOCK:
+        suspended = {
+            fn: patch
+            for fn, patch in _ACTIVE_PATCHES.items()
+            if get_contract(fn) is not None
+        }
+        COMPOSITE_TRACER.patching_module.pop(suspended)
+        for fn in suspended:
+            del _ACTIVE_PATCHES[fn]
+        _PATCHES_SUSPENDED_FOR_CONTRACTS = suspended
+
+
+def _resume_patches_with_contracts() -> None:
+    global _PATCHES_SUSPENDED_FOR_CONTRACTS
+    with _PATCH_LOCK:
+        suspended = _PATCHES_SUSPENDED_FOR_CONTRACTS
+        assert suspended is not None
+        _PATCHES_SUSPENDED_FOR_CONTRACTS = None
+        if _PATCHED_DEPTH > 0:
+            COMPOSITE_TRACER.patching_module.add(suspended)
+            _ACTIVE_PATCHES.update(suspended)
 
 
 def _reset_all_registrations():
@@ -1337,10 +1380,12 @@ class ShortCircuitingContext:
     def __enter__(self):
         assert not self.engaged
         self.engaged = True
+        _suspend_patches_with_contracts()
 
     def __exit__(self, exc_type, exc_value, tb):
         assert self.engaged
         self.engaged = False
+        _resume_patches_with_contracts()
         return False
 
     def make_interceptor(self, original: Callable) -> Callable:
@@ -1706,7 +1751,10 @@ class Exploration(Generic[_T]):
 
     def _attempt(self, run: Callable[[], PathOutcome[_T]]) -> PathOutcome[_T]:
         try:
-            return run()
+            outcome = run()
+            with ResumedTracing():
+                collect_garbage()
+            return outcome
         except IgnoreAttempt:
             return PathOutcome()
         except UnexploredPath:
@@ -1723,6 +1771,7 @@ class Exploration(Generic[_T]):
         )
         with (
             condition_parser(self.options.analysis_kind),
+            GcIsolation(),
             COMPOSITE_TRACER,
             NoTracing(),
             StateSpaceContext(space),
@@ -1758,6 +1807,7 @@ class Exploration(Generic[_T]):
                     replay_args: Optional[BoundArguments] = None
                     with (
                         condition_parser(options.analysis_kind),
+                        GcIsolation(),
                         COMPOSITE_TRACER,
                         NoTracing(),
                         StateSpaceContext(space),
@@ -1787,10 +1837,9 @@ class Exploration(Generic[_T]):
                         debug("Stopping due to path exhaustion")
                         break
                     if max_uninteresting_iterations != sys.maxsize:
-                        iters_since_discovery = getattr(
-                            search_root.pathing_oracle, "iters_since_discovery"
+                        iters_since_discovery = (
+                            search_root.pathing_oracle.iters_since_discovery
                         )
-                        assert isinstance(iters_since_discovery, int)
                         debug("iters_since_discovery", iters_since_discovery)
                         if iters_since_discovery > max_uninteresting_iterations:
                             debug(
@@ -2184,42 +2233,80 @@ def attempt_call(
         return CallAnalysis(VerificationStatus.REFUTED, failures)
 
 
-def _mutability_testing_hash(o: object) -> int:
-    if hasattr(o, "__ch_is_deeply_immutable__"):
-        if o.__ch_is_deeply_immutable__():  # type: ignore
-            return 0
-        else:
-            raise TypeError
-    if isinstance(o, ATOMIC_IMMUTABLE_TYPES):
-        return 0
+def _is_deeply_immutable(o: object) -> bool:
     typ = type(o)
-    if not hasattr(typ, "__hash__"):  # TODO: test for __hash__ = None (list has this)
-        raise TypeError
-    # We err on the side of mutability if this object is using the default hash,
-    # or if hashing would run Python code (which may also cache the result):
-    if typ.__hash__ is object.__hash__ or isinstance(typ.__hash__, types.FunctionType):
-        raise TypeError
-    return typ.__hash__(o)
+    if hasattr(typ, "__ch_is_deeply_immutable__"):
+        return o.__ch_is_deeply_immutable__()  # type: ignore
+    if isinstance(o, ATOMIC_IMMUTABLE_TYPES):
+        return True
+    for base in (tuple, frozenset):
+        if isinstance(o, base) and typ.__hash__ is base.__hash__:
+            return (
+                typ.__dictoffset__ == 0
+                and typ.__basicsize__ == base.__basicsize__
+                and all(map(_is_deeply_immutable, base.__iter__(o)))  # type: ignore
+            )
+    if typ is slice:
+        return all(map(_is_deeply_immutable, (o.start, o.stop, o.step)))  # type: ignore
+    hash_method = getattr(typ, "__hash__", None)
+    if (
+        hash_method is None
+        or hash_method is object.__hash__
+        or isinstance(hash_method, types.FunctionType)
+    ):
+        return False
+    try:
+        hash_method(o)
+    except (TypeError, ValueError):
+        return False
+    return True
 
 
 def is_deeply_immutable(o: object) -> bool:
-    if not is_tracing():
-        raise CrossHairInternal("is_deeply_immutable must be run with tracing enabled")
-    orig_modules = COMPOSITE_TRACER.get_modules()
-    hash_intercept_module = PatchingModule({hash: _mutability_testing_hash})
-    for module in reversed(orig_modules):
-        COMPOSITE_TRACER.pop_config(module)
-    COMPOSITE_TRACER.push_module(hash_intercept_module)
+    """
+    Whether ``o`` and everything reachable from it is known to be immutable.
+
+    Tuples, frozensets, and slices are checked item by item. Other values are
+    considered immutable when their type has a native, non-identity hash that
+    succeeds. Never runs Python-level ``__hash__`` methods.
+    """
+    with NoTracing():
+        return _is_deeply_immutable(o)
+
+
+def hashes_like_tuple(value: object) -> bool:
+    return isinstance(value, tuple) and type(value).__hash__ is tuple.__hash__
+
+
+class HashProbing:
+    """While ``depth`` is positive, ``hash()`` may return symbolic integers."""
+
+    def __init__(self, solver):
+        self.depth = 0
+
+
+def check_hashable(value: object) -> None:
+    """Raise the TypeError that ``hash(value)`` would, without realizing symbolics."""
+    with NoTracing():
+        if isinstance(value, CrossHairValue):
+            if not is_hashable(value):
+                raise TypeError(f"unhashable type: '{name_of_type(type(value))}'")
+            return
+        if hashes_like_tuple(value):
+            with ResumedTracing():
+                for item in tuple.__iter__(value):  # type: ignore
+                    check_hashable(item)
+            return
+        space = optional_context_statespace()
+        if space is None:
+            hash(value)
+            return
+        probing = space.extra(HashProbing)
+        probing.depth += 1
     try:
-        try:
-            hash(o)
-            return True
-        except TypeError:
-            return False
+        hash(value)
     finally:
-        COMPOSITE_TRACER.pop_config(hash_intercept_module)
-        for module in orig_modules:
-            COMPOSITE_TRACER.push_module(module)
+        probing.depth -= 1
 
 
 def find_best_sig(

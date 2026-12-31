@@ -1,4 +1,5 @@
 import dis
+import functools
 import gc
 import sys
 
@@ -320,6 +321,107 @@ def test_resumed_tracing_in_untraced_frame_intercepts_calls():
             assert entered_without_tracing() == 2
 
 
+def passthrough(fn):
+    @functools.wraps(fn)
+    def wrapper(*a):
+        return fn(*a)
+
+    return wrapper
+
+
+def another_passthrough(fn):
+    @functools.wraps(fn)
+    def another_wrapper(*a):
+        return fn(*a)
+
+    return another_wrapper
+
+
+def add_ten(x):
+    return examplefn(x) + 10
+
+
+def add_hundred(x):
+    return examplefn(x) + 100
+
+
+@pytest.mark.parametrize(
+    "patch", [passthrough(add_ten), another_passthrough(passthrough(add_ten))]
+)
+def test_wrapped_patch_can_call_original(patch):
+    with COMPOSITE_TRACER, PushedModule(PatchingModule({examplefn: patch})):
+        assert examplefn(42) == 11
+
+
+def test_stacked_wrapped_patches_each_call_the_next_layer():
+    patching = PatchingModule({examplefn: passthrough(add_ten)})
+    patching.add({examplefn: another_passthrough(add_hundred)})
+    with COMPOSITE_TRACER, PushedModule(patching):
+        assert examplefn(42) == 111
+
+
+def test_patch_can_wrap_the_patch_below_it():
+    patching = PatchingModule({examplefn: add_ten})
+    patching.add({examplefn: passthrough(add_ten)})
+    with COMPOSITE_TRACER, PushedModule(patching):
+        assert examplefn(42) == 11
+
+
+def test_patch_can_wrap_a_patch_further_below():
+    patching = PatchingModule({examplefn: add_ten})
+    patching.add({examplefn: add_hundred})
+    upper = passthrough(add_ten)
+    patching.add({examplefn: upper})
+    with COMPOSITE_TRACER, PushedModule(patching):
+        assert examplefn(42) == 11
+    patching.pop({examplefn: upper})
+    with COMPOSITE_TRACER, PushedModule(patching):
+        assert examplefn(42) == 111
+
+
+def test_pop_removes_wrapped_patches():
+    lower, upper = passthrough(add_ten), another_passthrough(add_hundred)
+    patching = PatchingModule({examplefn: lower})
+    nextfn, overrides = dict(patching.nextfn), dict(patching.overrides)
+    patching.add({examplefn: upper})
+    assert len(patching.nextfn) == 4
+    patching.pop({examplefn: upper})
+    assert patching.nextfn == nextfn
+    assert patching.overrides == overrides
+    patching.pop({examplefn: lower})
+    assert patching.nextfn == {}
+    assert patching.overrides == {examplefn: examplefn}
+
+
+def test_pop_getattr_patch_while_tracing():
+    def patch(obj, name, *default):
+        return getattr(obj, name, *default)
+
+    patching = PatchingModule({getattr: patch})
+    with COMPOSITE_TRACER, PushedModule(patching):
+        patching.pop({getattr: patch})
+    assert patching.nextfn == {}
+    assert patching.overrides == {getattr: getattr}
+
+
+def test_recursive_calls_of_wrapped_original_are_intercepted():
+    calls = []
+
+    def countdown(n):
+        return 0 if n == 0 else countdown(n - 1)
+
+    @functools.wraps(countdown)
+    def patch(n):
+        calls.append(n)
+        return countdown(n)
+
+    patching = PatchingModule({countdown: lambda n: countdown(n)})
+    patching.add({countdown: patch})
+    with COMPOSITE_TRACER, PushedModule(patching):
+        countdown(2)
+    assert calls == [2, 1, 0]
+
+
 @needs_sys_monitoring
 def test_generator_resumed_under_tracing_intercepts_calls():
     def gen():
@@ -507,3 +609,58 @@ def test_deadline_check_does_not_interrupt_cleanup(padding):
                 run()
     assert (cm.entered, cm.exited) == (1, 1)
     assert finally_runs == 1
+
+
+def test_symbolic_iterators_and_counter_proxy_do_not_leak_tracing():
+    import collections
+    from typing import Dict, FrozenSet, List
+
+    from crosshair import behavior_compare as bc
+    from crosshair import core_and_libs  # noqa: F401
+    from crosshair.util import IgnoreAttempt
+
+    # Early-closing symbolic container iterators entered with tracing off must
+    # not turn tracing on or leave it enabled after GeneratorExit.
+    with COMPOSITE_TRACER, NoTracing():
+        space = bc.StateSpace(1e9, search_root=bc.RootNode())
+        with bc.Patched(), bc.StateSpaceContext(space):
+            for typ in (List[int], Dict[int, int], FrozenSet[int]):
+                sym = bc.proxy_for_type(typ, "x")
+                it = iter(sym)
+                try:
+                    next(it)
+                except StopIteration:
+                    pass
+                finally:
+                    it.close()
+                assert not is_tracing()
+
+    # Constructing Counter / OrderedDict proxies across multiple pinning
+    # attempts with tracing off must keep tracing off before and after
+    # ResumedTracing exits via IgnoreAttempt (issue #831).
+    args = (collections.Counter({"a": 1}), collections.Counter({"a": 2, "b": 3}))
+    search_root = bc.RootNode()
+    with COMPOSITE_TRACER, NoTracing():
+        for _ in range(10):
+            space = bc.StateSpace(1e9, search_root=search_root)
+            try:
+                with bc.Patched(), bc.StateSpaceContext(space):
+                    assert not is_tracing()
+                    proxies = {
+                        n: bc.proxy_for_type(bc._proxy_type(v), n)
+                        for n, v in zip(("a", "b"), args)
+                    }
+                    assert not is_tracing()
+                    with ResumedTracing():
+                        for name, value in zip(("a", "b"), args):
+                            bc.pin_to(proxies[name], value)
+                        bc.summarize_execution(
+                            lambda a, b: a + b, [proxies["a"], proxies["b"]]
+                        )
+                    assert not is_tracing()
+                break
+            except IgnoreAttempt:
+                assert not is_tracing()
+            _, exhausted = space.bubble_status(None)
+            if exhausted:
+                break

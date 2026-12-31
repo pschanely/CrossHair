@@ -1,15 +1,25 @@
 import base64
 import binascii
 import sys
-from typing import Dict, Iterable, List, Tuple, Union
+from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 from crosshair.core import deep_realize, register_patch
-from crosshair.libimpl.builtinslib.byteslike import _ALL_BYTES_TYPES, SymbolicBytes
+from crosshair.libimpl.builtinslib.byteslike import (
+    _ALL_BYTES_TYPES,
+    SymbolicBytes,
+    buffer_to_raw_bytes,
+)
 from crosshair.tracers import NoTracing
 from crosshair.util import name_of_type
 
 _ORD_OF_NEWLINE = ord("\n")
 _ORD_OF_EQUALS = ord("=")
+
+# CPython backported the gh-145264 base64 padding state machine to 3.13.13 and 3.14.4.
+_NEW_BASE64_PAD_SEMANTICS = (3, 13, 13) <= sys.version_info < (
+    3,
+    14,
+) or sys.version_info >= (3, 14, 4)
 
 # The standard base64 alphabet (6-bit value -> output character).  Named
 # binascii.BASE64_ALPHABET in 3.15+, but we keep our own copy so the default
@@ -91,18 +101,47 @@ _DECODE_BASE64_MAP = {
 _ENCODE_BASE64_MAP = _reverse_map(_DECODE_BASE64_MAP)
 
 
-def make_bytes(arg: object) -> Union[bytes, bytearray, memoryview]:
-    if isinstance(arg, (bytes, bytearray, memoryview)):
-        return arg
+def _decode_map_lookup(table: Dict[Tuple[int, int], int], ch: int) -> Optional[int]:
+    for (minval, maxval), target_start in table.items():
+        if all([minval <= ch, ch <= maxval]):
+            if minval != 0:
+                ch -= minval
+            if target_start != 0:
+                ch += target_start
+            return ch
+    return None
+
+
+def _push_base64_value(
+    leftchar: int, quad_pos: int, value: int, output_ints: List[int]
+) -> Tuple[int, int]:
+    leftchar = leftchar * 64 + value
+    quad_pos += 1
+    if quad_pos == 2:
+        top, leftchar = divmod(leftchar, 16)
+        output_ints.append(top)
+    elif quad_pos == 3:
+        top, leftchar = divmod(leftchar, 4)
+        output_ints.append(top)
+    elif quad_pos == 4:
+        output_ints.append(leftchar)
+        leftchar = 0
+        quad_pos = 0
+    return leftchar, quad_pos
+
+
+def _make_bytes(arg: object) -> Sequence[int]:
     if isinstance(arg, str):
         try:
             return arg.encode("ascii")
         except UnicodeEncodeError:
             raise ValueError("string argument should contain only ASCII characters")
-    else:
+    try:
+        return buffer_to_raw_bytes(arg, require_c_contiguous=True)
+    except (TypeError, BufferError, ValueError):
         raise TypeError(
-            f"a bytes-like object is required, not '{name_of_type(type(arg))}'"
-        )
+            f"argument should be bytes, buffer or ASCII string, not '{name_of_type(type(arg))}'"
+        ) from None
 
 
 def _encode_map_from_alphabet(alphabet, size: int = 64) -> Dict[Tuple[int, int], int]:
@@ -144,10 +183,7 @@ def _wrap_lines(output_ints: List[int], wrapcol: int, group_size: int) -> List[i
 def _b2a_base64(
     data, /, *, newline=True, wrapcol=0, padded=True, alphabet=_STD_BASE64_ALPHABET
 ):  # encode
-    if not isinstance(data, _ALL_BYTES_TYPES):
-        raise TypeError(
-            f"a bytes-like object is required, not '{name_of_type(type(data))}'"
-        )
+    data = buffer_to_raw_bytes(data, require_c_contiguous=True)
     if alphabet is _STD_BASE64_ALPHABET or bytes(alphabet) == _STD_BASE64_ALPHABET:
         encode_map = _ENCODE_BASE64_MAP
     else:
@@ -169,13 +205,9 @@ def _b2a_base64(
 _ENCODE_BASE32_MAP = _encode_map_from_alphabet(_STD_BASE32_ALPHABET, 32)
 
 
-def _b2a_base32(
-    data, /, *, padded=True, wrapcol=0, alphabet=_STD_BASE32_ALPHABET
-):  # encode
-    if not isinstance(data, _ALL_BYTES_TYPES):
-        raise TypeError(
-            f"a bytes-like object is required, not '{name_of_type(type(data))}'"
-        )
+def _b2a_base32_bytes(
+    data: Sequence[int], *, padded=True, wrapcol=0, alphabet=_STD_BASE32_ALPHABET
+):
     if alphabet is _STD_BASE32_ALPHABET or bytes(alphabet) == _STD_BASE32_ALPHABET:
         encode_map = _ENCODE_BASE32_MAP
     else:
@@ -192,6 +224,13 @@ def _b2a_base32(
     return SymbolicBytes(output_ints)
 
 
+def _b2a_base32(
+    data, /, *, padded=True, wrapcol=0, alphabet=_STD_BASE32_ALPHABET
+):  # encode
+    data = buffer_to_raw_bytes(data, require_c_contiguous=True)
+    return _b2a_base32_bytes(data, padded=padded, wrapcol=wrapcol, alphabet=alphabet)
+
+
 def _base64_module_b32encode(alphabet, s):
     if not (
         isinstance(s, _ALL_BYTES_TYPES)
@@ -199,7 +238,9 @@ def _base64_module_b32encode(alphabet, s):
         and len(alphabet) == 32
     ):
         return base64._b32encode(alphabet, s)
-    return _b2a_base32(s, alphabet=alphabet)
+    return _b2a_base32_bytes(
+        buffer_to_raw_bytes(s, require_c_contiguous=False), alphabet=alphabet
+    )
 
 
 def _check_base32_data_char_count(count: int) -> None:
@@ -220,16 +261,20 @@ def _a2b_base32(
 ):  # decode
     if canonical or ignorechars:
         with NoTracing():
-            kwargs: dict = {"padded": padded}
+            real_data = deep_realize(data)
             real_alphabet = deep_realize(alphabet)
+            real_ignorechars = deep_realize(ignorechars)
+            real_padded = deep_realize(padded)
+            real_canonical = deep_realize(canonical)
+            kwargs: dict = {"padded": real_padded}
             if real_alphabet != _STD_BASE32_ALPHABET:
                 kwargs["alphabet"] = real_alphabet
-            if ignorechars:
-                kwargs["ignorechars"] = deep_realize(ignorechars)
-            if canonical:
+            if real_ignorechars:
+                kwargs["ignorechars"] = real_ignorechars
+            if real_canonical:
                 kwargs["canonical"] = True
-            return binascii.a2b_base32(deep_realize(data), **kwargs)
-    data = make_bytes(data)
+            return binascii.a2b_base32(real_data, **kwargs)
+    data = _make_bytes(data)
     if len(alphabet) != 32:
         raise ValueError("alphabet must have length 32")
     lookup = {
@@ -287,45 +332,98 @@ def _a2b_base64(
         # skip-these-characters filtering).  Defer to the real implementation on
         # realized data; the common paths below stay fully symbolic.
         with NoTracing():
+            real_data = deep_realize(data)
             real_alphabet = deep_realize(alphabet)
-            kwargs: dict = {"strict_mode": strict_mode, "padded": padded}
+            real_ignorechars = deep_realize(ignorechars)
+            real_padded = deep_realize(padded)
+            real_canonical = deep_realize(canonical)
+            real_strict_mode = deep_realize(strict_mode)
+            kwargs: dict = {"strict_mode": real_strict_mode, "padded": real_padded}
             if real_alphabet != _STD_BASE64_ALPHABET:
                 kwargs["alphabet"] = real_alphabet
-            if ignorechars:
-                kwargs["ignorechars"] = deep_realize(ignorechars)
-            if canonical:
+            if real_ignorechars:
+                kwargs["ignorechars"] = real_ignorechars
+            if real_canonical:
                 kwargs["canonical"] = True
-            return binascii.a2b_base64(deep_realize(data), **kwargs)
-    data = make_bytes(data)
+            return binascii.a2b_base64(real_data, **kwargs)
+    data = _make_bytes(data)
     if alphabet is _STD_BASE64_ALPHABET or bytes(alphabet) == _STD_BASE64_ALPHABET:
         decode_map = _DECODE_BASE64_MAP
     else:
         decode_map = _reverse_map(_encode_map_from_alphabet(alphabet))
-    input_ints, padding_count = _remap(
-        decode_map,
-        data,
-        error_type=binascii.Error if strict_mode else None,
-        error_message="Only base64 data is allowed" if strict_mode else None,
-    )
+    quad_pos = 0
+    leftchar = 0
+    pads = 0
+    data_char_count = 0
+    output_ints: List[int] = []
 
-    data_char_count = len(input_ints)
-    uneven = data_char_count % 4 != 0
-    if uneven:
-        if data_char_count % 4 == 1:
-            raise binascii.Error(
-                f"Invalid base64-encoded string: number of data characters ({data_char_count}) cannot be 1 more than a multiple of 4"
+    if _NEW_BASE64_PAD_SEMANTICS:
+        for ch in data:
+            if ch == _ORD_OF_EQUALS:
+                pads += 1
+                if quad_pos >= 2 and quad_pos + pads <= 4:
+                    continue
+                if not strict_mode:
+                    continue
+                if quad_pos == 1:
+                    break
+                if quad_pos == 0 and not output_ints:
+                    raise binascii.Error("Leading padding not allowed")
+                raise binascii.Error("Excess padding not allowed")
+            val = _decode_map_lookup(decode_map, ch)
+            if val is None:
+                if strict_mode:
+                    raise binascii.Error("Only base64 data is allowed")
+                continue
+            if pads and strict_mode:
+                if quad_pos + pads == 4:
+                    raise binascii.Error("Excess data after padding")
+                raise binascii.Error("Discontinuous padding not allowed")
+            pads = 0
+            data_char_count += 1
+            leftchar, quad_pos = _push_base64_value(
+                leftchar, quad_pos, val, output_ints
             )
-        if padded:
-            expected_padding = 4 - (data_char_count % 4)
-            if padding_count < expected_padding:
-                raise binascii.Error("Incorrect padding")
-            elif strict_mode and padding_count > expected_padding:
-                raise binascii.Error("Excess data after padding")
-    output_ints = [
-        byt for byt in _bit_chunk_iter(input_ints, input_bit_size=6, output_bit_size=8)
-    ]
-    if uneven:
-        output_ints = output_ints[:-1]
+    else:
+        padding_started = False
+        for i, ch in enumerate(data):
+            if i == 0 and strict_mode and ch == _ORD_OF_EQUALS:
+                raise binascii.Error("Leading padding not allowed")
+            if ch == _ORD_OF_EQUALS:
+                padding_started = True
+                if sys.version_info >= (3, 12) and strict_mode and quad_pos == 0:
+                    raise binascii.Error("Excess padding not allowed")
+                if quad_pos >= 2:
+                    pads += 1
+                    if quad_pos + pads >= 4:
+                        if strict_mode and i + 1 < len(data):
+                            raise binascii.Error("Excess data after padding")
+                        quad_pos = 0
+                        break
+                continue
+            val = _decode_map_lookup(decode_map, ch)
+            if val is None:
+                if strict_mode:
+                    raise binascii.Error("Only base64 data is allowed")
+                continue
+            if strict_mode and padding_started:
+                raise binascii.Error("Discontinuous padding not allowed")
+            pads = 0
+            data_char_count += 1
+            leftchar, quad_pos = _push_base64_value(
+                leftchar, quad_pos, val, output_ints
+            )
+
+    if quad_pos == 1:
+        raise binascii.Error(
+            f"Invalid base64-encoded string: number of data characters ({data_char_count}) cannot be 1 more than a multiple of 4"
+        )
+    if (
+        padded
+        and quad_pos != 0
+        and (not _NEW_BASE64_PAD_SEMANTICS or quad_pos + pads < 4)
+    ):
+        raise binascii.Error("Incorrect padding")
     return SymbolicBytes(output_ints)
 
 

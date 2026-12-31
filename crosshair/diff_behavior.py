@@ -1,4 +1,3 @@
-import copy
 import dataclasses
 import dis
 import enum
@@ -8,6 +7,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple, Un
 
 from crosshair import IgnoreAttempt
 from crosshair.behavior_compare import flexible_equal
+from crosshair.copyext import CopyMode, deepcopyext
 from crosshair.core import ExceptionFilter, deep_realize, explore_paths
 from crosshair.fnutil import FunctionInfo
 from crosshair.options import AnalysisOptions
@@ -187,8 +187,8 @@ def diff_behavior_with_signature(
     search_root = RootNode()
 
     def run_both(args1: inspect.BoundArguments) -> _ExecutionPair:
-        args2 = copy.deepcopy(args1)
         with NoTracing():
+            args2 = deepcopyext(args1, CopyMode.REGULAR, {})
             coverage_manager = CoverageTracingModule(fn1, fn2)
         with PushedModule(coverage_manager):
             return1, exc1 = describe_behavior(fn1, args1)

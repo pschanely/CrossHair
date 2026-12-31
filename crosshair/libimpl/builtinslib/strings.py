@@ -560,7 +560,7 @@ class LazyIntSymbolicStr(AnySymbolicStr, CrossHairValue):
                 if len(mypoints) != len(otherpoints):
                     return False
                 with ResumedTracing():
-                    return all(map(ops.eq, mypoints, otherpoints))
+                    return all([a == b for a, b in zip(mypoints, otherpoints)])
             with ResumedTracing():
                 return mypoints == otherpoints
 

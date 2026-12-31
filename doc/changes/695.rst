@@ -1,0 +1,5 @@
+* Fixed ``copy.copy()`` and ``copy.deepcopy()`` on symbolic values: user-defined copy
+  hooks (``__copy__``, ``__deepcopy__``, ``__reduce__``, ``__getstate__``) no longer
+  crash the analysis, symbolic callables can be copied, and copies of immutable values
+  are the original object, as in CPython.
+  (`see #695 <https://github.com/pschanely/CrossHair/issues/695>`__)

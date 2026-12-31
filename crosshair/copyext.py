@@ -117,6 +117,11 @@ _DEEP_REALIZATION_OVERRIDES[type({}.values())] = lambda p, m: deepcopyext(
 ).values()
 
 
+def register_deep_realization(typ: type, realizer: Callable[[Any, Dict], Any]) -> None:
+    """Make deep realization of exact ``typ`` instances return ``realizer(obj, memo)``."""
+    _DEEP_REALIZATION_OVERRIDES[typ] = realizer
+
+
 @assert_tracing(False)
 def deepcopyext(obj: object, mode: CopyMode, memo: Dict) -> Any:
     objid = id(obj)
@@ -216,7 +221,8 @@ def _deepconstruct(obj: object, mode: CopyMode, memo: Dict):
     if isinstance(obj, type):
         return obj
     if mode != CopyMode.REALIZE and hasattr(obj, "__deepcopy__"):
-        return obj.__deepcopy__(memo)  # type: ignore
+        with ResumedTracing():
+            return obj.__deepcopy__(memo)  # type: ignore
     if cls in dispatch_table:
         to_call = dispatch_table[cls]
         call_args: Tuple = (obj,)

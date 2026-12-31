@@ -1,0 +1,6 @@
+* Fixed analysis of stepped ``random.randrange`` calls, invalid arguments to
+  ``randint``, ``randrange`` and ``getrandbits``, and NaN results from ``uniform``.
+  ``randint`` and ``randrange`` keep symbolic arguments symbolic, and
+  counterexamples for integer ranges replay the underlying random draw.
+* On Python 3.15, the error for an ``__index__`` method that does not return an
+  integer matches CPython's message.

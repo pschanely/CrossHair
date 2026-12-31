@@ -41,6 +41,14 @@ def required_param_names(sig: Signature) -> Set[str]:
     return {k for (k, v) in sig.parameters.items() if v.default is Parameter.empty}
 
 
+def _required_keyword_param_names(sig: Signature) -> Set[str]:
+    return {
+        k
+        for (k, v) in sig.parameters.items()
+        if v.default is Parameter.empty and v.kind != Parameter.POSITIONAL_ONLY
+    }
+
+
 def _verify_signatures(
     fn: Callable,
     contract: ContractOverride,
@@ -48,18 +56,19 @@ def _verify_signatures(
 ) -> bool:
     """Verify the provided signatures (including signatures of `pre` and `post`)."""
     success = True
-    if ref_sig:
-        all_sigs = contract.sigs.copy()
-        all_sigs.append(ref_sig)
-    else:
+    if contract.sigs:
         all_sigs = contract.sigs
+    elif ref_sig:
+        all_sigs = [ref_sig]
+    else:
+        all_sigs = []
     for sig in all_sigs:
         params = set(sig.parameters.keys())
         # First verify the parameters against the reference sig.
         if ref_sig:
             ref_params = set(ref_sig.parameters.keys())
             # Cannot test for strict equality, because of overloads.
-            if not required_param_names(sig) <= ref_params:
+            if not _required_keyword_param_names(sig) <= ref_params:
                 warn(
                     f"Malformed signature for function {fn.__name__}. "
                     f"Expected parameters: {ref_params}, found: {params}",

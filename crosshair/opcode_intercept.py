@@ -1,8 +1,8 @@
 import dis
 import sys
 import weakref
-from collections import defaultdict
-from collections.abc import MutableMapping, Set
+from collections import defaultdict, deque
+from collections.abc import MutableMapping, Sequence, Set
 from types import CodeType, FrameType
 from typing import Any, Callable, Iterable, List, Mapping, Optional, Tuple, Union
 
@@ -20,13 +20,14 @@ from crosshair.libimpl.builtinslib import (
     SymbolicInt,
     python_types_using_atomic_symbolics,
 )
+from crosshair.libimpl.builtinslib.byteslike import BytesLike
 from crosshair.libimpl.builtinslib.mappings import SimpleDict, dict_items, dict_keys
 from crosshair.libimpl.builtinslib.sequences import (
     SliceView,
     SymbolicList,
     SymbolicRange,
 )
-from crosshair.libimpl.builtinslib.sets import LinearSet, ShellMutableSet
+from crosshair.libimpl.builtinslib.sets import LinearSet, SetBase, ShellMutableSet
 from crosshair.libimpl.builtinslib.strings import AnySymbolicStr
 from crosshair.statespace import NONE_OF_THE_ABOVE, context_statespace
 from crosshair.tracers import (
@@ -77,6 +78,28 @@ _SET_OPERATOR_OPCODES = frozenset(
 )
 # NB_AND, NB_OR, NB_SUBTRACT, NB_XOR, and their in-place variants:
 _SET_OPERATOR_BINARY_OP_ARGS = frozenset([1, 7, 10, 12, 14, 20, 23, 25])
+# NB_INPLACE_ADD, NB_INPLACE_AND, NB_INPLACE_OR, NB_INPLACE_SUBTRACT, NB_INPLACE_XOR:
+_INPLACE_METHOD_FOR_BINARY_OP_ARG = {
+    13: "__iadd__",
+    14: "__iand__",
+    20: "__ior__",
+    23: "__isub__",
+    25: "__ixor__",
+}
+_INPLACE_METHOD_FOR_OPCODE = {
+    dis.opmap[name]: method
+    for name, method in (
+        ("INPLACE_ADD", "__iadd__"),
+        ("INPLACE_AND", "__iand__"),
+        ("INPLACE_OR", "__ior__"),
+        ("INPLACE_SUBTRACT", "__isub__"),
+        ("INPLACE_XOR", "__ixor__"),
+    )
+    if name in dis.opmap
+}
+_CONTAINER_OPERATOR_BINARY_OP_ARGS = _SET_OPERATOR_BINARY_OP_ARGS | frozenset(
+    _INPLACE_METHOD_FOR_BINARY_OP_ARG
+)
 
 _NATIVELY_FORMATTED_TYPES = frozenset([str, int, float, bool, type(None)])
 
@@ -728,7 +751,44 @@ class IterableOperandSet(ShellMutableSet):
         return super().__xor__(_as_set_operand(x))
 
 
-class DictViewOperatorInterceptor(TracingModule):
+class InplaceOperand:
+    """A stand-in for a real container on the left of an in-place operator."""
+
+    def __init__(self, inplace_method: Callable, prepare: Callable):
+        self.inplace_method = inplace_method
+        self.prepare = prepare
+
+    def _apply(self, other):
+        return self.inplace_method(self.prepare(other))
+
+    __iadd__ = __iand__ = __ior__ = __isub__ = __ixor__ = _apply
+
+
+# Real sets and bytearrays cannot hold symbolic items; real lists and deques can.
+_INPLACE_RIGHT_OPERANDS: Mapping[type, Tuple[type, Callable]] = {
+    list: (Sequence, iter),
+    deque: (Sequence, iter),
+    bytearray: (BytesLike, realize),
+    set: (SetBase, realize),
+}
+
+
+def _inplace_method_name(frame: FrameType, codenum: int) -> Optional[str]:
+    if codenum == BINARY_OP:
+        return _INPLACE_METHOD_FOR_BINARY_OP_ARG.get(frame_op_arg(frame))
+    return _INPLACE_METHOD_FOR_OPCODE.get(codenum)
+
+
+def _intercept_inplace_operator(frame: FrameType, codenum: int, left: object) -> None:
+    method = _inplace_method_name(frame, codenum)
+    if method is None or not hasattr(left, method):
+        return
+    right_type, prepare = _INPLACE_RIGHT_OPERANDS[type(left)]
+    if issubclass(type(frame_stack_read(frame, -1)), right_type):
+        frame_stack_write(frame, -2, InplaceOperand(getattr(left, method), prepare))
+
+
+class ContainerOperatorInterceptor(TracingModule):
     """
     Avoid hashing CrossHair values in set operators with a real dict view on the left.
 
@@ -736,16 +796,28 @@ class DictViewOperatorInterceptor(TracingModule):
     right and hashing its elements. When the right operand is a CrossHair value, or
     a list or tuple containing one, we replace the real view with an equivalent set
     that does not hash.
+
+    Also update a real list, deque, bytearray, or set in place when an in-place
+    operator has a CrossHair value on the right. The value's reflected method would
+    otherwise build a new container.
     """
 
-    opcodes_wanted = _SET_OPERATOR_OPCODES | {BINARY_OP}
+    opcodes_wanted = (
+        _SET_OPERATOR_OPCODES | frozenset(_INPLACE_METHOD_FOR_OPCODE) | {BINARY_OP}
+    )
 
     def trace_op(self, frame, codeobj, codenum):
         if codenum == BINARY_OP:
-            if frame_op_arg(frame) not in _SET_OPERATOR_BINARY_OP_ARGS:
+            if frame_op_arg(frame) not in _CONTAINER_OPERATOR_BINARY_OP_ARGS:
                 return
         left = frame_stack_read(frame, -2)
-        if type(left) is not _DICT_KEYS_TYPE and type(left) is not _DICT_ITEMS_TYPE:
+        left_type = type(left)
+        if left_type is not _DICT_KEYS_TYPE and left_type is not _DICT_ITEMS_TYPE:
+            if left_type in _INPLACE_RIGHT_OPERANDS:
+                if isinstance(frame_stack_read(frame, -1), CrossHairValue):
+                    _intercept_inplace_operator(frame, codenum, left)
+            return
+        if _inplace_method_name(frame, codenum) == "__iadd__":
             return
         right = frame_stack_read(frame, -1)
         if isinstance(right, (CrossHairValue, dict_keys, dict_items)):
@@ -773,4 +845,4 @@ def make_registrations():
     register_opcode_patch(SetAddInterceptor())
     register_opcode_patch(IdentityInterceptor())
     register_opcode_patch(ModuloInterceptor())
-    register_opcode_patch(DictViewOperatorInterceptor())
+    register_opcode_patch(ContainerOperatorInterceptor())
