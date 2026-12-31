@@ -1,0 +1,12 @@
+* Fixed in-place operators on a real container with a symbolic right operand:
+  ``a += xs`` on a list, ``|=``, ``&=``, ``-=``, and ``^=`` on a set, and ``+=``
+  on a bytearray now change the container, so other references to it see the
+  change. (`see #761 <https://github.com/pschanely/CrossHair/issues/761>`__)
+* Fixed ``TypeError`` from ``a += t`` when ``a`` is a real list and ``t`` is a
+  symbolic tuple or str, or ``a`` is a real deque and ``t`` is a symbolic list,
+  tuple, or str.
+* Fixed the result type of ``&``, ``|``, ``-``, and ``^`` with a real set or
+  frozenset on the left and a symbolic one on the right; the result now has the
+  type of the left operand.
+* Fixed ``TypeError`` for arithmetic with a complex number on the left and a
+  symbolic int, bool, or float on the right, such as ``1j + x``.

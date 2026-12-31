@@ -72,6 +72,17 @@ def _force_arg_to_set(x: object) -> AbcSet:
         raise TypeError
 
 
+def _reflected_result(left: object, result: Any) -> Any:
+    """Give the result of a reflected operator the type of its left operand."""
+    with NoTracing():
+        left_type = python_type(left)
+        if isinstance(result, ShellMutableSet):
+            return result._inner if issubclass(left_type, frozenset) else result
+        if isinstance(result, FrozenSetBase) and issubclass(left_type, set):
+            return ShellMutableSet(result)
+        return result
+
+
 class SetBase(CrossHairValue):
     def __bool__(self):
         itr = iter(self)
@@ -99,9 +110,14 @@ class SetBase(CrossHairValue):
             return NotImplemented
         return AbcSet.__xor__(self, x)
 
-    __rxor__ = __xor__
-    __ror__ = __or__
-    __rand__ = __and__
+    def __rand__(self, x):
+        return _reflected_result(x, self.__and__(x))
+
+    def __ror__(self, x):
+        return _reflected_result(x, self.__or__(x))
+
+    def __rxor__(self, x):
+        return _reflected_result(x, self.__xor__(x))
 
     def __sub__(self, x):
         if not isinstance(x, AbcSet):
@@ -111,7 +127,7 @@ class SetBase(CrossHairValue):
     def __rsub__(self, x):
         if not isinstance(x, AbcSet):
             return NotImplemented
-        return AbcSet.__rsub__(self, x)
+        return _reflected_result(x, AbcSet.__rsub__(self, x))
 
     def copy(self):
         return copy.copy(self)
@@ -433,8 +449,6 @@ class ShellMutableSet(SetBase, AbcMutableSet):
                 return NotImplemented
             return ShellMutableSet(LazySetUnion(self._inner, _force_arg_to_set(x)))
 
-    __ror__ = __or__
-
     def __and__(self, x):
         with NoTracing():
             if not isinstance(x, AbcSet):
@@ -443,8 +457,6 @@ class ShellMutableSet(SetBase, AbcMutableSet):
                 LazySetCombination(operator.and_, self._inner, _force_arg_to_set(x))
             )
 
-    __rand__ = __and__
-
     def __xor__(self, x):
         with NoTracing():
             if not isinstance(x, AbcSet):
@@ -452,8 +464,6 @@ class ShellMutableSet(SetBase, AbcMutableSet):
             return ShellMutableSet(
                 LazySetCombination(operator.xor, self._inner, _force_arg_to_set(x))
             )
-
-    __rxor__ = __xor__
 
     def __sub__(self, x):
         with NoTracing():
@@ -469,11 +479,10 @@ class ShellMutableSet(SetBase, AbcMutableSet):
         with NoTracing():
             if not isinstance(x, AbcSet):
                 return NotImplemented
-            return ShellMutableSet(
-                LazySetCombination(
-                    lambda x, y: y and not x, self._inner, _force_arg_to_set(x)
-                )
+            difference = LazySetCombination(
+                lambda x, y: y and not x, self._inner, _force_arg_to_set(x)
             )
+            return _reflected_result(x, ShellMutableSet(difference))
 
     def __ior__(self, x):
         with NoTracing():
@@ -715,17 +724,11 @@ class SymbolicFrozenSet(SymbolicDictOrSet, FrozenSetBase):
     def __and__(self, other):
         return self._set_op("__and__", other)
 
-    __rand__ = __and__
-
     def __or__(self, other):
         return self._set_op("__or__", other)
 
-    __ror__ = __or__
-
     def __xor__(self, other):
         return self._set_op("__xor__", other)
-
-    __rxor__ = __xor__
 
     def __sub__(self, other):
         return self._set_op("__sub__", other)

@@ -4,7 +4,7 @@ import sys
 from collections import Counter, defaultdict, deque, namedtuple
 from copy import deepcopy
 from inspect import Parameter, Signature
-from typing import Callable, Counter, DefaultDict, Deque, Dict, NamedTuple, Tuple
+from typing import Callable, Counter, DefaultDict, Deque, Dict, List, NamedTuple, Tuple
 from unittest.mock import ANY
 
 import pytest
@@ -194,6 +194,22 @@ def test_deque_add_symbolic_to_concrete():
     with standalone_statespace as space:
         d = ListBasedDeque([1, 2]) + deque([3, 4])
         assert list(d) == [1, 2, 3, 4]
+
+
+@pytest.mark.parametrize(
+    "right_type,right_value",
+    [(List[int], [1, 2]), (Tuple[int, ...], (1, 2)), (str, "ab")],
+    ids=["list", "tuple", "str"],
+)
+def test_deque_inplace_add_symbolic_to_concrete(space, right_type, right_value):
+    d = deque([0])
+    alias = d
+    right = proxy_for_type(right_type, "right")
+    with ResumedTracing():
+        space.add(right == right_value)
+        d += right
+    assert d is alias
+    assert deep_realize(alias) == deque([0, *right_value])
 
 
 def test_deque_eq():

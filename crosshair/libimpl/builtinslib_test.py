@@ -1421,6 +1421,38 @@ def _outcome(fn):
         return type(exc)
 
 
+@pytest.mark.parametrize("right", [2, 0, -1, True, False, 2.5, 0.0, -0.0])
+@pytest.mark.parametrize("left", [1j, complex(-0.0, 2.0)])
+@pytest.mark.parametrize(
+    "op",
+    [
+        operator.add,
+        operator.sub,
+        operator.mul,
+        operator.truediv,
+        operator.pow,
+        operator.floordiv,
+        operator.mod,
+        operator.or_,
+    ],
+)
+def test_complex_left_operand(space, op, left, right):
+    symbolic_right = _pin_symbolic_to(space, "right", right)
+    with ResumedTracing():
+        actual = _outcome(lambda: realize(op(left, symbolic_right)))
+    assert actual == _outcome(lambda: op(left, right))
+
+
+@pytest.mark.parametrize("op", [operator.floordiv, operator.mod, operator.or_])
+def test_complex_left_operand_invalid_op_keeps_right_symbolic(space, op):
+    x = proxy_for_type(int, "x")
+    with ResumedTracing():
+        with pytest.raises(TypeError):
+            op(1j, x)
+        assert space.is_possible(x == 1)
+        assert space.is_possible(x == 2)
+
+
 _DIVISION_OPERANDS = [
     5.0,
     -6.0,
