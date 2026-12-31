@@ -7,6 +7,3 @@
   non-numeric durations, as CPython does.
 * ``time.time()`` and ``time.time_ns()`` no longer return unrealistically large
   values.
-* Contracts are no longer enforced inside ``gc.callbacks``. Garbage collection
-  runs at unpredictable times, so a callback that called a function with a
-  contract could stop the analysis as nondeterministic.

@@ -1,7 +1,6 @@
 import contextlib
 import copy
 import functools
-import gc
 import os
 from types import FrameType
 from typing import Callable, Dict, Mapping, Optional, Set, Tuple
@@ -189,20 +188,6 @@ if os.name == "nt":
     )
 
 
-def called_from_gc_callback(frame: Optional[FrameType]) -> bool:
-    """Report whether the frame or any of its callers is a ``gc.callbacks`` entry."""
-    codes = [
-        getattr(fn, "__code__", None)
-        for callback in gc.callbacks
-        for fn in (callback, getattr(callback, "__call__", None))
-    ]
-    while codes and frame is not None:
-        if frame.f_code in codes:
-            return True
-        frame = frame.f_back
-    return False
-
-
 class EnforcedConditions(TracingModule):
     def __init__(
         self,
@@ -301,7 +286,7 @@ class EnforcedConditions(TracingModule):
 
         if conditions is not None and not conditions.has_any():
             conditions = None
-        if conditions is None or called_from_gc_callback(frame):
+        if conditions is None:
             return None
         # debug("Enforcing conditions on", fn, " type(binding)=", type(binding_target))
         fn = self.interceptor(fn)  # conditions.fn)  # type: ignore

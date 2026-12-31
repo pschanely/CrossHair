@@ -1,5 +1,4 @@
 import abc
-import gc
 import sys
 from contextlib import ExitStack
 
@@ -93,29 +92,6 @@ class TestCore:
 
         with Enforcement():
             same_thing(CopyableWhileTracing())
-
-    @pytest.mark.parametrize("use_callable_object", [False, True])
-    def test_no_enforcement_in_gc_callbacks(self, use_callable_object) -> None:
-        failures = []
-
-        def call_foo(phase, info):
-            try:
-                foo(-1)
-            except PreconditionFailed as exc:
-                failures.append(exc)
-
-        class CallFoo:
-            def __call__(self, phase, info):
-                call_foo(phase, info)
-
-        callback = CallFoo() if use_callable_object else call_foo
-        gc.callbacks.append(callback)
-        try:
-            with Enforcement():
-                gc.collect()
-        finally:
-            gc.callbacks.remove(callback)
-        assert failures == []
 
 
 class BaseFooable:
