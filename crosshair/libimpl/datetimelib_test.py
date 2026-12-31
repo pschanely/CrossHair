@@ -1,4 +1,5 @@
 import calendar
+import copy
 import datetime
 
 import pytest
@@ -346,3 +347,49 @@ def test_timedelta_minus_symbolic_date(space, typ):
             delta - subtrahend
         with pytest.raises(TypeError):
             1 - delta
+
+
+@pytest.mark.parametrize("copier", [copy.copy, copy.deepcopy])
+@pytest.mark.parametrize(
+    "tzinfo",
+    [
+        None,
+        datetime.timezone.utc,
+        datetime.timezone(datetime.timedelta(hours=-5), "EST"),
+    ],
+)
+@pytest.mark.parametrize(
+    "original",
+    [
+        datetime.datetime(2020, 12, 31, 5, 6, 7, 89012),
+        datetime.datetime(2020, 1, 1, 5, fold=1),
+        datetime.time(5, 6, 7, 89012),
+        datetime.time(5, fold=1),
+        datetime.time(0),
+    ],
+)
+def test_copy_real_datetime_and_time(space, original, tzinfo, copier):
+    original = original.replace(tzinfo=tzinfo)
+    with ResumedTracing():
+        copied = copier(original)
+        assert type(copied) is type(original)
+    copied = deep_realize(copied)
+    assert repr(copied) == repr(original)
+
+
+@pytest.mark.parametrize(
+    "typ,args",
+    [
+        (datetime.datetime, (2020,)),
+        (datetime.datetime, (b"",)),
+        (datetime.datetime, ("2020-01-01",)),
+        (datetime.datetime, (datetime.datetime.min.__reduce__()[1][0], 1)),
+        (datetime.time, (b"",)),
+        (datetime.time, ("05:00",)),
+        (datetime.time, (datetime.time.min.__reduce__()[1][0], 1)),
+    ],
+)
+def test_invalid_datetime_and_time_state(space, typ, args):
+    with ResumedTracing():
+        with pytest.raises(TypeError):
+            typ(*args)
