@@ -1,4 +1,5 @@
 import re
+import sys
 from io import (
     SEEK_CUR,
     SEEK_END,
@@ -20,7 +21,11 @@ from crosshair.libimpl.builtinslib.byteslike import (
     SymbolicMemoryView,
     buffer_to_byte_seq,
 )
-from crosshair.libimpl.builtinslib.sequences import SliceView, as_index
+from crosshair.libimpl.builtinslib.sequences import (
+    SequenceConcatenation,
+    SliceView,
+    as_index,
+)
 from crosshair.tracers import NoTracing
 from crosshair.util import (
     CrossHairValue,
@@ -461,6 +466,33 @@ def _make_byte_array(seq: object) -> SymbolicByteArray:
         return SymbolicByteArray(seq)
 
 
+def _concrete_bytes(value: object) -> Optional[bytes]:
+    with NoTracing():
+        if type(value) is bytes:
+            return value
+        if type(value) is bytearray:
+            return bytes(value)
+        if isinstance(value, (list, tuple)):
+            if all(type(item) is int for item in value):
+                try:
+                    return bytes(value)
+                except ValueError:
+                    return None
+            return None
+        if isinstance(value, (SymbolicBytes, SymbolicByteArray)):
+            return _concrete_bytes(value.inner)
+        if isinstance(value, SliceView):
+            if type(value.start) is not int or type(value.stop) is not int:
+                return None
+            base = _concrete_bytes(value.seq)
+            return None if base is None else base[value.start : value.stop]
+        if isinstance(value, SequenceConcatenation):
+            first = _concrete_bytes(value._first)
+            second = _concrete_bytes(value._second)
+            return None if first is None or second is None else first + second
+        return None
+
+
 class BackedBytesIO(BufferedIOBase, CrossHairValue):
     @assert_tracing(True)
     def __init__(
@@ -481,6 +513,8 @@ class BackedBytesIO(BufferedIOBase, CrossHairValue):
 
     def __repr__(self):
         with NoTracing():
+            if "_contents" not in self.__dict__:
+                return object.__repr__(self)
             contents = realize(SymbolicBytes(self._contents))
             pos = realize(self._pos)
         if pos == 0:
@@ -490,9 +524,12 @@ class BackedBytesIO(BufferedIOBase, CrossHairValue):
     def __ch_pytype__(self):
         return BytesIO
 
-    def _snapshot(self) -> SymbolicBytes:
+    def _snapshot(self) -> bytes:
         with NoTracing():
-            return SymbolicBytes(self._contents)
+            concrete = _concrete_bytes(self._contents)
+            if concrete is not None:
+                return concrete
+            return SymbolicBytes(self._contents)  # type: ignore[return-value]
 
     def __ch_realize__(self) -> BytesIO:
         with NoTracing():
@@ -520,7 +557,7 @@ class BackedBytesIO(BufferedIOBase, CrossHairValue):
         self._exports = 0
 
     def __deepcopy__(self, memo: Dict) -> "BackedBytesIO":
-        new = object.__new__(BackedBytesIO)
+        new = BackedBytesIO.__new__(BackedBytesIO)
         new._contents = _make_byte_array(self._contents.inner)
         new._pos = self._pos
         new._exports = 0
@@ -542,6 +579,9 @@ class BackedBytesIO(BufferedIOBase, CrossHairValue):
 
     def close(self) -> None:
         if self.closed:
+            return
+        if "_exports" not in self.__dict__:
+            super().close()
             return
         self._check_exports()
         super().close()
@@ -571,7 +611,7 @@ class BackedBytesIO(BufferedIOBase, CrossHairValue):
 
     def getvalue(self) -> bytes:
         self._check_closed()
-        return self._snapshot()  # type: ignore[return-value]
+        return self._snapshot()
 
     def getbuffer(self) -> memoryview:
         self._check_closed()
@@ -594,7 +634,7 @@ class BackedBytesIO(BufferedIOBase, CrossHairValue):
         contents, pos = self._snapshot(), self._pos
         ret = contents[pos:end]
         self._pos = pos + len(ret)
-        return ret  # type: ignore[return-value]
+        return ret
 
     def read(self, size: Optional[int] = -1) -> bytes:
         return self._read(size)
@@ -611,7 +651,7 @@ class BackedBytesIO(BufferedIOBase, CrossHairValue):
             end = idx + 1
         ret = contents[pos:end]
         self._pos = pos + len(ret)
-        return ret  # type: ignore[return-value]
+        return ret
 
     def readlines(self, hint: Optional[int] = -1) -> list:
         self._check_closed()
@@ -647,9 +687,12 @@ class BackedBytesIO(BufferedIOBase, CrossHairValue):
         return n_real
 
     def write(self, b: object) -> int:
+        if sys.version_info >= (3, 13):
+            seq = _bytes_like_sequence(b)
         self._check_closed()
         self._check_exports()
-        seq = _bytes_like_sequence(b)
+        if sys.version_info < (3, 13):
+            seq = _bytes_like_sequence(b)
         write_len = len(seq)
         if write_len == 0:
             return 0
@@ -694,12 +737,16 @@ class BackedBytesIO(BufferedIOBase, CrossHairValue):
         return pos
 
     def truncate(self, size: Optional[int] = None) -> int:
+        if sys.version_info >= (3, 14):
+            self._check_closed()
+            self._check_exports()
         if size is None:
             size = self._pos
         else:
             size = _as_io_index(size, "argument should be integer or None")
-        self._check_closed()
-        self._check_exports()
+        if sys.version_info < (3, 14):
+            self._check_closed()
+            self._check_exports()
         if size < 0:
             raise ValueError(f"negative size value {realize(size)}")
         if size < len(self._contents):
@@ -744,7 +791,8 @@ def _string_io(initial_value: str = "", newline="\n"):
 
 def make_bytes_io(factory: SymbolicFactory) -> BackedBytesIO:
     contents = factory(bytes)
-    return BackedBytesIO(contents)
+    with ResumedTracing():
+        return BackedBytesIO(contents)
 
 
 def _bytes_io(initial_bytes: object = b""):
