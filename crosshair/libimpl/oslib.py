@@ -4,6 +4,7 @@ from typing import Any, Callable, List, Tuple
 
 from crosshair.core import register_patch, with_realized_args
 from crosshair.tracers import NoTracing
+from crosshair.util import CrossHairValue
 
 
 def _posix_splitroot(p: Any) -> Tuple[Any, Any, Any]:
@@ -126,15 +127,22 @@ def _nt_normpath(path: Any) -> Any:
     return prefix + sep.join(comps)
 
 
+def _fspath_if_pathlike(value: Any) -> Any:
+    return os.fspath(value) if isinstance(value, os.PathLike) else value
+
+
 def _native_unless_symbolic(
-    native_fn: Callable[[Any], Any], python_fn: Callable[[Any], Any]
-) -> Callable[[Any], Any]:
-    def call_native_unless_symbolic(path: Any) -> Any:
-        path = os.fspath(path)
+    native_fn: Callable[..., Any], python_fn: Callable[..., Any]
+) -> Callable[..., Any]:
+    def call_native_unless_symbolic(*args: Any, **kwargs: Any) -> Any:
+        args = tuple(_fspath_if_pathlike(arg) for arg in args)
+        kwargs = {name: _fspath_if_pathlike(arg) for name, arg in kwargs.items()}
         with NoTracing():
-            if type(path) in (str, bytes):
-                return native_fn(path)
-        return python_fn(path)
+            if not any(
+                isinstance(arg, CrossHairValue) for arg in (*args, *kwargs.values())
+            ):
+                return native_fn(*args, **kwargs)
+        return python_fn(*args, **kwargs)
 
     return call_native_unless_symbolic
 

@@ -39,6 +39,11 @@ needs_splitroot = pytest.mark.skipif(
     reason="os.path.splitroot and its drive parsing were added in 3.12",
 )
 
+needs_native_splitroot_keyword = pytest.mark.skipif(
+    not (3, 13) <= sys.version_info < (3, 15),
+    reason="the native os.path.splitroot only takes a keyword on 3.13 and 3.14",
+)
+
 
 @needs_splitroot
 @pytest.mark.parametrize("path", _POSIX_PATHS)
@@ -91,6 +96,62 @@ def test_normpath_keeps_symbolic_str(space):
         space.add(len(path) == 1)
         space.add(ord(path) >= ord("a"))
         normalized = posixpath.normpath(path)
+        assert space.is_possible(normalized == "a")
+        assert space.is_possible(normalized == "b")
+
+
+class _StrSubclass(str):
+    pass
+
+
+class _BytesSubclass(bytes):
+    pass
+
+
+class _PathLike:
+    def __init__(self, path):
+        self.path = path
+
+    def __fspath__(self):
+        return self.path
+
+
+@needs_native_splitroot_keyword
+def test_splitroot_accepts_its_native_keyword(space):
+    path = proxy_for_type(str, "path")
+    with ResumedTracing():
+        space.add(path == "/a")
+        assert os.path.splitroot(p="a") == ("", "", "a")
+        assert os.path.splitroot(p=path) == ("", "/", "a")
+
+
+def test_normpath_accepts_its_native_keyword(space):
+    path = proxy_for_type(str, "path")
+    with ResumedTracing():
+        space.add(path == "a")
+        assert os.path.normpath(path="a") == "a"
+        assert os.path.normpath(path=path) == "a"
+
+
+@needs_splitroot
+@pytest.mark.parametrize("path", [_StrSubclass("a"), _BytesSubclass(b"a")])
+def test_splitroot_on_a_concrete_subclass_matches_native(space, path):
+    expected_type = type(os.path.splitroot(path)[2])
+    with ResumedTracing():
+        rest = os.path.splitroot(path)[2]
+    assert type(rest) is expected_type
+
+
+@pytest.mark.skipif(
+    os.name == "nt" and sys.version_info < (3, 12),
+    reason="arguments are realized on Windows before 3.12",
+)
+def test_normpath_of_pathlike_holding_a_symbolic_str(space):
+    path = proxy_for_type(str, "path")
+    with ResumedTracing():
+        space.add(len(path) == 1)
+        space.add(ord(path) >= ord("a"))
+        normalized = os.path.normpath(_PathLike(path))
         assert space.is_possible(normalized == "a")
         assert space.is_possible(normalized == "b")
 

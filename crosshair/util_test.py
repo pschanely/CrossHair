@@ -205,7 +205,7 @@ class Wrapper:
 @pytest.mark.parametrize(
     "transform,item_repr",
     [
-        (str, "[1, 2]"),
+        (str, "[1, 2]"),  # type: ignore[list-item]
         (repr, "'[1, 2]'"),
         (ascii, "'[1, 2]'"),
         (str.strip, "[1, 2]"),

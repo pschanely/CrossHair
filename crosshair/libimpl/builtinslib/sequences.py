@@ -1,6 +1,7 @@
 import collections
 import itertools
 import operator as ops
+import sys
 from numbers import Integral
 from typing import (
     Any,
@@ -53,6 +54,7 @@ from crosshair.util import (
     CrossHairValue,
     EmulatesTypeAttributes,
     assert_tracing,
+    fully_qualified_name,
     is_hashable,
     is_iterable,
     name_of_type,
@@ -80,8 +82,15 @@ def as_index(value: object, not_indexable_message: Optional[str] = None) -> int:
     with NoTracing():
         if isinstance(indexed, (int, SymbolicIntable)):
             return indexed  # type: ignore
-        returned = name_of_type(python_type(indexed))
-    raise TypeError(f"__index__ returned non-int (type {returned})")
+        returned_type = python_type(indexed)
+        if sys.version_info >= (3, 15):
+            message = (
+                f"{fully_qualified_name(python_type(value))}.__index__() must return"
+                f" an int, not {fully_qualified_name(returned_type)}"
+            )
+        else:
+            message = f"__index__ returned non-int (type {name_of_type(returned_type)})"
+    raise TypeError(message)
 
 
 @assert_tracing(True)
@@ -1226,6 +1235,8 @@ class SymbolicBoundedIntTuple(collections.abc.Sequence):
     def _create_up_to(self, size: int) -> None:
         new_var_queue = self._new_var_queue
         num_to_add = size - len(self._created_vars)
+        if num_to_add <= 0:
+            return
         if len(new_var_queue) < num_to_add:
             self._queue_up_to(size)
         self._new_var_queue = new_var_queue[num_to_add:]

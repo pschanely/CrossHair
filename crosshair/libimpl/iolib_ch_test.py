@@ -15,6 +15,12 @@ def _do_something(s: Union[StringIO, BackedStringIO], opname: str) -> object:
         return s.closed
     elif opname == "flush":
         s.flush()
+    elif opname == "getvalue":
+        return s.getvalue()
+    elif opname == "line_buffering":
+        return s.line_buffering
+    elif opname == "newlines":
+        return s.newlines
     elif opname == "read":
         return s.read()
     elif opname == "readlines":
@@ -115,6 +121,16 @@ def check_stringio_seek_readline(s: StringIO, pos: int, limit: Optional[int]):
         return (s.readline(limit), s.tell())
 
     return compare_returns(seek_readline, s, pos, limit)
+
+
+def check_stringio_seek_truncate(s: StringIO, pos: int, size: Optional[int]):
+    """post: _"""
+
+    def seek_truncate(s, pos: int, size: Optional[int]) -> Tuple[int, int, str]:
+        s.seek(pos)
+        return (s.truncate(size), s.tell(), s.getvalue())
+
+    return compare_returns(seek_truncate, s, pos, size)
 
 
 def check_stringio_write_newlines(newline_mode: Optional[str], ws: str):
