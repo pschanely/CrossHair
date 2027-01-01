@@ -1357,3 +1357,100 @@ def test_list_extend_with_str_then_slice() -> None:
         return xs[2:]
 
     check_states(f, POST_FAIL)
+
+
+def _outcome(operation, *args):
+    try:
+        return operation(*args)
+    except Exception as exc:
+        return (type(exc), str(exc))
+
+
+_LIST_MUTATIONS = {
+    "nothing": lambda xs: None,
+    "append": lambda xs: xs.append(9),
+    "extend": lambda xs: xs.extend([8, 9]),
+    "extend-empty": lambda xs: xs.extend([]),
+    "insert-front": lambda xs: xs.insert(0, 9),
+    "pop": lambda xs: xs.pop(),
+    "pop-front": lambda xs: xs.pop(0),
+    "remove": lambda xs: xs.remove(1),
+    "delitem-slice": lambda xs: xs.__delitem__(slice(0, 2)),
+    "delitem-step": lambda xs: xs.__delitem__(slice(None, None, 2)),
+    "setitem": lambda xs: xs.__setitem__(1, 9),
+    "setitem-slice": lambda xs: xs.__setitem__(slice(0, 1), [7, 8, 9]),
+    "setitem-step": lambda xs: xs.__setitem__(slice(None, None, 2), [8, 9]),
+    "clear": lambda xs: xs.clear(),
+    "reverse": lambda xs: xs.reverse(),
+    "sort": lambda xs: xs.sort(reverse=True),
+    "iadd": lambda xs: xs.__iadd__([9]),
+    "imul-0": lambda xs: xs.__imul__(0),
+    "imul-1": lambda xs: xs.__imul__(1),
+    "imul-2": lambda xs: xs.__imul__(2),
+}
+
+
+def _symbolic_list_of(space, contents):
+    xs = proxy_for_type(List[int], "xs")
+    with ResumedTracing():
+        space.add(len(xs) == len(contents))
+        for index, item in enumerate(contents):
+            space.add(xs[index] == item)
+    return xs
+
+
+@pytest.mark.parametrize(
+    "make_list",
+    [lambda space, contents: ShellMutableSequence(contents), _symbolic_list_of],
+    ids=["concrete", "symbolic"],
+)
+@pytest.mark.parametrize("make_iterator", [iter, reversed], ids=["iter", "reversed"])
+@pytest.mark.parametrize(
+    "contents, num_consumed",
+    [([], 0), ([], 1), ([1, 2, 3], 0), ([1, 2, 3], 1), ([1, 2, 3], 3), ([1, 2, 3], 4)],
+    ids=["empty", "empty-exhausted", "unstarted", "started", "consumed", "exhausted"],
+)
+@pytest.mark.parametrize("mutate", _LIST_MUTATIONS.values(), ids=_LIST_MUTATIONS)
+def test_list_mutation_during_iteration(
+    space, mutate, contents, num_consumed, make_iterator, make_list
+):
+    def consume_and_mutate(xs):
+        iterator = make_iterator(xs)
+        consumed = [next(iterator, None) for _ in range(num_consumed)]
+        _outcome(mutate, xs)
+        return (consumed, _outcome(list, iterator), list(xs))
+
+    expected = consume_and_mutate(list(contents))
+    xs = make_list(space, contents[:])
+    with ResumedTracing():
+        actual = deep_realize(consume_and_mutate(xs))
+    assert actual == expected
+
+
+def test_list_remove_during_iteration_skips_items():
+    def f(xs: List[int]) -> int:
+        """
+        pre: len(xs) == 4
+        post: _ == 2
+        """
+        for x in xs:
+            xs.remove(x)
+        return len(xs)
+
+    check_states(f, CONFIRMED)
+
+
+def test_list_append_during_iteration_visits_new_items():
+    def f(xs: List[int]) -> int:
+        """
+        pre: 0 < len(xs) < 3
+        post: _ == 4
+        """
+        visited = 0
+        for x in xs:
+            visited += 1
+            if len(xs) < 4:
+                xs.append(x)
+        return visited
+
+    check_states(f, CONFIRMED)

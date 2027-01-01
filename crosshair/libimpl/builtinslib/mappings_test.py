@@ -17,10 +17,12 @@ import pytest
 import typing_extensions
 
 from crosshair.core import (
+    analyze_function,
     deep_realize,
     pin_to,
     proxy_for_type,
     realize,
+    run_checkables,
     standalone_statespace,
 )
 from crosshair.libimpl.builtinslib.mappings import ShellMutableMap, SimpleDict
@@ -862,3 +864,130 @@ def test_dict_nan_equality_uses_identity(space):
         d_sym_val = dict([(1, sym_nan)])
         assert d_sym_val == {1: sym_nan}
         assert realize(d_sym_val == {1: other_nan}) is False
+
+
+def _outcome(operation, *args):
+    try:
+        return operation(*args)
+    except Exception as exc:
+        return (type(exc), str(exc))
+
+
+_DICT_MUTATIONS = {
+    "nothing": lambda d: None,
+    "setitem-new": lambda d: d.__setitem__(9, 90),
+    "setitem-existing": lambda d: d.__setitem__(2, 90),
+    "delitem": lambda d: d.__delitem__(2),
+    "pop": lambda d: d.pop(2),
+    "pop-missing": lambda d: d.pop(42, None),
+    "popitem": lambda d: d.popitem(),
+    "clear": lambda d: d.clear(),
+    "update-new": lambda d: d.update({9: 90}),
+    "update-existing": lambda d: d.update({2: 90}),
+    "setdefault-new": lambda d: d.setdefault(9, 90),
+    "setdefault-existing": lambda d: d.setdefault(2, 90),
+    "ior-new": lambda d: d.__ior__({9: 90}),
+}
+
+_DICT_ITERATORS = {
+    "iter": iter,
+    "reversed": reversed,
+    "values": lambda d: iter(d.values()),
+    "items": lambda d: iter(d.items()),
+    "reversed-keys": lambda d: reversed(d.keys()),
+}
+
+
+@pytest.mark.parametrize(
+    "make_dict",
+    [
+        lambda items: SimpleDict(items),
+        lambda items: ShellMutableMap(SimpleDict(items)),
+    ],
+    ids=["SimpleDict", "ShellMutableMap"],
+)
+@pytest.mark.parametrize("make_iterator", _DICT_ITERATORS.values(), ids=_DICT_ITERATORS)
+@pytest.mark.parametrize(
+    "contents, num_consumed",
+    [({}, 0), ({}, 1), ({1: 10, 2: 20, 3: 30}, 0), ({1: 10, 2: 20, 3: 30}, 1)]
+    + [({1: 10, 2: 20, 3: 30}, 3), ({1: 10, 2: 20, 3: 30}, 4)],
+    ids=["empty", "empty-exhausted", "unstarted", "started", "consumed", "exhausted"],
+)
+@pytest.mark.parametrize("mutate", _DICT_MUTATIONS.values(), ids=_DICT_MUTATIONS)
+def test_dict_mutation_during_iteration(
+    space, mutate, contents, num_consumed, make_iterator, make_dict
+):
+    def consume_and_mutate(d):
+        iterator = make_iterator(d)
+        consumed = [next(iterator, None) for _ in range(num_consumed)]
+        _outcome(mutate, d)
+        return (consumed, _outcome(list, iterator), dict(d))
+
+    expected = consume_and_mutate(dict(contents))
+    symbolic = make_dict(list(contents.items()))
+    with ResumedTracing():
+        actual = deep_realize(consume_and_mutate(symbolic))
+    assert actual == expected
+
+
+def test_dict_delete_during_iteration_raises():
+    def f(d: Dict[int, int]) -> None:
+        """
+        pre: len(d) > 0
+        post: True
+        """
+        for k in d:
+            del d[k]
+
+    messages = run_checkables(analyze_function(f))
+    assert [m.state for m in messages] == [MessageType.EXEC_ERR]
+    assert "dictionary changed size during iteration" in messages[0].message
+
+
+def test_dict_value_change_during_iteration_does_not_raise():
+    def f(d: Dict[int, int]) -> None:
+        """
+        pre: len(d) <= 2
+        post: True
+        """
+        for k in d:
+            d[k] += 1
+
+    check_states(f, CONFIRMED)
+
+
+def test_dict_resize_error_repeats_after_size_is_restored(space):
+    def consume_resize_and_restore(d):
+        iterator = iter(d)
+        next(iterator)
+        d[9] = 90
+        first = _outcome(next, iterator)
+        del d[9]
+        return (first, _outcome(next, iterator))
+
+    expected = consume_resize_and_restore({1: 10, 2: 20})
+    symbolic = ShellMutableMap(SimpleDict([(1, 10), (2, 20)]))
+    with ResumedTracing():
+        actual = consume_resize_and_restore(symbolic)
+    assert actual == expected
+
+
+def test_dict_key_replaced_during_iteration_continues(space):
+    def replace_key_during_iteration(d):
+        seen = []
+        for k in d:
+            seen.append(k)
+            if k == 2:
+                del d[1]
+                d[4] = 40
+            if k == 3:
+                break
+        return (seen, dict(d))
+
+    expected = replace_key_during_iteration({1: 10, 2: 20, 3: 30})
+    symbolic = ShellMutableMap(SimpleDict([(1, 10)]))
+    symbolic[2] = 20
+    symbolic[3] = 30
+    with ResumedTracing():
+        actual = deep_realize(replace_key_during_iteration(symbolic))
+    assert actual == expected

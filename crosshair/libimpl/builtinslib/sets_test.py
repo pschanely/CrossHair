@@ -7,7 +7,15 @@ from typing import Dict, FrozenSet, Set, Union
 import pytest
 
 from crosshair import type_repo
-from crosshair.core import pin_to, proxy_for_type, realize, standalone_statespace
+from crosshair.core import (
+    analyze_function,
+    deep_realize,
+    pin_to,
+    proxy_for_type,
+    realize,
+    run_checkables,
+    standalone_statespace,
+)
 from crosshair.libimpl.builtinslib import smt_not
 from crosshair.libimpl.builtinslib.sets import (
     LazySetCombination,
@@ -17,6 +25,7 @@ from crosshair.libimpl.builtinslib.sets import (
 from crosshair.options import AnalysisOptionSet
 from crosshair.statespace import (
     CANNOT_CONFIRM,
+    CONFIRMED,
     POST_FAIL,
     MessageType,
     StateSpace,
@@ -618,3 +627,75 @@ def test_set_nan_membership_uses_identity(space):
         s_sym.add(sym_nan)
         assert realize(sym_nan in s_sym) is True
         assert realize(other_nan in s_sym) is False
+
+
+def _outcome(operation, *args):
+    try:
+        return operation(*args)
+    except Exception as exc:
+        return (type(exc), str(exc))
+
+
+_SET_MUTATIONS = {
+    "nothing": lambda s: None,
+    "add-new": lambda s: s.add(9),
+    "add-existing": lambda s: s.add(2),
+    "discard": lambda s: s.discard(2),
+    "discard-missing": lambda s: s.discard(42),
+    "remove": lambda s: s.remove(2),
+    "pop": lambda s: s.pop(),
+    "clear": lambda s: s.clear(),
+    "update-new": lambda s: s.update([9]),
+    "update-existing": lambda s: s.update([2]),
+    "difference_update": lambda s: s.difference_update([2]),
+    "intersection_update": lambda s: s.intersection_update([2, 3]),
+    "symmetric_difference_update": lambda s: s.symmetric_difference_update([9]),
+    "ior": lambda s: s.__ior__({9}),
+    "isub": lambda s: s.__isub__({2}),
+}
+
+
+@pytest.mark.parametrize(
+    "contents, num_consumed",
+    [([], 0), ([], 1), ([1, 2, 3], 0), ([1, 2, 3], 1), ([1, 2, 3], 3), ([1, 2, 3], 4)],
+    ids=["empty", "empty-exhausted", "unstarted", "started", "consumed", "exhausted"],
+)
+@pytest.mark.parametrize("mutate", _SET_MUTATIONS.values(), ids=_SET_MUTATIONS)
+def test_set_mutation_during_iteration(space, mutate, contents, num_consumed):
+    def consume_and_mutate(s):
+        iterator = iter(s)
+        consumed = [next(iterator, None) for _ in range(num_consumed)]
+        _outcome(mutate, s)
+        return (consumed, _outcome(list, iterator), set(s))
+
+    expected = consume_and_mutate(set(contents))
+    symbolic = ShellMutableSet(contents)
+    with ResumedTracing():
+        actual = deep_realize(consume_and_mutate(symbolic))
+    assert actual == expected
+
+
+def test_set_discard_during_iteration_raises():
+    def f(s: Set[int]) -> None:
+        """
+        pre: len(s) > 0
+        post: True
+        """
+        for item in s:
+            s.discard(item)
+
+    messages = run_checkables(analyze_function(f))
+    assert [m.state for m in messages] == [MessageType.EXEC_ERR]
+    assert "Set changed size during iteration" in messages[0].message
+
+
+def test_set_add_existing_during_iteration_does_not_raise():
+    def f(s: Set[int]) -> None:
+        """
+        pre: len(s) <= 2
+        post: True
+        """
+        for item in s:
+            s.add(item)
+
+    check_states(f, CONFIRMED)
