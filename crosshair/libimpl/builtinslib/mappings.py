@@ -6,6 +6,7 @@ from types import MappingProxyType
 from typing import (
     TYPE_CHECKING,
     Any,
+    Iterator,
     List,
     MutableMapping,
     MutableSequence,
@@ -49,6 +50,7 @@ from crosshair.util import (
     CrossHairInternal,
     EmulatesTypeAttributes,
     IgnoreAttempt,
+    ResizeCheckingIterator,
     is_iterable,
     type_arg_of,
 )
@@ -64,6 +66,10 @@ class DictViewBase(EmulatesTypeAttributes):
     def _native_view(self, native_dict: dict) -> Any:
         """The native view of ``native_dict`` that this view emulates."""
 
+    @abstractmethod
+    def _element_for_key(self, key: Any) -> Any:
+        """The element of this view that corresponds to ``key`` in the mapping."""
+
     def __ch_pytype__(self):
         return type(self._native_view({}))
 
@@ -73,8 +79,11 @@ class DictViewBase(EmulatesTypeAttributes):
     def __ch_deep_realize__(self, memo):
         return self._native_view(deep_realize(self._mapping, memo))
 
-    def __reversed__(self):
-        return reversed(list(self))
+    def __iter__(self) -> Iterator:
+        return map(self._element_for_key, iter(self._mapping))
+
+    def __reversed__(self) -> Iterator:
+        return map(self._element_for_key, reversed(self._mapping))
 
     def __repr__(self):
         return f"{self.__class__.__name__}({list(self)!r})"
@@ -88,15 +97,24 @@ class dict_values(DictViewBase, collections.abc.ValuesView):
     def _native_view(self, native_dict: dict) -> Any:
         return native_dict.values()
 
+    def _element_for_key(self, key: Any) -> Any:
+        return self._mapping[key]
+
 
 class dict_keys(DictViewBase, collections.abc.KeysView):
     def _native_view(self, native_dict: dict) -> Any:
         return native_dict.keys()
 
+    def _element_for_key(self, key: Any) -> Any:
+        return key
+
 
 class dict_items(DictViewBase, collections.abc.ItemsView):
     def _native_view(self, native_dict: dict) -> Any:
         return native_dict.items()
+
+    def _element_for_key(self, key: Any) -> Any:
+        return (key, self._mapping[key])
 
     def __contains__(self, item):
         if not isinstance(item, tuple) or len(item) != 2:
@@ -110,6 +128,21 @@ class dict_items(DictViewBase, collections.abc.ItemsView):
 
 
 class MapBase(collections.abc.MutableMapping, EmulatesTypeAttributes):
+    if TYPE_CHECKING:
+        _size_delta: int
+
+    def _resize_checked(self, keys: Iterator) -> Iterator:
+        """
+        Wrap ``keys``, an iterator over this mapping's keys, to raise ``RuntimeError``
+        once the size of this mapping differs from its current size.
+        """
+        size_delta = self._size_delta
+        return ResizeCheckingIterator(
+            keys,
+            lambda: self._size_delta != size_delta,
+            "dictionary changed size during iteration",
+        )
+
     def __eq__(self, other):
         # Make our own __eq__ because the one in abc will hash all of our keys.
         if not isinstance(other, collections.abc.Mapping):
@@ -214,6 +247,7 @@ class SimpleDict(MapBase):
         ``contents`` is assumed to not have duplicate keys.
         """
         self.contents_ = contents
+        self._size_delta = 0
 
     def _index_of(self, key) -> Optional[int]:
         check_hashable(key)
@@ -235,6 +269,7 @@ class SimpleDict(MapBase):
         idx = self._index_of(key)
         if idx is None:
             self.contents_.append((key, value))
+            self._size_delta += 1
         else:
             self.contents_[idx] = (self.contents_[idx][0], value)
 
@@ -243,12 +278,13 @@ class SimpleDict(MapBase):
         if idx is None:
             raise KeyError
         del self.contents_[idx]
+        self._size_delta -= 1
 
     def __iter__(self):
-        return (k for (k, v) in self.contents_)
+        return self._resize_checked(k for (k, v) in self.contents_)
 
     def __reversed__(self):
-        return (k for (k, v) in reversed(self.contents_))
+        return self._resize_checked(k for (k, v) in reversed(self.contents_))
 
     def __bool__(self):
         return (len(self.contents_) > 0).__bool__()
@@ -260,6 +296,7 @@ class SimpleDict(MapBase):
         if not self.contents_:
             raise KeyError
         k, v = self.contents_.pop()
+        self._size_delta -= 1
         return (k, v)
 
     def copy(self):
@@ -283,8 +320,9 @@ class ShellMutableMap(MapBase, collections.abc.MutableMapping):
     def __init__(self, inner: Mapping):
         self._inner = inner
         self._patches: MutableMapping = SimpleDict([])
-        self._appended: MutableMapping = SimpleDict([])
+        self._appended = SimpleDict([])
         self._len = inner.__len__()
+        self._size_delta = 0
 
     def _is_unmodified(self) -> bool:
         return not self._patches and not self._appended
@@ -311,21 +349,24 @@ class ShellMutableMap(MapBase, collections.abc.MutableMapping):
             return ret
 
     def __reversed__(self):
-        return self._reversed()
+        return self._resize_checked(self._reversed())
 
     def _reversed(self):
-        yield from reversed(self._appended)
+        yield from (k for k, _ in reversed(self._appended.contents_))
         deleted = self._deleted_keys()  # check against list to avoid hash
         for k in reversed(self._inner):
             if k not in deleted:
                 yield k
 
     def __iter__(self):
+        return self._resize_checked(self._keys())
+
+    def _keys(self) -> Iterator:
         deleted = self._deleted_keys()  # check against list to avoid hash
         for k in self._inner:
             if k not in deleted:
                 yield k
-        yield from self._appended
+        yield from (k for k, _ in self._appended.contents_)
 
     def __eq__(self, other):
         if self._is_unmodified():
@@ -364,6 +405,7 @@ class ShellMutableMap(MapBase, collections.abc.MutableMapping):
             return
         appended[key] = val
         self._len += 1
+        self._size_delta += 1
 
     def __delitem__(self, key):
         appended = self._appended
@@ -377,6 +419,7 @@ class ShellMutableMap(MapBase, collections.abc.MutableMapping):
                 raise KeyError
             self._patches[key] = _DELETED
         self._len -= 1
+        self._size_delta -= 1
 
     def pop(self, key, default=_MISSING):
         # CPython checks the empty case before attempting to hash the key.

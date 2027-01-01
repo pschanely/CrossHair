@@ -35,6 +35,7 @@ from typing import (
     Generator,
     Generic,
     Iterable,
+    Iterator,
     List,
     Mapping,
     MutableMapping,
@@ -684,6 +685,44 @@ def renamed_function(fn: FunctionType, new_name: str):
 
 
 _T = TypeVar("_T")
+
+
+class ResizeCheckingIterator(Iterator[_T]):
+    """
+    Iterate over ``items``, raising ``RuntimeError(message)`` if ``resized()``.
+
+    ``resized()`` is called each time the next item is requested, up to and
+    including the request that finds ``items`` exhausted. Once raised, the error
+    is raised for every later request.
+    """
+
+    def __init__(self, items: Iterator[_T], resized: Callable[[], bool], message: str):
+        self._items: Optional[Iterator[_T]] = items
+        self._resized = resized
+        self._message = message
+        self._failed = False
+
+    def __iter__(self) -> "ResizeCheckingIterator[_T]":
+        return self
+
+    def __next__(self) -> _T:
+        if self._items is None:
+            raise StopIteration
+        if self._failed or self._resized():
+            self._failed = True
+            raise RuntimeError(self._message)
+        try:
+            return next(self._items)
+        except StopIteration:
+            self._items = None
+            raise
+
+    def close(self) -> None:
+        """Stop iterating, closing ``items`` if it has a ``close()`` method."""
+        items, self._items = self._items, None
+        close = getattr(items, "close", None)
+        if close is not None:
+            close()
 
 
 class DynamicScopeVar(Generic[_T]):

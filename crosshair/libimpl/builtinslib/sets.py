@@ -47,6 +47,7 @@ from crosshair.util import (
     CrossHairInternal,
     CrossHairValue,
     IgnoreAttempt,
+    ResizeCheckingIterator,
     assert_tracing,
     is_iterable,
     name_of_type,
@@ -370,9 +371,27 @@ class ShellMutableSet(SetBase, AbcMutableSet):
     def __contains__(self, x):
         return self._inner.__contains__(x)
 
-    def __iter__(self):
+    def __iter__(self) -> Iterator:
         # TODO: replace _inner after iteration (to avoid recalculation of lazy sub-sets)
-        return self._inner.__iter__()
+        original = self._inner
+        original_len: Optional[int] = None
+        same_size = original
+
+        def resized() -> bool:
+            nonlocal original_len, same_size
+            current = self._inner
+            if current is same_size:
+                return False
+            if original_len is None:
+                original_len = len(original)
+            if len(current) != original_len:
+                return True
+            same_size = current
+            return False
+
+        return ResizeCheckingIterator(
+            original.__iter__(), resized, "Set changed size during iteration"
+        )
 
     def __len__(self):
         return self._inner.__len__()

@@ -7,6 +7,7 @@ from typing import (
     TYPE_CHECKING,
     Any,
     Iterable,
+    Iterator,
     List,
     NamedTuple,
     Optional,
@@ -617,6 +618,47 @@ class ShellMutableSequence(ShellSequence, collections.abc.MutableSequence):
 
     def __ch_realize__(self):
         return list(tracing_iter(self.inner))
+
+    def __iter__(self) -> Iterator:
+        return self._items_from(self.inner)
+
+    def _items_from(self, inner: Sequence) -> Iterator:
+        """
+        Yield the current item at each position, stopping at the first position
+        past the end.
+
+        While ``inner`` is still the contents of this list, items come from the
+        iterator of ``inner``.
+        """
+        items = iter(inner)
+        index = 0
+        while self.inner is inner:
+            try:
+                item = next(items)
+            except StopIteration:
+                return
+            yield item
+            index += 1
+        while index < len(self.inner):
+            yield self.inner[index]
+            index += 1
+
+    def __reversed__(self) -> Iterator:
+        inner = self.inner
+        return self._items_before(inner, len(inner))
+
+    def _items_before(self, inner: Sequence, stop: int) -> Iterator:
+        """
+        Yield the current item at each position below ``stop``, from the last,
+        stopping at the first position past the end.
+
+        While ``inner`` is still the contents of this list, positions are not
+        checked against the current length.
+        """
+        for index in reversed(range(stop)):
+            if self.inner is not inner and index >= len(self.inner):
+                return
+            yield self.inner[index]
 
     def __setitem__(self, k, v):
         inner = self.inner
