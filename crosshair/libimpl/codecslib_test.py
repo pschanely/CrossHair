@@ -232,3 +232,46 @@ def test_decode_e2e():
         return byts.decode("utf-8", errors="strict")
 
     check_states(f, POST_FAIL)
+
+
+@pytest.mark.parametrize("encoding", [*_ENCODINGS, "cp858"])
+def test_write_symbolic_str_to_native_stream(space, encoding):
+    s = proxy_for_type(str, "s")
+    stream = io.BytesIO()
+    with ResumedTracing():
+        space.add(len(s) == 1)
+        space.add(ord(s[0]) < 0x80)
+        writer = codecs.getwriter(encoding)(stream)
+        writer.write("x")
+        writer.write(s)
+        realized = deep_realize(s)
+    assert stream.getvalue() == ("x" + realized).encode(encoding)
+
+
+def test_write_to_text_stream_is_rejected(space):
+    with pytest.raises(TypeError) as expected:
+        codecs.getwriter("utf-8")(io.StringIO()).write("x")
+    with ResumedTracing():
+        with pytest.raises(expected.type):
+            codecs.getwriter("utf-8")(io.StringIO()).write("x")
+
+
+@pytest.mark.parametrize("encoding", _ENCODINGS)
+def test_read_symbolic_bytes(space, encoding):
+    byts = proxy_for_type(bytes, "byts")
+    with ResumedTracing():
+        space.add(len(byts) == 1)
+        space.add(byts[0] < 0x80)
+        text = codecs.getreader(encoding)(io.BytesIO(byts)).read()
+        actual, realized = deep_realize((text, byts))
+    assert actual == realized.decode(encoding)
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "ascii"])
+def test_read_symbolic_invalid_bytes(space, encoding):
+    byts = proxy_for_type(bytes, "byts")
+    with ResumedTracing():
+        space.add(len(byts) == 1)
+        space.add(byts[0] == 0xFF)
+        with pytest.raises(UnicodeDecodeError):
+            codecs.getreader(encoding)(io.BytesIO(byts)).read()

@@ -76,6 +76,16 @@ def _getregentry(stem_encoder: Type[StemEncoder]) -> codecs.CodecInfo:
         def encode(self, input: str, errors: str = "strict") -> Tuple[bytes, int]:
             return stem_encoder.encode(input, errors)
 
+        if sys.version_info < (3, 12):
+
+            def write(self, object: str) -> None:
+                data = self.encode(object, self.errors)[0]
+                try:
+                    self.stream.write(data)
+                except TypeError:
+                    # Native streams can't read symbolic bytes before Python 3.12
+                    self.stream.write(realize(data))
+
     class StemStreamReader(codecs.StreamReader):
         def decode(self, input: Buffer, errors: str = "strict") -> Tuple[str, int]:
             return stem_encoder.decode(input, errors, final=False)

@@ -1,9 +1,15 @@
 import re
-from io import SEEK_CUR, SEEK_END, SEEK_SET, StringIO, TextIOBase
+import sys
+from io import SEEK_CUR, SEEK_END, SEEK_SET, BytesIO, StringIO, TextIOBase
 from typing import Dict, Optional, Tuple, Union
 
 from crosshair import ResumedTracing, SymbolicFactory, register_type
-from crosshair.core import deep_realize, realize, register_patch
+from crosshair.core import (
+    deep_realize,
+    realize,
+    register_patch,
+    with_realized_args,
+)
 from crosshair.libimpl.builtinslib.sequences import as_index
 from crosshair.tracers import NoTracing
 from crosshair.util import CrossHairValue, IgnoreAttempt, assert_tracing
@@ -248,4 +254,7 @@ def _string_io(initial_value: str = "", newline="\n"):
 def make_registrations() -> None:
     register_type(StringIO, make_string_io)
     register_patch(StringIO, _string_io)
+    if sys.version_info < (3, 12):
+        # The native constructor can't read symbolic bytes
+        register_patch(BytesIO, with_realized_args(BytesIO))
     # TODO: register_type io.TextIO, BytesIO, ...
