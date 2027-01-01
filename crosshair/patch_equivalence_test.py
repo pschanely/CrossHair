@@ -91,7 +91,10 @@ if sys.platform == "win32":
 # Inputs on which a patch diverges from the native function: test id -> reason.
 # xfail'd non-strict; run `pytest -rX crosshair/patch_equivalence_test.py` to spot
 # fixes (XPASS) and prune this.
-known_failures: Dict[str, str] = {}
+known_failures: Dict[str, str] = {
+    # https://github.com/pschanely/CrossHair/issues/763
+    "bytearray-_a_": "accepts a str without an encoding; CPython raises TypeError",
+}
 
 
 def _fn_sortkey(kv):

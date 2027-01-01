@@ -14,6 +14,7 @@ from crosshair.behavior_compare import (
     UNREALIZABLE,
     CallSpec,
     SkipReason,
+    compare_results,
     compare_returns,
     containers_with_same_contents,
     flexible_equal,
@@ -27,7 +28,7 @@ from crosshair.core import deep_realize, proxy_for_type
 from crosshair.core_and_libs import standalone_statespace
 from crosshair.libimpl.iolib import BackedStringIO
 from crosshair.statespace import optional_context_statespace
-from crosshair.tracers import ResumedTracing
+from crosshair.tracers import ResumedTracing, is_tracing
 from crosshair.util import CrossHairInternal
 
 
@@ -236,6 +237,14 @@ def _exhaust_stack_symbolically(a):
         raise RecursionError
 
 
+class _FailsRealization:
+    def __init__(self, exc_type=ValueError, message="cannot realize"):
+        self.exc_type, self.message = exc_type, message
+
+    def __ch_realize__(self):
+        raise self.exc_type(self.message)
+
+
 _OPAQUE = object()
 _COUNTER = itertools.count()
 
@@ -247,6 +256,7 @@ _COUNTER = itertools.count()
         (_exhaust_stack_symbolically, SkipReason.EXHAUSTED),
         (lambda a: next(_COUNTER), SkipReason.NONDETERMINISTIC),
         (lambda a: _OPAQUE, SkipReason.OPAQUE),
+        (lambda a: _FailsRealization(), SkipReason.OPAQUE),
     ],
 )
 def test_run_differential_counts_skip_reasons(fn, reason):
@@ -255,6 +265,59 @@ def test_run_differential_counts_skip_reasons(fn, reason):
     assert result.checked == 0
     assert result.skipped == Counter({reason: 2})
     assert result.divergence is None
+
+
+def _fail_realization_when_tracing(a, exc_type=ValueError, message=""):
+    if is_tracing():
+        return _FailsRealization(exc_type, message)
+    raise exc_type("from the call")
+
+
+def test_summarize_execution_records_where_the_error_came_from():
+    from_call = summarize_execution(
+        _fail_realization_when_tracing, [1], detach_path=False
+    )
+    from_realization = summarize_execution(_FailsRealization, detach_path=False)
+    assert type(from_call.exc) is ValueError
+    assert type(from_realization.exc) is ValueError
+    assert not from_call.realization_raised
+    assert from_realization.realization_raised
+    assert not from_realization.matches(from_call)
+    assert "raised while realizing the result" in from_realization.describe()
+
+
+def test_compare_results_fails_on_error_from_realizing_the_result():
+    with standalone_statespace:
+        x = proxy_for_type(int, "x")
+        with ResumedTracing():
+            comparison = compare_results(_fail_realization_when_tracing, x)
+    assert comparison.left.realization_raised
+    assert not comparison.right.realization_raised
+    assert not comparison
+
+
+def test_compare_results_fails_when_both_sides_fail_to_realize():
+    with standalone_statespace:
+        x = proxy_for_type(int, "x")
+        with ResumedTracing():
+            comparison = compare_results(lambda a: _FailsRealization(), x)
+    assert comparison.left.realization_raised
+    assert comparison.right.realization_raised
+    assert not comparison
+
+
+@pytest.mark.parametrize(
+    "exc_type,message",
+    [(ValueError, "cannot realize"), (TypeError, "SymbolicInt cannot realize")],
+)
+def test_run_differential_reports_error_from_realizing_the_result(exc_type, message):
+    def fn(a):
+        return _fail_realization_when_tracing(a, exc_type, message)
+
+    call = CallSpec(fn, "f(a)", ("a",), {"f": fn}, 0)
+    result = run_differential(call, [(1,)])
+    assert result.divergence is not None
+    assert "raised while realizing the result" in result.divergence.describe()
 
 
 def _pinned_concretely(corrupt_probes):

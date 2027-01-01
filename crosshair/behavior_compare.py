@@ -194,6 +194,8 @@ class ExecutionResult:
     # args after the function terminates:
     post_args: Sequence
     post_kwargs: Mapping[str, object]
+    # True when exc came from realizing the return value, not from the call:
+    realization_raised: bool = False
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, ExecutionResult):
@@ -201,10 +203,16 @@ class ExecutionResult:
         return self.matches(other)
 
     def matches(self, other: "ExecutionResult", max_ulps: int = 0) -> bool:
-        """Compare with ``flexible_equal``, under the given float tolerance."""
+        """
+        Compare with ``flexible_equal``, under the given float tolerance.
+
+        An exception raised by the call never matches one raised while realizing
+        the return value.
+        """
         return (
             flexible_equal(self.ret, other.ret, max_ulps)
             and type(self.exc) == type(other.exc)
+            and self.realization_raised == other.realization_raised
             and flexible_equal(self.post_args, other.post_args, max_ulps)
             and flexible_equal(self.post_kwargs, other.post_kwargs, max_ulps)
         )
@@ -215,7 +223,12 @@ class ExecutionResult:
             exc = self.exc
             exc_type = name_of_type(type(exc))
             tb = self.tb or "(missing traceback)"
-            ret = f"exc={exc_type}: {str(exc)} {tb}"
+            source = (
+                " (raised while realizing the result)"
+                if self.realization_raised
+                else ""
+            )
+            ret = f"exc={exc_type}: {str(exc)}{source} {tb}"
         else:
             ret = f"ret={self.ret!r}"
         if include_postexec:
@@ -276,6 +289,7 @@ def summarize_execution(
     ret: object = None
     exc: Optional[Exception] = None
     tbstr: Optional[str] = None
+    realization_raised = False
     try:
         possibly_symbolic_ret = fn(*args, **kwargs)
         if hasattr(possibly_symbolic_ret, "__next__"):
@@ -305,6 +319,7 @@ def summarize_execution(
             ret = deep_realize(possibly_symbolic_ret)
         except Exception as e:
             exc = e
+            realization_raised = True
     if exc is not None:
         traceback = exc.__traceback__
         exc = deep_realize(exc)
@@ -313,7 +328,7 @@ def summarize_execution(
         tbstr = ch_stack(currently_handling=exc)
         if in_debug():
             debug("hit exception:", type(exc), exc, tbstr)
-    return ExecutionResult(ret, exc, tbstr, args, kwargs)
+    return ExecutionResult(ret, exc, tbstr, args, kwargs, realization_raised)
 
 
 def _children(value: object) -> Iterable[object]:
@@ -360,7 +375,7 @@ class ResultComparison:
         return _crosshair_types_within((left.ret, left.post_args, left.post_kwargs))
 
     def __bool__(self):
-        if self.unrealized_types():
+        if self.left.realization_raised or self.unrealized_types():
             return False
         return self.left == self.right and type(self.left) == type(self.right)
 
@@ -769,9 +784,11 @@ def run_symbolic_pinned(
                 # as res.exc.  The real analysis loop reclassifies it as
                 # CrosshairUnsupported (see core.ExceptionFilter); do the same here
                 # so it reads as "op unsupported", not "the op raised TypeError".
-                if isinstance(
-                    res.exc, Exception
-                ) and suspected_proxy_intolerance_exception(res.exc):
+                if (
+                    isinstance(res.exc, Exception)
+                    and not res.realization_raised
+                    and suspected_proxy_intolerance_exception(res.exc)
+                ):
                     return SkipReason.UNSUPPORTED
                 if is_resource_exhaustion(res.exc):
                     return SkipReason.EXHAUSTED
@@ -888,6 +905,9 @@ def run_differential(
         concrete2 = summarize_execution(applier, args2, detach_path=False)
         if concrete != concrete2:
             result.skipped[SkipReason.NONDETERMINISTIC] += 1
+            continue
+        if concrete.realization_raised:
+            result.skipped[SkipReason.OPAQUE] += 1
             continue
         if concrete.exc is None and _is_opaque(concrete.ret):
             # Output is (or contains) an identity-eq value -- not value-comparable,
