@@ -22,6 +22,8 @@ from crosshair.core import (
 )
 from crosshair.libimpl.builtinslib import (
     _MISSING,
+    _NO_OVERRIDE,
+    _REFLECTED_METHOD_FOR_OP,
     SymbolicBool,
     SymbolicInt,
     invoke_dunder,
@@ -30,6 +32,7 @@ from crosshair.libimpl.builtinslib import (
     lookup_dunder,
     make_concrete_or_symbolic,
     smt_not,
+    try_subclass_reflected,
     typeable_value,
 )
 from crosshair.libimpl.builtinslib.sequences import (
@@ -123,9 +126,15 @@ class AnySymbolicStr(AbcString, EmulatesTypeAttributes):
 
     def _cmp_op(self, other, op):
         assert op in (ops.lt, ops.le, ops.gt, ops.ge)
+        res = try_subclass_reflected(str, self, other, _REFLECTED_METHOD_FOR_OP[op])
+        if res is not _NO_OVERRIDE:
+            return res
         if not isinstance(other, str):
             raise TypeError
-        if self == other:
+        eq = self._eq_str(other) if hasattr(self, "_eq_str") else NotImplemented
+        if eq is NotImplemented:
+            eq = self == other
+        if eq:
             return True if op in (ops.le, ops.ge) else False
         for mych, otherch in zip_longest(iter(self), iter(other)):
             if mych == otherch:
@@ -545,7 +554,7 @@ class LazyIntSymbolicStr(AnySymbolicStr, CrossHairValue):
         _, match, _ = self.partition(other)
         return match != ""
 
-    def __eq__(self, other):
+    def _eq_str(self, other):
         with NoTracing():
             mypoints = self._codepoints
             if isinstance(other, LazyIntSymbolicStr):
@@ -563,6 +572,21 @@ class LazyIntSymbolicStr(AnySymbolicStr, CrossHairValue):
                     return all([a == b for a, b in zip(mypoints, otherpoints)])
             with ResumedTracing():
                 return mypoints == otherpoints
+
+    def __eq__(self, other):
+        res = try_subclass_reflected(str, self, other, "__eq__")
+        if res is not _NO_OVERRIDE:
+            return res
+        return self._eq_str(other)
+
+    def __ne__(self, other):
+        res = try_subclass_reflected(str, self, other, "__ne__")
+        if res is not _NO_OVERRIDE:
+            return res
+        eq = self._eq_str(other)
+        if eq is NotImplemented:
+            return NotImplemented
+        return not bool(eq)
 
     def __getitem__(self, i):
         with NoTracing():
@@ -601,6 +625,9 @@ class LazyIntSymbolicStr(AnySymbolicStr, CrossHairValue):
             raise TypeError
 
     def __add__(self, other):
+        res = try_subclass_reflected(str, self, other, "__radd__")
+        if res is not _NO_OVERRIDE:
+            return res
         with NoTracing():
             newpoints = LazyIntSymbolicStr._force_into_codepoints(other)
             return LazyIntSymbolicStr(self._codepoints + newpoints)

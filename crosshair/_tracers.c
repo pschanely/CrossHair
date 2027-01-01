@@ -77,6 +77,7 @@ const uint8_t _ch_TRACABLE_INSTRUCTIONS[256] = {
     [UNARY_NOT] = 1,
     [SET_ADD] = 1,
     [IS_OP] = 1,
+    [COMPARE_OP] = 1,
     [MATCH_CLASS] = 1,
     [BINARY_OP] = 1,
     [CALL] = 1,

@@ -5,7 +5,7 @@ import pytest
 
 from crosshair.copyext import CopyMode, copy_failures, deepcopyext
 from crosshair.core import deep_realize, proxy_for_type
-from crosshair.libimpl.builtinslib import make_bounded_int
+from crosshair.libimpl.builtinslib import RealBasedSymbolicFloat, make_bounded_int
 from crosshair.libimpl.datetimelib import _is_leap_int
 from crosshair.statespace import CONFIRMED, EXEC_ERR, POST_FAIL, StateSpace
 from crosshair.test_util import check_states
@@ -346,3 +346,45 @@ def test_timedelta_minus_symbolic_date(space, typ):
             delta - subtrahend
         with pytest.raises(TypeError):
             1 - delta
+
+
+_ONE_DAY = datetime.timedelta(days=1)
+
+
+def test_real_timedelta_with_symbolic_numbers(space):
+    n = proxy_for_type(int, "n")
+    b = proxy_for_type(bool, "b")
+    f = RealBasedSymbolicFloat("f")
+    with ResumedTracing():
+        space.add(2 <= n)
+        space.add(n <= 10)
+        assert space.is_possible(n * _ONE_DAY == datetime.timedelta(days=3))
+        assert space.is_possible(_ONE_DAY * n == datetime.timedelta(days=4))
+        assert space.is_possible(_ONE_DAY // n == datetime.timedelta(hours=12))
+        assert space.is_possible(b * _ONE_DAY == _ONE_DAY)
+        assert space.is_possible(b * _ONE_DAY == datetime.timedelta(0))
+        space.add(f == 1.5)
+        assert f * _ONE_DAY == datetime.timedelta(days=1, hours=12)
+        assert _ONE_DAY * f == datetime.timedelta(days=1, hours=12)
+        assert _ONE_DAY / f == datetime.timedelta(hours=16)
+        with pytest.raises(TypeError):
+            _ = _ONE_DAY // f
+
+
+def test_real_timedelta_mul_and_div_counterexamples():
+    def f_mul(x: int) -> datetime.timedelta:
+        """
+        pre: 0 <= x <= 10
+        post: _ != _ONE_DAY * 3
+        """
+        return x * _ONE_DAY
+
+    def f_div(x: int) -> datetime.timedelta:
+        """
+        pre: 1 <= x <= 10
+        post: _ != datetime.timedelta(hours=6)
+        """
+        return _ONE_DAY / x
+
+    check_states(f_mul, POST_FAIL)
+    check_states(f_div, POST_FAIL)

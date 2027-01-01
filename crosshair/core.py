@@ -238,7 +238,12 @@ def suspected_proxy_intolerance_exception(exc_value: Exception) -> bool:
     if not isinstance(exc_value, TypeError):
         return False
     exc_str = str(exc_value)
-    atomic_symbolic = "SymbolicInt" in exc_str or "SymbolicFloat" in exc_str
+    atomic_symbolic = (
+        "SymbolicInt" in exc_str
+        or "SymbolicBoundedInt" in exc_str
+        or "SymbolicBool" in exc_str
+        or "SymbolicFloat" in exc_str
+    )
     if (
         atomic_symbolic
         or "SymbolicStr" in exc_str

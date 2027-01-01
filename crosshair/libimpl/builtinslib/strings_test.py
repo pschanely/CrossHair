@@ -991,3 +991,42 @@ def test_unicode_support(space):
         space.add(len(s) == 1)
         assert space.is_possible(s == "a")
         assert space.is_possible(s == "\u1234")
+
+
+def test_str_right_operand_subclass_overrides(space):
+    class EqStr(str):
+        def __eq__(self, other):
+            return True
+
+    class CustomStr(str):
+        def __ne__(self, other):
+            return "ne_override"
+
+        def __gt__(self, other):
+            return "gt_override"
+
+        def __radd__(self, other):
+            return CustomStr(str(other) + "+" + str(self))
+
+    s = proxy_for_type(str, "s")
+    with ResumedTracing():
+        space.add(len(s) == 1)
+        assert (s == EqStr("a")) is True
+        assert space.is_possible(s != EqStr("a"))
+        assert (s != CustomStr("a")) == "ne_override"
+        assert (s < CustomStr("a")) == "gt_override"
+        joined = s + CustomStr("a")
+        assert type(joined) is CustomStr
+        assert joined.endswith("+a")
+
+
+def test_str_eq_subclass_override_confirmed():
+    class AlwaysEqual(str):
+        def __eq__(self, other):
+            return True
+
+    def f(s: str) -> bool:
+        """post: _"""
+        return s == AlwaysEqual("a")
+
+    check_states(f, CONFIRMED)

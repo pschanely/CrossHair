@@ -3301,3 +3301,74 @@ def test_ieee_float_as_integer_ratio_stays_symbolic(space):
         assert space.is_possible(denominator == 8)
         assert not space.is_possible(denominator == 6)
         assert space.is_possible(x != 0.375)
+
+
+def test_numeric_right_operand_subclass_overrides(space):
+    class Perm(enum.IntFlag):
+        R = 4
+        W = 2
+
+    class MyInt(int):
+        def __radd__(self, other):
+            return MyInt(int(other) + int(self))
+
+        def __eq__(self, other):
+            return "eq_override"
+
+        def __gt__(self, other):
+            return "gt_override"
+
+        def __rdivmod__(self, other):
+            return ("dm", int(other), int(self))
+
+    class FallbackInt(int):
+        def __radd__(self, other):
+            return NotImplemented
+
+    class MyFloat(float):
+        def __radd__(self, other):
+            return MyFloat(float(other) + float(self))
+
+    mode = proxy_for_type(int, "mode")
+    other_mode = proxy_for_type(int, "other_mode")
+    flag = proxy_for_type(bool, "flag")
+    flt = proxy_for_type(float, "flt")
+    with ResumedTracing():
+        space.add(0 <= mode)
+        space.add(mode <= 7)
+        combined = mode | Perm.R
+        assert isinstance(combined, Perm)
+        assert type(flag | Perm.R) is int
+
+        added = mode + MyInt(1)
+        assert type(added) is MyInt
+        assert (mode == MyInt(1)) == "eq_override"
+        assert (mode < MyInt(100)) == "gt_override"
+        assert divmod(mode, MyInt(2))[0] == "dm"
+
+        fallback = other_mode + FallbackInt(3)
+        assert space.is_possible(fallback == 5)
+        assert type(flag + MyInt(1)) is int
+
+        assert type(flt + MyFloat(1.5)) is MyFloat
+        assert type(mode + MyFloat(1.5)) is MyFloat
+
+
+def test_intflag_or_with_symbolic_int_confirmed():
+    class Perm(enum.IntFlag):
+        R = 4
+        W = 2
+
+    # Warm Python 3.10's lazy IntFlag._value2member_map_ cache so symbolic
+    # iterations do not mutate the enum class dict mid-analysis.
+    for v in range(8):
+        Perm(v)
+
+    def f(mode: int) -> bool:
+        """
+        pre: 0 <= mode <= 7
+        post: _
+        """
+        return isinstance(mode | Perm.R, Perm)
+
+    check_states(f, CONFIRMED)

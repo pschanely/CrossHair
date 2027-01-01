@@ -553,10 +553,59 @@ TypePair = Tuple[type, type]
 BinFn = Callable[[Any, Any], Any]
 SmtBinFn = Callable[[smt.ExprRef, smt.ExprRef], smt.ExprRef]
 SmtUnaryFn = Callable[[smt.ExprRef], smt.ExprRef]
-OpHandler = Union[_Missing, Callable[[BinFn, Number, Number], Number]]
+OpHandler = Union[_Missing, Callable[[BinFn, Any, Any], Any]]
 
 _BIN_OPS: Dict[Tuple[BinFn, type, type], OpHandler] = {}
 _BIN_OPS_SEARCH_ORDER: List[Tuple[BinFn, type, type, OpHandler]] = []
+
+_NO_OVERRIDE = object()
+
+_REFLECTED_METHOD_FOR_OP: Dict[BinFn, str] = {
+    ops.lt: "__gt__",
+    ops.gt: "__lt__",
+    ops.le: "__ge__",
+    ops.ge: "__le__",
+    ops.eq: "__eq__",
+    ops.ne: "__ne__",
+    ops.add: "__radd__",
+    ops.sub: "__rsub__",
+    ops.mul: "__rmul__",
+    ops.truediv: "__rtruediv__",
+    ops.floordiv: "__rfloordiv__",
+    ops.mod: "__rmod__",
+    ops.pow: "__rpow__",
+    ops.lshift: "__rlshift__",
+    ops.rshift: "__rrshift__",
+    ops.and_: "__rand__",
+    ops.or_: "__ror__",
+    ops.xor: "__rxor__",
+}
+
+
+@assert_tracing(False)
+def _subclass_reflected_method(
+    base_type: type, right: object, rmethod_name: str
+) -> Optional[Callable]:
+    right_type = type(right)
+    if right_type is base_type or not issubclass(right_type, base_type):
+        return None
+    if base_type is int and right_type is bool:
+        return None
+    rmethod = getattr(right_type, rmethod_name, None)
+    if rmethod is None or rmethod is getattr(base_type, rmethod_name, None):
+        return None
+    return rmethod
+
+
+def try_subclass_reflected(
+    base_type: type, left: object, right: object, rmethod_name: str
+) -> object:
+    with NoTracing():
+        rmethod = _subclass_reflected_method(base_type, right, rmethod_name)
+    if rmethod is None:
+        return _NO_OVERRIDE
+    res = rmethod(right, left)
+    return _NO_OVERRIDE if res is NotImplemented else res
 
 
 @dataclass
@@ -653,8 +702,9 @@ _FLIPPED_OPS: Dict[BinFn, BinFn] = {
 }
 
 
-def setup_binop(fn: Callable[[BinFn, Number, Number], Number], reg_ops: Set[BinFn]):
+def setup_binop(fn: Callable[[BinFn, Any, Any], Any], reg_ops: Set[BinFn]):
     a, b = _binop_type_hints(fn)
+    _BIN_OPS.clear()
     for a_type in a:
         for b_type in b:
             for op in reg_ops:
@@ -664,7 +714,7 @@ def setup_binop(fn: Callable[[BinFn, Number, Number], Number], reg_ops: Set[BinF
                 ## (a >= b)   <==>   (b <= a)
                 if op in (ops.ge, ops.gt, ops.le, ops.lt):
 
-                    def flipped(o: BinFn, x: Number, y: Number) -> Number:
+                    def flipped(o: BinFn, x: Any, y: Any) -> Any:
                         return fn(_FLIPPED_OPS[o], y, x)
 
                     _BIN_OPS_SEARCH_ORDER.append(
@@ -762,6 +812,8 @@ def _float_operand_type(
 
 def setup_binops():
     # Lower entries take precendence when searching.
+    _BIN_OPS.clear()
+    _BIN_OPS_SEARCH_ORDER.clear()
 
     # We check NaN and infitity immediately;
     # RealBasedSymbolicFloats don't support these cases.
@@ -1267,38 +1319,53 @@ class SymbolicNumberAble(SymbolicValue, Real):
             smt_abs = self._smt_unary_ops[ops.abs]
             return self.__class__(smt_abs(self.var), self.python_type)
 
+    def _forward_binop(self, op: BinFn, other: Any):
+        rmethod_name = _REFLECTED_METHOD_FOR_OP[op]
+        with NoTracing():
+            base_type = self.__ch_pytype__()
+            float_override = (
+                base_type in (int, bool)
+                and _subclass_reflected_method(float, other, rmethod_name) is not None
+            )
+        res = try_subclass_reflected(base_type, self, other, rmethod_name)
+        if res is not _NO_OVERRIDE:
+            return res
+        if float_override:
+            return NotImplemented
+        return numeric_binop(op, self, other)
+
     def __lt__(self, other):
-        return numeric_binop(ops.lt, self, other)
+        return self._forward_binop(ops.lt, other)
 
     def __gt__(self, other):
-        return numeric_binop(ops.gt, self, other)
+        return self._forward_binop(ops.gt, other)
 
     def __le__(self, other):
-        return numeric_binop(ops.le, self, other)
+        return self._forward_binop(ops.le, other)
 
     def __ge__(self, other):
-        return numeric_binop(ops.ge, self, other)
+        return self._forward_binop(ops.ge, other)
 
     def __eq__(self, other):
-        return numeric_binop(ops.eq, self, other)
+        return self._forward_binop(ops.eq, other)
 
     def __ne__(self, other):
-        return numeric_binop(ops.ne, self, other)
+        return self._forward_binop(ops.ne, other)
 
     def __add__(self, other):
-        return numeric_binop(ops.add, self, other)
+        return self._forward_binop(ops.add, other)
 
     def __radd__(self, other):
         return numeric_binop(ops.add, other, self)
 
     def __sub__(self, other):
-        return numeric_binop(ops.sub, self, other)
+        return self._forward_binop(ops.sub, other)
 
     def __rsub__(self, other):
         return numeric_binop(ops.sub, other, self)
 
     def __mul__(self, other):
-        return numeric_binop(ops.mul, self, other)
+        return self._forward_binop(ops.mul, other)
 
     def __rmul__(self, other):
         return numeric_binop(ops.mul, other, self)
@@ -1306,7 +1373,7 @@ class SymbolicNumberAble(SymbolicValue, Real):
     def __pow__(self, other, mod=None):
         if mod is not None:
             return pow(realize(self), realize(other), realize(mod))
-        return numeric_binop(ops.pow, self, other)
+        return self._forward_binop(ops.pow, other)
 
     def __rpow__(self, other, mod=None):
         if mod is not None:
@@ -1314,51 +1381,65 @@ class SymbolicNumberAble(SymbolicValue, Real):
         return numeric_binop(ops.pow, other, self)
 
     def __lshift__(self, other):
-        return numeric_binop(ops.lshift, self, other)
+        return self._forward_binop(ops.lshift, other)
 
     def __rlshift__(self, other):
         return numeric_binop(ops.lshift, other, self)
 
     def __rshift__(self, other):
-        return numeric_binop(ops.rshift, self, other)
+        return self._forward_binop(ops.rshift, other)
 
     def __rrshift__(self, other):
         return numeric_binop(ops.rshift, other, self)
 
     def __and__(self, other):
-        return numeric_binop(ops.and_, self, other)
+        return self._forward_binop(ops.and_, other)
 
     def __rand__(self, other):
         return numeric_binop(ops.and_, other, self)
 
     def __or__(self, other):
-        return numeric_binop(ops.or_, self, other)
+        return self._forward_binop(ops.or_, other)
 
     def __ror__(self, other):
         return numeric_binop(ops.or_, other, self)
 
     def __xor__(self, other):
-        return numeric_binop(ops.xor, self, other)
+        return self._forward_binop(ops.xor, other)
 
     def __rxor__(self, other):
         return numeric_binop(ops.xor, other, self)
+
+    def __truediv__(self, other):
+        return self._forward_binop(ops.truediv, other)
 
     def __rtruediv__(self, other):
         return numeric_binop(ops.truediv, other, self)
 
     def __floordiv__(self, other):
-        return numeric_binop(ops.floordiv, self, other)
+        return self._forward_binop(ops.floordiv, other)
 
     def __rfloordiv__(self, other):
         return numeric_binop(ops.floordiv, other, self)
 
     def __mod__(self, other):
-        return numeric_binop(ops.mod, self, other)
+        return self._forward_binop(ops.mod, other)
 
     def __rmod__(self, other):
         return numeric_binop(ops.mod, other, self)
 
     def __divmod__(self, other):
+        with NoTracing():
+            base_type = self.__ch_pytype__()
+            float_override = (
+                base_type in (int, bool)
+                and _subclass_reflected_method(float, other, "__rdivmod__") is not None
+            )
+        res = try_subclass_reflected(base_type, self, other, "__rdivmod__")
+        if res is not _NO_OVERRIDE:
+            return res
+        if float_override:
+            return NotImplemented
         return (self // other, self % other)
 
     def __rdivmod__(self, other):
@@ -1384,12 +1465,23 @@ class SymbolicIntable(SymbolicNumberAble, Integral):
 
     def __mul__(self, other):
         if isinstance(other, str):
-            if self <= 0:
+            with NoTracing():
+                exact_str = type(other) is str
+            if exact_str:
+                if self <= 0:
+                    return ""
+                return other * realize(self)
+            return realize(self) * other
+        return self._forward_binop(ops.mul, other)
+
+    def __rmul__(self, other):
+        if isinstance(other, str):
+            with NoTracing():
+                exact_str = type(other) is str
+            if exact_str and self <= 0:
                 return ""
             return other * realize(self)
-        return numeric_binop(ops.mul, self, other)
-
-    __rmul__ = __mul__
+        return numeric_binop(ops.mul, other, self)
 
     def bit_count(self):
         if self < 0:
@@ -1708,14 +1800,15 @@ class SymbolicBoundedInt(SymbolicInt):
 
     def __lt__(self, other):
         with NoTracing():
-            if isinstance(other, int):
+            is_plain_int = type(other) is int
+            if is_plain_int:
                 if self._ch_minimum is not None and other < self._ch_minimum:
                     return False
                 if self._ch_maximum is not None and other > self._ch_maximum:
                     return True
             with ResumedTracing():
                 ret = super().__lt__(other)
-            if isinstance(other, int):
+            if is_plain_int:
                 if isinstance(ret, SymbolicBool):
                     ret._ch_decision_triggers.append(
                         lambda islt: (
@@ -1728,14 +1821,15 @@ class SymbolicBoundedInt(SymbolicInt):
 
     def __gt__(self, other):
         with NoTracing():
-            if isinstance(other, int):
+            is_plain_int = type(other) is int
+            if is_plain_int:
                 if self._ch_maximum is not None and other > self._ch_maximum:
                     return False
                 if self._ch_minimum is not None and other < self._ch_minimum:
                     return True
             with ResumedTracing():
                 ret = super().__gt__(other)
-            if isinstance(other, int):
+            if is_plain_int:
                 if isinstance(ret, SymbolicBool):
                     ret._ch_decision_triggers.append(
                         lambda isgt: (
