@@ -50,7 +50,7 @@ dev = [
     "numpy==2.5.3; python_version >= '3.12'",
     "pre-commit~=4.3",
     "pytest==9.2.0",
-    "pytest-xdist==3.8.0",
+    "pytest-xdist==3.9.0",
     "ruff==0.17.8",
     "setuptools",
     "sphinx>=3.4.3",
