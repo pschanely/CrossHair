@@ -1,5 +1,6 @@
 import io
 import pickle
+import weakref
 from typing import Dict, List, Tuple
 
 import pytest
@@ -127,6 +128,105 @@ def test_pickler_keeps_identity_across_dumps(space):
         pickler = pickle.Pickler(buf)
         pickler.dump(shared)
         pickler.dump(shared)
+    buf.seek(0)
+    unpickler = pickle.Unpickler(buf)
+    assert unpickler.load() is unpickler.load()
+
+
+def test_pickler_keeps_symbolic_identity_across_dumps(space):
+    shared = proxy_for_type(List[int], "shared")
+    buf = io.BytesIO()
+    with ResumedTracing():
+        space.add(shared == [1, 2])
+        pickler = pickle.Pickler(buf)
+        pickler.dump(shared)
+        pickler.dump(shared)
+    buf.seek(0)
+    unpickler = pickle.Unpickler(buf)
+    assert unpickler.load() is unpickler.load()
+
+
+def test_pickler_subclass_dump_keeps_symbolic_identity(space):
+    # super().dump() is resolved back to this override, so the override itself
+    # has to call Pickler.dump. An override that only calls super().dump() runs
+    # the C implementation on the symbolic and still raises PicklingError.
+    class RecordingPickler(pickle.Pickler):
+        def dump(self, obj):
+            pickle.Pickler.dump(self, obj)
+
+    shared = proxy_for_type(List[int], "shared")
+    buf = io.BytesIO()
+    with ResumedTracing():
+        space.add(shared == [1, 2])
+        pickler = RecordingPickler(buf)
+        pickler.dump(shared)
+        pickler.dump(shared)
+    buf.seek(0)
+    unpickler = pickle.Unpickler(buf)
+    assert unpickler.load() is unpickler.load()
+
+
+def test_pickler_persistent_id_matches_repeated_symbolic(space):
+    class RememberingPickler(pickle.Pickler):
+        def persistent_id(self, obj):
+            if obj == [1, 2]:
+                return "the-shared-list"
+            return None
+
+    shared = proxy_for_type(List[int], "shared")
+    buf = io.BytesIO()
+    with ResumedTracing():
+        space.add(shared == [1, 2])
+        pickler = RememberingPickler(buf)
+        pickler.dump(shared)
+        pickler.dump(shared)
+    # The second dump stores a memo reference to the first persistent id.
+    assert buf.getvalue().count(b"the-shared-list") == 1
+
+
+def test_pickler_re_realizes_a_mutated_symbolic(space):
+    items = proxy_for_type(List[int], "items")
+    buf = io.BytesIO()
+    with ResumedTracing():
+        space.add(items == [1])
+        pickler = pickle.Pickler(buf)
+        pickler.dump(items)
+        items.append(2)
+        pickler.dump(items)
+    buf.seek(0)
+    unpickler = pickle.Unpickler(buf)
+    assert unpickler.load() == [1]
+    assert unpickler.load() == [1, 2]
+
+
+def test_pickler_cache_holds_the_original_not_a_weak_copy(space):
+    """
+    A realized list cannot be a weak key, so the cache holds the original.
+
+    Holding it is what lets a later dump find the same realization. A weak
+    cache of the copy would have lost it, and the two dumps would load as
+    different objects.
+    """
+    items = proxy_for_type(List[int], "items")
+    lists = []
+
+    class WatchingPickler(pickle.Pickler):
+        def persistent_id(self, obj):
+            if isinstance(obj, list):
+                lists.append(obj)
+            return None
+
+    buf = io.BytesIO()
+    with ResumedTracing():
+        space.add(items == [1, 2])
+        pickler = WatchingPickler(buf)
+        pickler.dump(items)
+        assert lists == [[1, 2]]
+        with pytest.raises(TypeError):
+            weakref.ref(lists[0])
+        pickler.dump(items)
+        # The second dump is handed the same realized list, not a new copy.
+        assert lists[1] is lists[0]
     buf.seek(0)
     unpickler = pickle.Unpickler(buf)
     assert unpickler.load() is unpickler.load()

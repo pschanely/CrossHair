@@ -1,0 +1,9 @@
+* ``pickle.Pickler.dump()`` now accepts a symbolic value. Repeated dumps of the
+  same object through one pickler keep the pickler's memo, so loading them gives
+  back one object. A dump made after the object is mutated pickles the new
+  value. A mutation that leaves the value comparing equal still pickles the
+  first copy, because the remembered copy is keyed by the original object and a
+  realized list or dict cannot be a weak key. A subclass that overrides
+  ``dump()`` and calls ``super().dump()`` is unchanged: that call does not go
+  through the patch.
+  (`see #821 <https://github.com/pschanely/CrossHair/issues/821>`__)
