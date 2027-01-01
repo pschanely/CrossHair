@@ -1,0 +1,6 @@
+* Symbolic values returned by Python ``__index__``, ``__int__``, ``__bool__``,
+  ``__len__``, ``__hash__``, ``__float__``, and ``__complex__`` methods are now
+  realized only when the caller requires a concrete builtin type, avoiding
+  ``TypeError`` failures in operations such as sequence indexing and
+  multiplication, ``int()``, ``bool()``, ``hex()``, and hashing.
+  (`see #801 <https://github.com/pschanely/CrossHair/issues/801>`__)

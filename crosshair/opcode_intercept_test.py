@@ -1,9 +1,11 @@
 import dis
 import gc
 import math
+import operator
 import sys
 import weakref
 from abc import ABCMeta
+from array import array
 from typing import Dict, List, Set
 from unittest.mock import patch
 
@@ -871,3 +873,164 @@ def test_fstring_repr_does_not_short_circuit():
     with patch("crosshair.core.consider_shortcircuit", record):
         check_states(f, POST_FAIL)
     assert skipped == []
+
+
+class _SymbolicIndex:
+    def __init__(self, value):
+        self.value = value
+
+    def __index__(self):
+        return self.value
+
+
+class _LambdaSymbolicIndex:
+    def __init__(self, value):
+        self.value = value
+
+    __index__ = lambda self: self.value
+
+
+class _SymbolicIntResult:
+    def __init__(self, value):
+        self.value = value
+
+    def __int__(self):
+        return self.value
+
+
+class _SymbolicBoolResult:
+    def __init__(self, value):
+        self.value = value
+
+    def __bool__(self):
+        return self.value
+
+
+class _SymbolicHashResult:
+    def __init__(self, value):
+        self.value = value
+
+    def __hash__(self):
+        return self.value
+
+
+def test_dunder_index_return_realizes_for_c_callers():
+    def indexed_list(n: int) -> int:
+        """pre: 0 <= n < 3
+        post: _ == [10, 20, 30][n]
+        """
+        return [10, 20, 30][_SymbolicIndex(n)]
+
+    def indexed_str(n: int) -> str:
+        """pre: 0 <= n < 3
+        post: _ == "abc"[n]
+        """
+        return "abc"[_SymbolicIndex(n)]
+
+    def multiplied_tuple(n: int) -> tuple:
+        """pre: 0 <= n < 5
+        post: len(_) == n
+        """
+        return (1,) * _SymbolicIndex(n)
+
+    def indexed_lambda_list(n: int) -> int:
+        """pre: 0 <= n < 3
+        post: _ == [10, 20, 30][n]
+        """
+        return [10, 20, 30][_LambdaSymbolicIndex(n)]
+
+    def indexed_array(n: int) -> int:
+        """pre: 0 <= n < 3
+        post: _ == [1, 2, 3][n]
+        """
+        return array("i", [1, 2, 3])[_SymbolicIndex(n)]
+
+    def hexadecimal(n: int) -> str:
+        """pre: 0 <= n < 100
+        post: _ == hex(n)
+        """
+        return hex(_SymbolicIndex(n))
+
+    def operator_index(n: int) -> int:
+        """pre: 0 <= n < 100
+        post: _ == n
+        """
+        return operator.index(_SymbolicIndex(n))
+
+    for fn in (
+        indexed_list,
+        indexed_str,
+        multiplied_tuple,
+        indexed_lambda_list,
+        indexed_array,
+        hexadecimal,
+        operator_index,
+    ):
+        check_states(fn, MessageType.CONFIRMED)
+
+
+def test_dunder_int_bool_and_hash_return_realize_for_c_callers():
+    def converted_int(n: int) -> int:
+        """pre: 0 <= n < 100
+        post: _ == n
+        """
+        return int(_SymbolicIntResult(n))
+
+    def converted_bool(value: bool) -> bool:
+        """post: _ == value"""
+        return bool(_SymbolicBoolResult(value))
+
+    def inserted_in_set(n: int) -> int:
+        """pre: 0 <= n < 100
+        post: _ == 1
+        """
+        return len({_SymbolicHashResult(n): None})
+
+    for fn in (converted_int, converted_bool, inserted_in_set):
+        check_states(fn, MessageType.CONFIRMED)
+
+
+def test_direct_python_dunder_call_preserves_symbolic_return(space):
+    symbolic = SymbolicInt("symbolic")
+
+    class ReturnsSymbolicInt:
+        def __index__(self):
+            return symbolic
+
+    class LambdaReturnsSymbolicInt:
+        __index__ = lambda self: symbolic
+
+    with ResumedTracing():
+        direct = ReturnsSymbolicInt().__index__()
+        lambda_direct = LambdaReturnsSymbolicInt().__index__()
+        assert space.is_possible(direct == 0)
+        assert space.is_possible(direct != 0)
+        assert space.is_possible(lambda_direct == 0)
+        assert space.is_possible(lambda_direct != 0)
+    with NoTracing():
+        assert isinstance(direct, SymbolicInt)
+        assert isinstance(lambda_direct, SymbolicInt)
+
+
+def test_dunder_alias_preserves_unchecked_slot_returns(space):
+    symbolic = SymbolicInt("symbolic")
+
+    def int_method(self):
+        return symbolic
+
+    class Aliased:
+        __int__ = int_method
+        __pos__ = int_method
+
+    with ResumedTracing():
+        via_operator = operator.pos(Aliased())
+        via_unary = +Aliased()
+        assert space.is_possible(via_operator == 0)
+        assert space.is_possible(via_operator != 0)
+        assert space.is_possible(via_unary == 0)
+        assert space.is_possible(via_unary != 0)
+        via_int = int(Aliased())
+    with NoTracing():
+        assert isinstance(via_operator, SymbolicInt)
+        assert isinstance(via_unary, SymbolicInt)
+        assert type(via_int) is int

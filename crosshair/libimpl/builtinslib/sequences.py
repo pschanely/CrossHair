@@ -346,8 +346,8 @@ class SequenceConcatenation(collections.abc.Sequence, SeqBase):
         first, second = self._first, self._second
         firstlen, secondlen = len(first), len(second)
         totallen = firstlen + secondlen
-        if isinstance(i, int):
-            i = check_idx(i, totallen)
+        if not isinstance(i, slice):
+            i = check_idx(as_index(i), totallen)
             return first[i] if i < firstlen else second[i - firstlen]
         else:
             if i.step is None or i.step > 0:

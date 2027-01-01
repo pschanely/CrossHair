@@ -1,8 +1,10 @@
 import dis
+import operator
 import sys
 import weakref
 from collections import defaultdict
 from collections.abc import MutableMapping, Set
+from functools import lru_cache
 from types import CodeType, FrameType
 from typing import Any, Callable, Iterable, List, Mapping, Optional, Tuple, Union
 
@@ -59,6 +61,7 @@ UNARY_NOT = dis.opmap["UNARY_NOT"]
 TO_BOOL = dis.opmap.get("TO_BOOL", 256)
 IS_OP = dis.opmap["IS_OP"]
 BINARY_MODULO = dis.opmap.get("BINARY_MODULO", 256)
+RETURN_VALUE = dis.opmap.get("RETURN_VALUE", 256)
 BINARY_OP = dis.opmap.get("BINARY_OP", 256)
 LOAD_COMMON_CONSTANT = dis.opmap.get("LOAD_COMMON_CONSTANT", 256)
 _SET_OPERATOR_OPCODES = frozenset(
@@ -758,7 +761,166 @@ class DictViewOperatorInterceptor(TracingModule):
         frame_stack_write(frame, -2, IterableOperandSet(LinearSet(list(left))))
 
 
+_TYPE_CHECKED_DUNDERS = frozenset(
+    [
+        "__index__",
+        "__int__",
+        "__bool__",
+        "__len__",
+        "__hash__",
+        "__float__",
+        "__complex__",
+    ]
+)
+
+_UNARY_OPCODE_NAMES = ("UNARY_POSITIVE", "UNARY_NEGATIVE", "UNARY_INVERT")
+_UNCHECKED_SLOT_CALLABLES: frozenset[object] = frozenset(
+    [
+        operator.pos,
+        operator.neg,
+        operator.invert,
+        operator.abs,
+        abs,
+        round,
+    ]
+)
+
+
+@lru_cache(maxsize=512)
+def _instruction_extent(codeobj: CodeType, offset: int) -> Optional[Tuple[int, int]]:
+    start = None
+    end = None
+    for instruction in dis.get_instructions(codeobj):
+        if instruction.offset <= offset:
+            start = instruction.offset
+        else:
+            end = instruction.offset
+            break
+    if start is None:
+        return None
+    if end is None:
+        end = len(codeobj.co_code)
+    return (start, end)
+
+
+_DUNDER_BINDINGS_CACHE: dict[Tuple[type, CodeType], Tuple[bool, bool]] = {}
+
+
+def _dunder_frame_bindings(frame: FrameType) -> Tuple[bool, bool]:
+    """Return (type_checked, unchecked) bindings for the frame's code."""
+    code = frame.f_code
+    if code.co_argcount == 0:
+        return (code.co_name in _TYPE_CHECKED_DUNDERS, False)
+    self_obj = frame.f_locals.get(code.co_varnames[0])
+    if self_obj is None:
+        return (code.co_name in _TYPE_CHECKED_DUNDERS, False)
+    klass = self_obj if isinstance(self_obj, type) else type(self_obj)
+    key = (klass, code)
+    cached = _DUNDER_BINDINGS_CACHE.get(key)
+    if cached is not None:
+        return cached
+    checked = code.co_name in _TYPE_CHECKED_DUNDERS
+    unchecked = False
+    for base in klass.__mro__:
+        for name, member in base.__dict__.items():
+            raw = getattr(member, "__func__", member)
+            if getattr(raw, "__code__", None) is not code:
+                continue
+            if name in _TYPE_CHECKED_DUNDERS:
+                checked = True
+            elif name.startswith("__") and name.endswith("__"):
+                unchecked = True
+    result = (checked, unchecked)
+    _DUNDER_BINDINGS_CACHE[key] = result
+    return result
+
+
+class DunderCallTracker(TracingModule):
+    """Remember the latest Python call issued by each active frame."""
+
+    _MAX_TRACKED_CALLERS = 8192
+
+    def __init__(self) -> None:
+        self._last_calls: dict[
+            Tuple[int, CodeType], Tuple[int, int, Optional[CodeType], object]
+        ] = {}
+
+    def trace_call(
+        self,
+        frame: Any,
+        fn: Callable,
+        binding_target: object,
+    ) -> Optional[Callable]:
+        extent = _instruction_extent(frame.f_code, frame.f_lasti)
+        if extent is None:
+            return None
+        code = getattr(fn, "__code__", None)
+        if not isinstance(code, CodeType):
+            code = None
+        start, end = extent
+        key = (id(frame), frame.f_code)
+        if (
+            key not in self._last_calls
+            and len(self._last_calls) >= self._MAX_TRACKED_CALLERS
+        ):
+            del self._last_calls[next(iter(self._last_calls))]
+        self._last_calls[key] = (start, end, code, fn)
+        return None
+
+    def is_direct_python_call(self, frame: FrameType) -> bool:
+        caller = frame.f_back
+        if caller is None:
+            return False
+        entry = self._last_calls.get((id(caller), caller.f_code))
+        if entry is None:
+            return False
+        start, end, code, _ = entry
+        return code is frame.f_code and start <= caller.f_lasti < end
+
+    def is_unchecked_slot_call(self, frame: FrameType) -> bool:
+        caller = frame.f_back
+        if caller is None:
+            return False
+        lasti = caller.f_lasti
+        code = caller.f_code
+        if 0 <= lasti < len(code.co_code):
+            opname = dis.opname[code.co_code[lasti]]
+            if opname in _UNARY_OPCODE_NAMES:
+                return True
+        entry = self._last_calls.get((id(caller), code))
+        if entry is None:
+            return False
+        start, end, _, target = entry
+        return start <= lasti < end and target in _UNCHECKED_SLOT_CALLABLES
+
+
+class DunderReturnInterceptor(TracingModule):
+    """Realize type-checked dunder returns when the caller is C code."""
+
+    opcodes_wanted = frozenset([RETURN_VALUE])
+
+    def __init__(self, call_tracker: DunderCallTracker) -> None:
+        self._call_tracker = call_tracker
+
+    def trace_op(self, frame: FrameType, codeobj: CodeType, codenum: int) -> None:
+        value = frame_stack_read(frame, -1)
+        with NoTracing():
+            if not isinstance(value, CrossHairValue):
+                return
+        checked, unchecked = _dunder_frame_bindings(frame)
+        if not checked:
+            return
+        if self._call_tracker.is_direct_python_call(frame):
+            return
+        if unchecked and self._call_tracker.is_unchecked_slot_call(frame):
+            return
+        frame_stack_write(frame, -1, realize(value))
+
+
 def make_registrations():
+    call_tracker = DunderCallTracker()
+    register_opcode_patch(call_tracker)
+    register_opcode_patch(DunderReturnInterceptor(call_tracker))
     register_opcode_patch(SymbolicSubscriptInterceptor())
     if sys.version_info >= (3, 12):
         register_opcode_patch(SymbolicSliceInterceptor())
