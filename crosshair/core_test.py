@@ -22,6 +22,7 @@ from crosshair.core import (
     proxy_for_class,
     proxy_for_type,
     run_checkables,
+    suspected_proxy_intolerance_exception,
     with_symbolic_self,
 )
 from crosshair.core_and_libs import (
@@ -2201,3 +2202,16 @@ def test_refutation_is_kept_when_replay_reads_a_symbolic() -> None:
         return seen[0]
 
     check_states(f, POST_FAIL)
+
+
+@pytest.mark.parametrize(
+    "msg,expected",
+    [
+        ("unsupported operand type(s) for *: 'SymbolicBoundedInt' and 'Foo'", True),
+        ("unsupported operand type(s) for *: 'SymbolicBool' and 'Foo'", True),
+        ("'SymbolicBoundedInt' object is not iterable", False),
+        ("'SymbolicBool' object is not iterable", False),
+    ],
+)
+def test_suspected_proxy_intolerance_atomic_names(msg, expected):
+    assert suspected_proxy_intolerance_exception(TypeError(msg)) is expected

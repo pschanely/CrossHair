@@ -16,6 +16,7 @@
 
 
 import math as _math
+import operator as _ops
 import sys
 import time as _time
 from datetime import date as real_date
@@ -35,7 +36,15 @@ from crosshair import (
     register_type,
 )
 from crosshair.core import SymbolicFactory
-from crosshair.libimpl.builtinslib import make_bounded_int, smt_not, smt_or
+from crosshair.libimpl.builtinslib import (
+    BinFn,
+    SymbolicFloat,
+    SymbolicIntable,
+    make_bounded_int,
+    setup_binop,
+    smt_not,
+    smt_or,
+)
 from crosshair.statespace import context_statespace
 from crosshair.tracers import NoTracing
 
@@ -2781,5 +2790,50 @@ def make_registrations():
         days = make_bounded_int(p.varname + "_days", -999999999, 999999999)
         return _timedelta_skip_construct(days, seconds, microseconds)
 
+    def _timedelta_mul_left(
+        op: BinFn, a: Union[SymbolicIntable, SymbolicFloat], b: real_timedelta
+    ):
+        with NoTracing():
+            if type(b) is not real_timedelta:
+                return NotImplemented
+            td = _timedelta_skip_construct(b.days, b.seconds, b.microseconds)
+        return td * a
+
+    def _timedelta_mul_right(
+        op: BinFn, a: real_timedelta, b: Union[SymbolicIntable, SymbolicFloat]
+    ):
+        with NoTracing():
+            if type(a) is not real_timedelta:
+                return NotImplemented
+            td = _timedelta_skip_construct(a.days, a.seconds, a.microseconds)
+        return td * b
+
+    def _timedelta_div_int(op: BinFn, a: real_timedelta, b: SymbolicIntable):
+        with NoTracing():
+            if type(a) is not real_timedelta:
+                return NotImplemented
+            td = _timedelta_skip_construct(a.days, a.seconds, a.microseconds)
+        return op(td, b)
+
+    def _timedelta_truediv_float(op: BinFn, a: real_timedelta, b: SymbolicFloat):
+        with NoTracing():
+            if type(a) is not real_timedelta:
+                return NotImplemented
+            td = _timedelta_skip_construct(a.days, a.seconds, a.microseconds)
+        return td / b
+
+    def _timedelta_floordiv_float(op: BinFn, a: real_timedelta, b: SymbolicFloat):
+        with NoTracing():
+            if type(a) is not real_timedelta:
+                return NotImplemented
+        raise TypeError(
+            "unsupported operand type(s) for //: 'datetime.timedelta' and 'float'"
+        )
+
     register_type(real_timedelta, make_timedelta)
     register_patch(real_timedelta, lambda *a, **kw: timedelta(*a, **kw))
+    setup_binop(_timedelta_mul_left, {_ops.mul})
+    setup_binop(_timedelta_mul_right, {_ops.mul})
+    setup_binop(_timedelta_div_int, {_ops.floordiv, _ops.truediv})
+    setup_binop(_timedelta_truediv_float, {_ops.truediv})
+    setup_binop(_timedelta_floordiv_float, {_ops.floordiv})

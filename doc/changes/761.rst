@@ -10,3 +10,10 @@
   type of the left operand.
 * Fixed ``TypeError`` for arithmetic with a complex number on the left and a
   symbolic int, bool, or float on the right, such as ``1j + x``.
+* Supported symbolic numbers with concrete ``Decimal`` and ``timedelta``
+  operands, including comparisons between symbolic floats and ``Decimal``, and
+  recognized ``SymbolicBoundedInt`` and ``SymbolicBool`` in proxy-intolerance
+  detection.
+* Respected reflected operator and comparison overrides on subclasses of
+  ``int``, ``float``, and ``str`` when a symbolic value is on the left, such as
+  ``mode | Perm.R`` with ``IntFlag`` and ``s == SubStr("a")``.

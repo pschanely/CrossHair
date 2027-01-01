@@ -4,6 +4,7 @@ from decimal import (
     Decimal,
     DivisionByZero,
     ExtendedContext,
+    FloatOperation,
     Inexact,
     InvalidOperation,
     localcontext,
@@ -15,11 +16,16 @@ from crosshair.core import (
     deep_realize,
     pin_to,
     proxy_for_type,
+    realize,
     standalone_statespace,
+)
+from crosshair.libimpl.builtinslib import (
+    PreciseIeeeSymbolicFloat,
+    RealBasedSymbolicFloat,
 )
 from crosshair.libimpl.decimallib import C_DECIMAL_IS_ACTIVE
 from crosshair.libimpl.decimallib import Decimal as PyDecimal
-from crosshair.statespace import POST_FAIL
+from crosshair.statespace import CONFIRMED, EXEC_ERR, POST_FAIL
 from crosshair.test_util import check_states
 from crosshair.tracers import NoTracing, ResumedTracing
 from crosshair.util import debug
@@ -205,3 +211,105 @@ def test_precision():
         with localcontext() as ctx:
             ctx.prec = 1
             assert +expected == Decimal("4")
+
+
+def test_symbolic_int_and_concrete_decimal_arithmetic():
+    def f_left(x: int) -> Decimal:
+        """
+        pre: -10 <= x <= 10
+        post: _ != Decimal("3.0")
+        """
+        return x * Decimal("1.5")
+
+    def f_right(x: int) -> Decimal:
+        """
+        pre: -10 <= x <= 10
+        post: _ != Decimal("3.5")
+        """
+        return Decimal("1.5") + x
+
+    check_states(f_left, POST_FAIL)
+    check_states(f_right, POST_FAIL)
+
+
+def test_symbolic_int_and_concrete_decimal_comparisons(space):
+    x = proxy_for_type(int, "x")
+    b = proxy_for_type(bool, "b")
+    with ResumedTracing():
+        assert space.is_possible(x == Decimal("42"))
+        assert space.is_possible(Decimal("42") == x)
+        assert (x == Decimal("2.5")) is False
+        assert (Decimal("2.5") == x) is False
+        assert (x != Decimal("2.5")) is True
+        assert space.is_possible((x < Decimal("2.5")) & (x == 2))
+        assert not space.is_possible((x < Decimal("2.5")) & (x == 3))
+        assert space.is_possible((Decimal("2.5") < x) & (x == 3))
+        assert not space.is_possible((Decimal("2.5") < x) & (x == 2))
+        assert space.is_possible((Decimal("2.5") > x) & (x == 2))
+        assert space.is_possible((x < Decimal("-2.5")) & (x == -3))
+        assert not space.is_possible((x < Decimal("-2.5")) & (x == -2))
+        assert space.is_possible((x < Decimal("1e-1000000")) & (x == 0))
+        assert not space.is_possible((x < Decimal("1e-1000000")) & (x == 1))
+        assert (x < Decimal("Infinity")) is True
+        assert (x > Decimal("-Infinity")) is True
+        assert (x == Decimal("NaN")) is False
+        assert (x != Decimal("NaN")) is True
+        assert space.is_possible(b == Decimal("1"))
+        assert space.is_possible(b == Decimal("0"))
+        assert realize(b + Decimal("1.5")) in (Decimal("1.5"), Decimal("2.5"))
+
+
+@pytest.mark.parametrize(
+    "float_cls", [RealBasedSymbolicFloat, PreciseIeeeSymbolicFloat]
+)
+def test_symbolic_float_and_concrete_decimal_comparisons(space, float_cls):
+    with NoTracing():
+        price = float_cls("price")
+    with ResumedTracing():
+        assert space.is_possible(price == Decimal("2.5"))
+        assert space.is_possible(Decimal("2.5") == price)
+        assert (price == Decimal("0.1")) is False
+        assert (price != Decimal("0.1")) is True
+        assert space.is_possible((price < Decimal("0.1")) & (price == 0.0))
+        assert not space.is_possible((price < Decimal("0.1")) & (price == 0.1))
+        assert space.is_possible((Decimal("0.1") < price) & (price == 0.1))
+        assert (price == Decimal("NaN")) is False
+        assert (price != Decimal("NaN")) is True
+        with pytest.raises(InvalidOperation):
+            _ = price < Decimal("NaN")
+        with pytest.raises(InvalidOperation):
+            _ = price == Decimal("sNaN")
+        with localcontext() as ctx:
+            ctx.traps[FloatOperation] = True
+            assert space.is_possible(price == Decimal("2.5"))
+            with pytest.raises(FloatOperation):
+                _ = price < Decimal("2.5")
+
+
+def test_symbolic_float_equals_decimal_counterexample():
+    def f(price: float) -> bool:
+        """post: _"""
+        return price != Decimal("2.5")
+
+    check_states(f, POST_FAIL)
+
+
+def test_symbolic_float_decimal_arithmetic_raises_type_error():
+    def f(price: float):
+        """post: True"""
+        return price + Decimal("1.5")
+
+    def g(price: float):
+        """post: True"""
+        return Decimal("1.5") * price
+
+    check_states(f, EXEC_ERR)
+    check_states(g, EXEC_ERR)
+
+
+def test_symbolic_float_never_equals_non_dyadic_decimal():
+    def f(price: float) -> bool:
+        """post: _"""
+        return price != Decimal("0.1")
+
+    check_states(f, CONFIRMED)

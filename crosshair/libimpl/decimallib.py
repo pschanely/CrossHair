@@ -15,8 +15,10 @@
 # optimal.
 
 import decimal as real_decimal
+import dis as _dis
 import functools
 import inspect
+import operator as _ops
 from decimal import (
     Clamped,
     ConversionSyntax,
@@ -33,22 +35,42 @@ from decimal import (
     Underflow,
     getcontext,
 )
-from typing import Any, Tuple
+from typing import Any, Optional, Tuple
 
 from crosshair import smt
 from crosshair.core import (
     SymbolicFactory,
     deep_realize,
     realize,
+    register_opcode_patch,
     register_patch,
     register_type,
     smt_for_python_eq,
 )
 from crosshair.libimpl.arraylib import SymbolicArray
+from crosshair.libimpl.builtinslib import (
+    _ARITHMETIC_OPS,
+    _COMPARISON_OPS,
+    _PRECISE_IEEE_FLOAT_SORT,
+    BinFn,
+    PreciseIeeeSymbolicFloat,
+    RealBasedSymbolicFloat,
+    SymbolicBool,
+    SymbolicFloat,
+    SymbolicInt,
+    SymbolicIntable,
+    setup_binop,
+)
 from crosshair.libimpl.builtinslib.sequences import SymbolicBoundedIntTuple
 from crosshair.libimpl.builtinslib.strings import LazyIntSymbolicStr
 from crosshair.statespace import context_statespace
-from crosshair.tracers import NoTracing, ResumedTracing
+from crosshair.tracers import (
+    NoTracing,
+    ResumedTracing,
+    TracingModule,
+    frame_stack_read,
+    frame_stack_write,
+)
 from crosshair.util import CrosshairUnsupported, CrossHairValue, IgnoreAttempt, debug
 
 try:
@@ -5341,6 +5363,204 @@ def make_function_with_mapped_args(fn):
     return wrapper
 
 
+def _decimal_floor_and_exact(
+    d: real_decimal.Decimal,
+) -> Optional[Tuple[int, bool]]:
+    if d.is_zero():
+        return (0, True)
+    if d.adjusted() >= 1000:
+        return None
+    if d.adjusted() < 0:
+        return (-1 if d.is_signed() else 0, False)
+    with real_decimal.localcontext() as ctx:
+        ctx.prec = max(ctx.prec, d.adjusted() + len(d.as_tuple().digits) + 2)
+        floored = d.to_integral_value(rounding=real_decimal.ROUND_FLOOR)
+        return (int(floored), floored == d)
+
+
+def _int_decimal_arith_left(op: BinFn, a: SymbolicIntable, b: real_decimal.Decimal):
+    with NoTracing():
+        if type(b) is not real_decimal.Decimal:
+            return NotImplemented
+        b_tuple = b.as_tuple()
+    return op(a, Decimal(b_tuple))
+
+
+def _int_decimal_arith_right(op: BinFn, a: real_decimal.Decimal, b: SymbolicIntable):
+    with NoTracing():
+        if type(a) is not real_decimal.Decimal:
+            return NotImplemented
+        a_tuple = a.as_tuple()
+    return op(Decimal(a_tuple), b)
+
+
+def _compare_int_decimal(op: BinFn, a: SymbolicIntable, b: real_decimal.Decimal):
+    with NoTracing():
+        if type(b) is not real_decimal.Decimal:
+            return NotImplemented
+        ctx = getcontext()
+        equality_op = op in (_ops.eq, _ops.ne)
+        if b.is_snan():
+            _raise_error_in_ctx(ctx, InvalidOperation, "comparison involving sNaN")
+            return op is _ops.ne
+        if b.is_qnan():
+            if not equality_op:
+                _raise_error_in_ctx(ctx, InvalidOperation, "comparison involving NaN")
+            return op is _ops.ne
+        if b.is_infinite():
+            if equality_op:
+                return op is _ops.ne
+            return op(0, -1 if b.is_signed() else 1)
+        floor_info = _decimal_floor_and_exact(b)
+        if floor_info is None:
+            b_tuple = b.as_tuple()
+            with ResumedTracing():
+                return op(a, Decimal(b_tuple))
+        floored, is_exact = floor_info
+        if isinstance(a, SymbolicBool):
+            smt_a = smt.ite(a.var, smt.int_val(1), smt.int_val(0))
+        else:
+            smt_a = a.var
+        if is_exact:
+            return SymbolicBool(
+                SymbolicInt._smt_binops[op](smt_a, smt.int_val(floored))
+            )
+        if op is _ops.eq:
+            return False
+        if op is _ops.ne:
+            return True
+        if op in (_ops.lt, _ops.le):
+            return SymbolicBool(smt.le(smt_a, smt.int_val(floored)))
+        return SymbolicBool(smt.ge(smt_a, smt.int_val(floored + 1)))
+
+
+def _compare_decimal_int(op: BinFn, a: real_decimal.Decimal, b: SymbolicIntable):
+    return _compare_int_decimal(op, b, a)
+
+
+def _compare_float_decimal(op: BinFn, a: SymbolicFloat, b: real_decimal.Decimal):
+    with NoTracing():
+        if type(b) is not real_decimal.Decimal:
+            return NotImplemented
+        ctx = getcontext()
+        equality_op = op in (_ops.eq, _ops.ne)
+        if equality_op:
+            ctx.flags[FloatOperation] = True
+        else:
+            _raise_error_in_ctx(
+                ctx,
+                FloatOperation,
+                "strict semantics for mixing floats and Decimals are enabled",
+            )
+        if b.is_snan():
+            _raise_error_in_ctx(ctx, InvalidOperation, "comparison involving sNaN")
+            return op is _ops.ne
+        if b.is_qnan():
+            if not equality_op:
+                _raise_error_in_ctx(ctx, InvalidOperation, "comparison involving NaN")
+            return op is _ops.ne
+        nearest = float(b)
+        if isinstance(a, PreciseIeeeSymbolicFloat):
+            space = context_statespace()
+            if not equality_op and space.smt_fork(smt.fp_is_nan(a.var)):
+                _raise_error_in_ctx(ctx, InvalidOperation, "comparison involving NaN")
+                return False
+            sort = _PRECISE_IEEE_FLOAT_SORT
+            if nearest == b:
+                return SymbolicBool(
+                    PreciseIeeeSymbolicFloat._smt_binops[op](
+                        a.var, smt.fp_val(nearest, sort)
+                    )
+                )
+            if op is _ops.eq:
+                return False
+            if op is _ops.ne:
+                return True
+            if nearest > b:
+                below, above = _math.nextafter(nearest, -_math.inf), nearest
+            else:
+                below, above = nearest, _math.nextafter(nearest, _math.inf)
+            if op in (_ops.lt, _ops.le):
+                return SymbolicBool(smt.fp_le(a.var, smt.fp_val(below, sort)))
+            return SymbolicBool(smt.fp_ge(a.var, smt.fp_val(above, sort)))
+        if _math.isinf(nearest) and nearest == b:
+            return op(0.0, nearest)
+        if nearest == b:
+            return SymbolicBool(
+                RealBasedSymbolicFloat._smt_binops[op](a.var, smt.real_val(nearest))
+            )
+        if op is _ops.eq:
+            return False
+        if op is _ops.ne:
+            return True
+        if nearest > b:
+            below, above = _math.nextafter(nearest, -_math.inf), nearest
+        else:
+            below, above = nearest, _math.nextafter(nearest, _math.inf)
+        if op in (_ops.lt, _ops.le):
+            if _math.isinf(below):
+                return False
+            return SymbolicBool(smt.le(a.var, smt.real_val(below)))
+        if _math.isinf(above):
+            return False
+        return SymbolicBool(smt.ge(a.var, smt.real_val(above)))
+
+
+def _compare_decimal_float(op: BinFn, a: real_decimal.Decimal, b: SymbolicFloat):
+    return _compare_float_decimal(op, b, a)
+
+
+_COMPARE_OP = _dis.opmap["COMPARE_OP"]
+
+
+class _DecimalCompareOperand:
+    def __init__(self, value: real_decimal.Decimal):
+        self._value = value
+
+    def __eq__(self, other):
+        return _compare_int_decimal(_ops.eq, other, self._value)
+
+    def __ne__(self, other):
+        return _compare_int_decimal(_ops.ne, other, self._value)
+
+    def __lt__(self, other):
+        return _compare_int_decimal(_ops.gt, other, self._value)
+
+    def __le__(self, other):
+        return _compare_int_decimal(_ops.ge, other, self._value)
+
+    def __gt__(self, other):
+        return _compare_int_decimal(_ops.lt, other, self._value)
+
+    def __ge__(self, other):
+        return _compare_int_decimal(_ops.le, other, self._value)
+
+
+class DecimalCompareInterceptor(TracingModule):
+    opcodes_wanted = frozenset([_COMPARE_OP])
+
+    def trace_op(self, frame, codeobj, codenum):
+        left = frame_stack_read(frame, -2)
+        if type(left) is real_decimal.Decimal and isinstance(
+            frame_stack_read(frame, -1), SymbolicIntable
+        ):
+            frame_stack_write(frame, -2, _DecimalCompareOperand(left))
+
+
+def _float_decimal_arith_left(op: BinFn, a: SymbolicFloat, b: real_decimal.Decimal):
+    with NoTracing():
+        if type(b) is not real_decimal.Decimal:
+            return NotImplemented
+    raise TypeError("unsupported operand type(s) for float and Decimal")
+
+
+def _float_decimal_arith_right(op: BinFn, a: real_decimal.Decimal, b: SymbolicFloat):
+    with NoTracing():
+        if type(a) is not real_decimal.Decimal:
+            return NotImplemented
+    raise TypeError("unsupported operand type(s) for Decimal and float")
+
+
 def make_registrations():
     # Our Decimal shim is written and validated against the C `_decimal`
     # extension.  When the interpreter instead falls back to the pure-Python
@@ -5367,3 +5587,13 @@ def make_registrations():
         if method_name.startswith("_"):
             continue
         register_patch(method, make_function_with_mapped_args(method))
+
+    setup_binop(_int_decimal_arith_left, _ARITHMETIC_OPS)
+    setup_binop(_int_decimal_arith_right, _ARITHMETIC_OPS)
+    setup_binop(_compare_int_decimal, _COMPARISON_OPS)
+    setup_binop(_compare_decimal_int, {_ops.eq, _ops.ne})
+    setup_binop(_compare_float_decimal, _COMPARISON_OPS)
+    setup_binop(_compare_decimal_float, {_ops.eq, _ops.ne})
+    setup_binop(_float_decimal_arith_left, _ARITHMETIC_OPS)
+    setup_binop(_float_decimal_arith_right, _ARITHMETIC_OPS)
+    register_opcode_patch(DecimalCompareInterceptor())
