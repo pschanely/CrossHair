@@ -3359,6 +3359,11 @@ def test_intflag_or_with_symbolic_int_confirmed():
         R = 4
         W = 2
 
+    # Warm Python 3.10's lazy IntFlag._value2member_map_ cache so symbolic
+    # iterations do not mutate the enum class dict mid-analysis.
+    for v in range(8):
+        Perm(v)
+
     def f(mode: int) -> bool:
         """
         pre: 0 <= mode <= 7

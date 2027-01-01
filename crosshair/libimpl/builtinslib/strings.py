@@ -131,7 +131,9 @@ class AnySymbolicStr(AbcString, EmulatesTypeAttributes):
             return res
         if not isinstance(other, str):
             raise TypeError
-        eq = self._eq_str(other) if hasattr(self, "_eq_str") else self == other
+        eq = self._eq_str(other) if hasattr(self, "_eq_str") else NotImplemented
+        if eq is NotImplemented:
+            eq = self == other
         if eq:
             return True if op in (ops.le, ops.ge) else False
         for mych, otherch in zip_longest(iter(self), iter(other)):
