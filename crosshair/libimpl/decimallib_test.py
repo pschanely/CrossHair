@@ -297,11 +297,11 @@ def test_symbolic_float_equals_decimal_counterexample():
 def test_symbolic_float_decimal_arithmetic_raises_type_error():
     def f(price: float):
         """post: True"""
-        return price + Decimal("1.5")
+        return price + Decimal("1.5")  # type: ignore[operator]
 
     def g(price: float):
         """post: True"""
-        return Decimal("1.5") * price
+        return Decimal("1.5") * price  # type: ignore[operator]
 
     check_states(f, EXEC_ERR)
     check_states(g, EXEC_ERR)
