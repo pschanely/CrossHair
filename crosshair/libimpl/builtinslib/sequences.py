@@ -159,18 +159,19 @@ def offset_slice(s: slice, offset: int) -> slice:
     return slice(s.start + offset, s.stop + offset, s.step)
 
 
-def compose_slices(prelen: int, postlen: int, s: slice):
-    """Transform a slice to apply to a larger sequence."""
-    start, stop = s.start, s.stop
-    if start >= 0:
-        start += prelen
-    else:
-        start -= prelen
-    if stop >= 0:
-        stop += prelen
-    else:
-        stop -= postlen
-    return slice(start, stop, s.step)
+def compose_slices(offset: int, length: int, s: slice) -> slice:
+    """Transform a slice relative to a sub-sequence into a slice on the parent."""
+    start, stop, step = indices(s, length)
+    if step < 0:
+        if start < 0:
+            return slice(0, 0, step)
+        shifted_stop = stop + offset
+        return slice(
+            start + offset,
+            None if shifted_stop < 0 else shifted_stop,
+            step,
+        )
+    return offset_slice(clamp_slice(slice(start, stop, step), length), offset)
 
 
 def cut_slice(start: int, stop: int, step: int, cut: int) -> Tuple[slice, slice]:
