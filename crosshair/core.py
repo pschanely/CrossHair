@@ -2335,6 +2335,35 @@ def find_best_sig(
     return None
 
 
+_CONCRETE_SCALAR_TYPES = frozenset(
+    (
+        type(None),
+        bool,
+        int,
+        str,
+        bytes,
+        float,
+        complex,
+    )
+)
+
+
+def _is_definitely_concrete(value: object) -> bool:
+    typ = type(value)
+    if typ in _CONCRETE_SCALAR_TYPES:
+        return True
+    if typ is tuple or typ is frozenset:
+        return all(map(_is_definitely_concrete, value))  # type: ignore
+    if typ is slice:
+        return all(
+            map(
+                _is_definitely_concrete,
+                (value.start, value.stop, value.step),  # type: ignore[attr-defined]
+            )
+        )
+    return False
+
+
 def consider_shortcircuit(
     fn: Callable,
     sig: Signature,
@@ -2359,6 +2388,9 @@ def consider_shortcircuit(
         if mutable_args is None or len(mutable_args) > 0:
             # we don't deal with mutation inside the skipped function yet.
             debug("aborting shortcircuit: function has matuable args")
+            return None
+        if all(_is_definitely_concrete(argval) for argval in bound.arguments.values()):
+            debug("aborting shortcircuit: all arguments are concrete")
             return None
 
     # Deduce type vars if necessary

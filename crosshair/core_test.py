@@ -9,13 +9,16 @@ import re
 import sys
 import time
 from typing import *
+from unittest.mock import patch
 
 import pytest  # type: ignore
 import typing_extensions
 
 import crosshair
 from crosshair import core_and_libs, type_repo
+from crosshair.condition_parser import Conditions
 from crosshair.core import (
+    consider_shortcircuit,
     deep_realize,
     get_constructor_signature,
     is_deeply_immutable,
@@ -1591,6 +1594,112 @@ def test_short_circuiting_does_not_hide_counterexamples() -> None:
         return stringify(x)
 
     check_states(f, POST_FAIL)
+
+
+def test_short_circuiting_skips_concrete_arguments() -> None:
+    def helper(a: int, b: str = "x") -> int:
+        """post: _ >= 0"""
+        return abs(a) + len(b)
+
+    def zero() -> int:
+        """post: _ >= 0"""
+        return 1
+
+    def varargs(*args: int) -> int:
+        """post: _ >= 0"""
+        return sum(abs(a) for a in args)
+
+    def f(x: int) -> bool:
+        """post: _"""
+        vals = [hash(f"key_{i}") for i in range(30)]
+        return (
+            all(v == hash(f"key_{i}") for i, v in enumerate(vals))
+            and hash(42) == hash(42)
+            and hash((1, 2)) == hash((1, 2))
+            and helper(1) == 2
+            and helper(1, "yy") == 3
+            and zero() == 1
+            and varargs(1, 2) == 3
+        )
+
+    skipped = []
+
+    def record(fn, *a, **kw):
+        return_type = consider_shortcircuit(fn, *a, **kw)
+        if return_type is not None:
+            skipped.append(fn.__name__)
+        return return_type
+
+    with patch("crosshair.core.consider_shortcircuit", record):
+        check_states(f, CONFIRMED)
+    assert skipped == []
+
+
+def test_consider_shortcircuit_concrete_vs_symbolic(space) -> None:
+    @dataclasses.dataclass(frozen=True)
+    class FrozenPoint:
+        x: int
+
+    def fn(obj: object) -> int:
+        return 0
+
+    def varargs(*args: int) -> int:
+        return 0
+
+    def make_conds(target):
+        return Conditions(
+            target,
+            target,
+            pre=[],
+            post=[],
+            raises=frozenset(),
+            sig=inspect.signature(target),
+            mutable_args=frozenset(),
+            fn_syntax_messages=[],
+        )
+
+    fn_sig, fn_conds = inspect.signature(fn), make_conds(fn)
+    va_sig, va_conds = inspect.signature(varargs), make_conds(varargs)
+    sym_int = proxy_for_type(int, "sym_int")
+    fork_calls = []
+
+    def fake_fork(probability, desc=""):
+        fork_calls.append(desc)
+        return True
+
+    cases = [
+        (True, fn_sig.bind(1), True, None, False),
+        (True, fn_sig.bind("abc"), True, None, False),
+        (True, fn_sig.bind(b"abc"), True, None, False),
+        (True, fn_sig.bind(None), True, None, False),
+        (True, fn_sig.bind((1, 2)), True, None, False),
+        (True, fn_sig.bind((("k", 1),)), True, None, False),
+        (True, fn_sig.bind(frozenset({1, 2})), True, None, False),
+        (True, fn_sig.bind(slice(0, 10, 2)), True, None, False),
+        (False, va_sig.bind(), True, None, False),
+        (False, va_sig.bind(1, 2), True, None, False),
+        (True, fn_sig.bind(sym_int), True, int, True),
+        (True, fn_sig.bind((("k", sym_int),)), True, int, True),
+        (True, fn_sig.bind(frozenset({sym_int})), True, int, True),
+        (True, fn_sig.bind(slice(0, sym_int)), True, int, True),
+        (True, fn_sig.bind([sym_int]), True, int, True),
+        (True, fn_sig.bind(FrozenPoint(sym_int)), True, int, True),
+        (True, fn_sig.bind(object()), True, int, True),
+        (False, va_sig.bind(sym_int, 2), True, int, True),
+        (True, fn_sig.bind(1), False, int, False),
+    ]
+
+    with patch.object(space, "fork_parallel", fake_fork), NoTracing():
+        for use_fn, bound, allow_interp, expected, forked in cases:
+            target, sig, conds = (
+                (fn, fn_sig, fn_conds) if use_fn else (varargs, va_sig, va_conds)
+            )
+            fork_calls.clear()
+            assert (
+                consider_shortcircuit(target, sig, bound, conds, allow_interp)
+                is expected
+            )
+            assert bool(fork_calls) is forked
 
 
 def test_error_message_in_unrelated_method() -> None:
