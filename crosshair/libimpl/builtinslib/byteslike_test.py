@@ -626,3 +626,61 @@ def test_unchanged_result_is_copied_only_for_bytearray(space, operation, value):
         assert mutable == value
         mutable.append(2)
         assert result == value + b"\x01"
+
+
+@pytest.mark.parametrize(
+    "view_slice,assign_slice,value,expected",
+    [
+        (slice(None), slice(None, 2), b"XY", b"XYcdef"),
+        (slice(None), slice(2, None), b"WXYZ", b"abWXYZ"),
+        (slice(1, 4), slice(-2, -1), b"Z", b"abZdef"),
+        (slice(1, 4), slice(-10, 1), b"Z", b"aZcdef"),
+        (slice(1, 4), slice(0, 10), b"XYZ", b"aXYZef"),
+        (slice(1, 4), slice(0, 10, 2), b"XY", b"aXcYef"),
+        (slice(None), slice(None, None, -1), b"123456", b"654321"),
+        (slice(1, 5), slice(None, None, -2), b"XY", b"abYdXf"),
+        (slice(1, 4), slice(None, 0, -1), b"XY", b"abYXef"),
+        (slice(None), slice(-10, -20, -1), b"", b"abcdef"),
+    ],
+)
+def test_memoryview_slice_setitem(space, view_slice, assign_slice, value, expected):
+    ba = proxy_for_type(bytearray, "ba")
+    with ResumedTracing():
+        space.add(ba == bytearray(b"abcdef"))
+        mv = memoryview(ba)[view_slice]
+        mv[assign_slice] = value
+        assert ba == expected
+
+
+def test_memoryview_slice_setitem_overlapping(space):
+    ba = proxy_for_type(bytearray, "ba")
+    with ResumedTracing():
+        space.add(ba == bytearray(b"abcdef"))
+        mv = memoryview(ba)
+        mv[:3] = mv[1:4]
+        assert ba == b"bcddef"
+
+
+def test_memoryview_slice_setitem_length_mismatch_raises(space):
+    ba = proxy_for_type(bytearray, "ba")
+    with ResumedTracing():
+        space.add(ba == bytearray(b"abcdef"))
+        with pytest.raises(ValueError):
+            memoryview(ba)[2:2][1:0][0:1] = b"X"
+        with pytest.raises(ValueError):
+            memoryview(ba)[1:4][0:10] = b"XYZW"
+        assert ba == b"abcdef"
+
+
+def test_memoryview_slice_setitem_symbolic():
+    def f(b: bytearray) -> bool:
+        """
+        pre: len(b) == 4
+        post: _
+        """
+        tail = bytes(b[2:])
+        mv = memoryview(b)
+        mv[:2] = b"XY"
+        return b[:2] == b"XY" and b[2:] == tail
+
+    check_states(f, CONFIRMED)

@@ -805,13 +805,15 @@ class SymbolicMemoryView(BytesLike):
         if self.readonly:
             raise TypeError
         obj, sliced = self.obj, self._sliced
-        suffixlen = len(obj) - sliced.stop
         if isinstance(key, slice):
-            key = compose_slices(sliced.start, suffixlen, key)
+            key = compose_slices(sliced.start, len(sliced), key)
+            if isinstance(value, memoryview):
+                value = bytes(value)  # copy; it may overlap this view
             if len(value) != len(obj[key]):
                 raise ValueError
             obj[key] = value
         elif key < 0:
+            suffixlen = len(obj) - sliced.stop
             obj[key - suffixlen] = value
         else:
             obj[key + sliced.start] = value
